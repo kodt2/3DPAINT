@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { E2E_MONOLITH_URL } from '../playwright.config';
+import { E2E_MODELS_URL } from '../playwright.config';
 import { buildExactSizeGlb, buildLargeGlb } from '../src/test/glbfactory';
 import { apiHeaders, baseUrl, registerViaUi, uniqueLogin, uploadModel } from './helpers';
 
@@ -215,7 +215,7 @@ test('the monolith rejects an over-limit file directly (413, without the gateway
   await expect(page).toHaveURL(/\/spa\/library/);
 
   const glb = buildLargeGlb({ vertexCount: 1_570_000, triangleCount: 1_256_000 });
-  const response = await page.request.post(`${E2E_MONOLITH_URL}/api/files/upload`, {
+  const response = await page.request.post(`${E2E_MODELS_URL}/api/files/upload`, {
     headers: await apiHeaders(page),
     multipart: {
       file: { name: 'big.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(glb) },

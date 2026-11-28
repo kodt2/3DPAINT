@@ -1,5 +1,5 @@
 # E2E stand only (Makefile `e2e`):
-#  - expose the Models service directly on E2E_WEB_PORT so the upload-limit
+#  - expose the Models service directly on E2E_MODELS_PORT so the upload-limit
 #    test can hit it without the Gateway and verify that the Models service
 #    enforces MAX_UPLOAD_BYTES on its own.
 # The Auth service is reached through the Gateway only (step 4.3b routes
@@ -9,4 +9,4 @@
 services:
   models:
     ports:
-      - "${E2E_WEB_PORT:-18081}:8080"
+      - "${E2E_MODELS_PORT:-18081}:8080"

@@ -39,7 +39,7 @@ E2E_FILER_PORT ?= 18888
 # upload-limit test can verify it enforces MAX_UPLOAD_BYTES without the
 # Gateway. The stand runs with a small upload limit (32 MiB) so the
 # over-limit test files stay a few tens of MB.
-E2E_WEB_PORT ?= 18081
+E2E_MODELS_PORT ?= 18081
 E2E_MAX_UPLOAD_BYTES := 33554432
 # Environment variables are prepended to the compose command: they take
 # precedence over infra/.env and apply only to this stand. The S3 filer UI
@@ -62,14 +62,14 @@ E2E_DOWN := $(COMPOSE) -p 3dpaint-e2e down --volumes --remove-orphans
 E2E_SHORT_PORT ?= 18092
 E2E_SHORT_S3_PORT ?= 19002
 E2E_SHORT_FILER_PORT ?= 18890
-E2E_SHORT_WEB_PORT ?= 18084
+E2E_SHORT_MODELS_PORT ?= 18084
 COMPOSE_E2E_SHORT := WEB_PORT=$(E2E_SHORT_PORT) S3_PUBLIC_PORT=$(E2E_SHORT_S3_PORT) \
     S3_FILER_PORT=$(E2E_SHORT_FILER_PORT) \
     RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     APP_NETWORK_SUBNET=172.31.0.0/16 \
     WEB_DEV_PORT=18102 AUTH_DEV_PORT=18103 \
     AUTH_JWT_EXPIRY_SECONDS=5 JWT_CLOCK_SKEW_SECONDS=0 \
-    E2E_WEB_PORT=$(E2E_SHORT_WEB_PORT) \
+    E2E_MODELS_PORT=$(E2E_SHORT_MODELS_PORT) \
     $(COMPOSE) -p 3dpaint-e2e-short -f infra/compose.e2e.yml
 E2E_SHORT_DOWN := $(COMPOSE) -p 3dpaint-e2e-short down --volumes --remove-orphans
 
@@ -82,7 +82,7 @@ E2E_SHORT_DOWN := $(COMPOSE) -p 3dpaint-e2e-short down --volumes --remove-orphan
 # see E2E_CUSTOM_CA in frontend/playwright.config.ts).
 E2E_HTTPS_PORT ?= 18443
 E2E_S3_HTTPS_PORT ?= 19443
-E2E_HTTPS_WEB_PORT ?= 18083
+E2E_HTTPS_MODELS_PORT ?= 18083
 # Origins are localhost only (no 127.0.0.1): in lan mode Caddy's internal
 # cert covers the SNI host MAIN_HOST, so a browser on 127.0.0.1 would fail
 # the TLS handshake.
@@ -95,7 +95,7 @@ COMPOSE_E2E_HTTPS := \
     S3_CORS_ORIGINS=https://localhost:$(E2E_HTTPS_PORT) \
     WEB_PORT=18091 S3_PUBLIC_PORT=19001 S3_FILER_PORT=18899 \
     WEB_DEV_PORT=18100 AUTH_DEV_PORT=18101 \
-    E2E_WEB_PORT=$(E2E_HTTPS_WEB_PORT) \
+    E2E_MODELS_PORT=$(E2E_HTTPS_MODELS_PORT) \
     RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_CADDY_IP=172.30.0.10 \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
@@ -183,7 +183,7 @@ e2e: ## Run Playwright against a throwaway stack (own ports, raised rate limit)
 		exit 1; \
 	fi
 	@status=0; \
-	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MONOLITH_URL=http://127.0.0.1:$(E2E_WEB_PORT) npx playwright test) || status=$$?; \
+	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) npx playwright test) || status=$$?; \
 	$(E2E_DOWN); \
 	exit $$status
 
@@ -238,7 +238,7 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 	$(COMPOSE_E2E_HTTPS) cp caddy:/data/caddy/pki/authorities/local/intermediate.crt $$ca/caddy-intermediate.crt; \
 	status=0; \
 	(cd frontend && E2E_BASE_URL=https://localhost:$(E2E_HTTPS_PORT) \
-		E2E_MONOLITH_URL=http://127.0.0.1:$(E2E_HTTPS_WEB_PORT) \
+		E2E_MODELS_URL=http://127.0.0.1:$(E2E_HTTPS_MODELS_PORT) \
 		E2E_S3_HTTPS_URL=https://localhost:$(E2E_S3_HTTPS_PORT) \
 		E2E_CUSTOM_CA=$$ca/caddy-root.crt,$$ca/caddy-intermediate.crt \
 		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test) || status=$$?; \

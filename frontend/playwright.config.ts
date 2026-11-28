@@ -23,7 +23,7 @@ export const E2E_BASE_URL =
  * MAX_UPLOAD_BYTES without the Gateway. This is a node-side request (not a
  * browser), so 127.0.0.1 is fine — the CSRF/Origin rules do not apply.
  */
-export const E2E_MONOLITH_URL = process.env.E2E_MONOLITH_URL ?? 'http://127.0.0.1:18081';
+export const E2E_MODELS_URL = process.env.E2E_MODELS_URL ?? 'http://127.0.0.1:18081';
 
 /**
  * The https e2e stand (Makefile `e2e-https`, step H) serves the site and S3

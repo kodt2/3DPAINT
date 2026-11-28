@@ -15,7 +15,7 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
-      - Upstream__Monolith=http://models:8080
+      - Upstream__Models=http://models:8080
       # nginx build by default; the `dev` profile (make up-dev) switches it
       # to the Vite dev server for HMR.
       - Upstream__Frontend=${FRONTEND_UPSTREAM:-http://frontend:80}
@@ -72,9 +72,9 @@ services:
       # Users/Persons drop, so a routine rebuild can never drop those tables
       # on its own. The full chain (including the drop) is applied only via
       # the explicit command: make migrate-models-full (i.e.
-      # MONOLITH_MIGRATE_TARGET=full). Unpinned to `full` once the drop has
+      # MODELS_MIGRATE_TARGET=full). Unpinned to `full` once the drop has
       # been applied to the dev database (end of 4.3c.2b).
-      MONOLITH_MIGRATE_TARGET: ${MONOLITH_MIGRATE_TARGET:-20261127001848_UserFilesUserIdToText}
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261127001848_UserFilesUserIdToText}
     # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]
@@ -103,11 +103,11 @@ services:
       # values so the signing and validating sides can never drift apart.
       # JWKS is fetched lazily — a down Auth service does not block startup
       # or /api/health.
-      - AuthJwks__Url=${MONOLITH_JWKS_URL:-http://auth:8080/.well-known/jwks.json}
+      - AuthJwks__Url=${MODELS_JWKS_URL:-http://auth:8080/.well-known/jwks.json}
       - AuthJwks__Issuer=${AUTH_JWT_ISSUER:-3dpaint.auth}
       - AuthJwks__Audience=${AUTH_JWT_AUDIENCE:-3dpaint}
-      - AuthJwks__RequireHttps=${MONOLITH_JWKS_REQUIRE_HTTPS:-false}
-      - AuthJwks__RefreshThrottleSeconds=${MONOLITH_JWKS_REFRESH_THROTTLE_SECONDS:-30}
+      - AuthJwks__RequireHttps=${MODELS_JWKS_REQUIRE_HTTPS:-false}
+      - AuthJwks__RefreshThrottleSeconds=${MODELS_JWKS_REFRESH_THROTTLE_SECONDS:-30}
       - Minio__Endpoint=storage:9000
       - Minio__AccessKey=${MINIO_ROOT_USER}
       - Minio__SecretKey=${MINIO_ROOT_PASSWORD}
