@@ -13,6 +13,9 @@
 #   2b. Auth (step 4.1, ADR 0018): the `auth` service publishes no ports in the
 #      production profile — it is internal only (the e2e stand is the only
 #      exception, infra/compose.e2e.yml).
+#   2c. Monolith (step 4.3c.1, ADR 0018 §15): the `web` service carries no
+#      legacy HS256 JWT settings (Jwt__Key / Jwt__Issuer / Jwt__Audience) —
+#      the monolith issues no tokens anymore.
 #   3. Origins: no dev/e2e origins (Vite 5173, e2e 18090) in PUBLIC_ORIGIN or
 #      S3_CORS_ORIGINS.
 #   4. TLS_MODE=prod: PUBLIC_ORIGIN and S3_CORS_ORIGINS must not contain
@@ -141,6 +144,25 @@ if [[ "$AUTH_PORTS" == "0" ]]; then
   ok "auth (step 4.1) publishes no ports in the production profile (internal only)"
 else
   bad "auth publishes $AUTH_PORTS port(s) in the production profile (internal only, ADR 0018)"
+fi
+
+# --- 2c. Monolith (web) must not carry the legacy HS256 JWT settings --------
+# Step 4.3c.1 removed the monolith auth code: the HS256 key/issuer/audience
+# (JWT_SECRET / JWT_ISSUER / JWT_AUDIENCE → Jwt__Key / Jwt__Issuer /
+# Jwt__Audience) no longer exist (ADR 0018 §15). The monolith's only JWT
+# setting is the clock skew; these three env vars must not reappear.
+LEGACY_JWT="$(
+  printf '%s' "$CONFIG_JSON" | jq -r '
+    .services.web.environment // {}
+    | if type == "object" then to_entries[] | "\(.key)=\(.value)"
+      else .[] | tostring end
+    | select(startswith("Jwt__Key=") or startswith("Jwt__Issuer=") or startswith("Jwt__Audience="))
+  '
+)"
+if [[ -z "$LEGACY_JWT" ]]; then
+  ok "monolith (web) carries no legacy HS256 JWT settings (Jwt__Key/Issuer/Audience)"
+else
+  bad "monolith (web) still carries legacy HS256 JWT settings: $(printf '%s' "$LEGACY_JWT" | tr '\n' ' ')"
 fi
 
 # --- Extract resolved origin values -----------------------------------------
