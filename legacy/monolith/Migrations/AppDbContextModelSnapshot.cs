@@ -21,57 +21,6 @@ namespace LoginAndReg.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("LoginAndReg.Models.Entities.Person", b =>
-                {
-                    b.Property<int>("id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("id"));
-
-                    b.Property<DateOnly>("birth_date")
-                        .HasColumnType("date");
-
-                    b.Property<string>("full_name")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("user_id")
-                        .HasColumnType("integer");
-
-                    b.HasKey("id");
-
-                    b.ToTable("Persons");
-                });
-
-            modelBuilder.Entity("LoginAndReg.Models.Entities.User", b =>
-                {
-                    b.Property<int>("id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("id"));
-
-                    b.Property<string>("login")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("password_hash")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("salt")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.HasKey("id");
-
-                    b.HasIndex("login")
-                        .IsUnique();
-
-                    b.ToTable("Users");
-                });
-
             modelBuilder.Entity("LoginAndReg.Models.Entities.UserFile", b =>
                 {
                     b.Property<Guid>("id")
