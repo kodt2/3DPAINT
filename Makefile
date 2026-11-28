@@ -127,7 +127,7 @@ build: ## Build stack images
 # target is the only way the drop gets applied. One-shot: it runs the
 # migration container and leaves the rest of the stack untouched.
 migrate-monolith-full: ## Apply the FULL monolith migration chain (explicit; irreversible after 4.3c.2b)
-	MONOLITH_MIGRATE_TARGET=full $(COMPOSE) up -d --no-deps monolith-migrate
+	MONOLITH_MIGRATE_TARGET=full $(COMPOSE) run --rm monolith-migrate
 	@echo "Full monolith migration chain applied (MONOLITH_MIGRATE_TARGET=full)."
 
 test: ## Build the monolith, run monolith + gateway tests (in containers; host SDK not required)
