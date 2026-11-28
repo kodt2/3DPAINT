@@ -1,0 +1,8 @@
+# Test-only override for the monolith test stand (step 4.3c.2a item 3):
+# publishes the SeaweedFS S3 port on loopback so the host can run the
+# orphan-cleanup script's boto3 client against the throwaway stand.
+# Never part of the main/dev/prod stacks; the stand is torn down afterwards.
+services:
+  monolith-test-storage:
+    ports:
+      - "127.0.0.1:19010:9000"
