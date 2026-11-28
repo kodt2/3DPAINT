@@ -15,14 +15,14 @@ COMPOSE_HTTPS := $(COMPOSE) -f infra/compose.https.yml --profile https
 # networks or volumes. Never part of the main/dev/prod stacks.
 COMPOSE_AUTH_TEST := docker compose -p 3dpaint-auth-test -f infra/compose.auth-test.yml
 AUTH_TEST_DOWN := $(COMPOSE_AUTH_TEST) down --volumes --remove-orphans
-# Monolith integration test stand (step 4.3a, ADR 0018): a throwaway
-# dedicated Postgres + SeaweedFS + the .NET 8 test suite (xUnit +
+# Models integration test stand (step 4.3a, ADR 0018): a throwaway
+# dedicated Postgres + SeaweedFS + the .NET test suite (xUnit +
 # WebApplicationFactory) on a private network. The JWKS endpoint is served
 # in-process by the suite itself, so the Auth service is not in the stand.
 # Removed after the run (volumes included), even when a test fails.
-COMPOSE_MONOLITH_TEST := docker compose -p 3dpaint-monolith-test -f infra/compose.monolith-test.yml
-MONOLITH_TEST_DOWN := $(COMPOSE_MONOLITH_TEST) down --volumes --remove-orphans
-MONOLITH_CSPROJ := legacy/monolith/LoginAndReg.csproj
+COMPOSE_MODELS_TEST := docker compose -p 3dpaint-models-test -f infra/compose.models-test.yml
+MODELS_TEST_DOWN := $(COMPOSE_MODELS_TEST) down --volumes --remove-orphans
+MODELS_CSPROJ := services/models/ThreePaint.Models.csproj
 # The legacy monolith stays on .NET 8; new services use .NET 10 (ADR 0012).
 DOTNET_SDK_8_IMG := mcr.microsoft.com/dotnet/sdk:8.0
 DOTNET_SDK_10_IMG := mcr.microsoft.com/dotnet/sdk:10.0
@@ -34,7 +34,7 @@ DOTNET_SDK_10_IMG := mcr.microsoft.com/dotnet/sdk:10.0
 E2E_PORT ?= 18090
 E2E_S3_PORT ?= 19000
 E2E_FILER_PORT ?= 18888
-# The monolith is exposed directly on this port (compose.e2e.yml) so the
+# The Models service is exposed directly on this port (compose.e2e.yml) so the
 # upload-limit test can verify it enforces MAX_UPLOAD_BYTES without the
 # Gateway. The stand runs with a small upload limit (32 MiB) so the
 # over-limit test files stay a few tens of MB.
@@ -53,7 +53,7 @@ COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
 E2E_DOWN := $(COMPOSE) -p 3dpaint-e2e down --volumes --remove-orphans
 
 # Short-token e2e stand (step 4.3b): the same throwaway stack, but Auth
-# issues 5-second access tokens (AUTH_JWT_EXPIRY_SECONDS=5) and the monolith
+# issues 5-second access tokens (AUTH_JWT_EXPIRY_SECONDS=5) and the Models
 # validates with a zero clock skew (JWT_CLOCK_SKEW_SECONDS=0), so the
 # SPA's refresh-on-401 flow is exercised for real. Own project and ports so
 # it can run alongside `make e2e`. Only the short-token spec runs there
@@ -100,7 +100,7 @@ COMPOSE_E2E_HTTPS := \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-monolith-full test test-auth test-monolith e2e e2e-short e2e-https up-https down-https check-prod
+.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models e2e e2e-short e2e-https up-https down-https check-prod
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -121,26 +121,26 @@ logs: ## Tail stack logs
 build: ## Build stack images
 	$(COMPOSE) build
 
-# Explicit FULL-chain monolith migration (step 4.3c.2b, ADR 0018 §16):
-# a plain `make up` pins monolith-migrate to the migration BEFORE the
+# Explicit FULL-chain Models migration (step 4.3c.2b, ADR 0018 §16):
+# a plain `make up` pins models-migrate to the migration BEFORE the
 # irreversible Users/Persons drop (safety pin in infra/compose.yml), so this
 # target is the only way the drop gets applied. One-shot: it runs the
 # migration container and leaves the rest of the stack untouched.
-migrate-monolith-full: ## Apply the FULL monolith migration chain (explicit; irreversible after 4.3c.2b)
-	MONOLITH_MIGRATE_TARGET=full $(COMPOSE) run --rm monolith-migrate
-	@echo "Full monolith migration chain applied (MONOLITH_MIGRATE_TARGET=full)."
+migrate-models-full: ## Apply the FULL Models migration chain (explicit; irreversible after 4.3c.2b)
+	MONOLITH_MIGRATE_TARGET=full $(COMPOSE) run --rm models-migrate
+	@echo "Full Models migration chain applied (MONOLITH_MIGRATE_TARGET=full)."
 
-test: ## Build the monolith, run monolith + gateway tests (in containers; host SDK not required)
-	docker run --rm -v "$(CURDIR):/work" -w /work/legacy/monolith $(DOTNET_SDK_8_IMG) dotnet build
-	$(MAKE) test-monolith
+test: ## Build the Models service, run Models + gateway tests (in containers; host SDK not required)
+	docker run --rm -v "$(CURDIR):/work" -w /work/services/models $(DOTNET_SDK_8_IMG) dotnet build
+	$(MAKE) test-models
 	docker run --rm -v "$(CURDIR):/work" -w /work/services/gateway/tests $(DOTNET_SDK_10_IMG) dotnet test
 
-test-monolith: ## Run the monolith integration tests (throwaway Postgres+S3 stand, ADR 0018)
-	-@$(MONOLITH_TEST_DOWN) >/dev/null 2>&1
-	@echo "Running the monolith integration tests (Postgres+S3 stand)..."
+test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, ADR 0018)
+	-@$(MODELS_TEST_DOWN) >/dev/null 2>&1
+	@echo "Running the Models integration tests (Postgres+S3 stand)..."
 	@status=0; \
-	$(COMPOSE_MONOLITH_TEST) up --abort-on-container-exit --exit-code-from monolith-test || status=$$?; \
-	$(MONOLITH_TEST_DOWN); \
+	$(COMPOSE_MODELS_TEST) up --abort-on-container-exit --exit-code-from models-test || status=$$?; \
+	$(MODELS_TEST_DOWN); \
 	exit $$status
 
 test-auth: ## Run the Auth service integration tests (throwaway Postgres stand, ADR 0018)

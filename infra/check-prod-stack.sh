@@ -8,14 +8,14 @@
 #   1. Ports: only Caddy is published on an external (non-loopback) address,
 #      and every Caddy external port sits on BIND_ADDR. Gateway/SeaweedFS keep
 #      loopback-only ports.
-#   2. Monolith: the `web` service publishes no ports in the production
+#   2. Models: the `models` service publishes no ports in the production
 #      profile (the only exception is the e2e stand, infra/compose.e2e.yml).
 #   2b. Auth (step 4.1, ADR 0018): the `auth` service publishes no ports in the
 #      production profile — it is internal only (the e2e stand is the only
 #      exception, infra/compose.e2e.yml).
-#   2c. Monolith (step 4.3c.1, ADR 0018 §15): the `web` service carries no
+#   2c. Models (step 4.3c.1, ADR 0018 §15): the `models` service carries no
 #      legacy HS256 JWT settings (Jwt__Key / Jwt__Issuer / Jwt__Audience) —
-#      the monolith issues no tokens anymore.
+#      the Models service issues no tokens anymore.
 #   3. Origins: no dev/e2e origins (Vite 5173, e2e 18090) in PUBLIC_ORIGIN or
 #      S3_CORS_ORIGINS.
 #   4. TLS_MODE=prod: PUBLIC_ORIGIN and S3_CORS_ORIGINS must not contain
@@ -128,12 +128,12 @@ else
   done <<< "$EXTERNAL_PORTS"
 fi
 
-# --- 2. Monolith (web) must not publish ports in the production profile ------
-WEB_PORTS="$(printf '%s' "$CONFIG_JSON" | jq '.services.web.ports // [] | length')"
-if [[ "$WEB_PORTS" == "0" ]]; then
-  ok "monolith (web) publishes no ports in the production profile"
+# --- 2. Models must not publish ports in the production profile -------------
+MODELS_PORTS="$(printf '%s' "$CONFIG_JSON" | jq '.services.models.ports // [] | length')"
+if [[ "$MODELS_PORTS" == "0" ]]; then
+  ok "models publishes no ports in the production profile"
 else
-  bad "monolith (web) publishes $WEB_PORTS port(s) in the production profile"
+  bad "models publishes $MODELS_PORTS port(s) in the production profile"
 fi
 
 # --- 2b. Auth (step 4.1) must not publish ports in the production profile ----
@@ -146,23 +146,23 @@ else
   bad "auth publishes $AUTH_PORTS port(s) in the production profile (internal only, ADR 0018)"
 fi
 
-# --- 2c. Monolith (web) must not carry the legacy HS256 JWT settings --------
-# Step 4.3c.1 removed the monolith auth code: the HS256 key/issuer/audience
+# --- 2c. Models must not carry the legacy HS256 JWT settings ----------------
+# Step 4.3c.1 removed the Models auth code: the HS256 key/issuer/audience
 # (JWT_SECRET / JWT_ISSUER / JWT_AUDIENCE → Jwt__Key / Jwt__Issuer /
-# Jwt__Audience) no longer exist (ADR 0018 §15). The monolith's only JWT
-# setting is the clock skew; these three env vars must not reappear.
+# Jwt__Audience) no longer exist (ADR 0018 §15). The Models service's only
+# JWT setting is the clock skew; these three env vars must not reappear.
 LEGACY_JWT="$(
   printf '%s' "$CONFIG_JSON" | jq -r '
-    .services.web.environment // {}
+    .services.models.environment // {}
     | if type == "object" then to_entries[] | "\(.key)=\(.value)"
       else .[] | tostring end
     | select(startswith("Jwt__Key=") or startswith("Jwt__Issuer=") or startswith("Jwt__Audience="))
   '
 )"
 if [[ -z "$LEGACY_JWT" ]]; then
-  ok "monolith (web) carries no legacy HS256 JWT settings (Jwt__Key/Issuer/Audience)"
+  ok "models carries no legacy HS256 JWT settings (Jwt__Key/Issuer/Audience)"
 else
-  bad "monolith (web) still carries legacy HS256 JWT settings: $(printf '%s' "$LEGACY_JWT" | tr '\n' ' ')"
+  bad "models still carries legacy HS256 JWT settings: $(printf '%s' "$LEGACY_JWT" | tr '\n' ' ')"
 fi
 
 # --- Extract resolved origin values -----------------------------------------
