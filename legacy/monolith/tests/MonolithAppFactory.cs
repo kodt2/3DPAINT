@@ -17,10 +17,6 @@ namespace LoginAndReg.Tests;
 /// </summary>
 public sealed class MonolithAppFactory : WebApplicationFactory<Program>
 {
-    public const string JwtKey = "test-only-monolith-hs256-secret-key-0123456789abcdef";
-    public const string JwtIssuer = "3dpaint.monolith.test";
-    public const string JwtAudience = "3dpaint.web.test";
-
     public const string AuthIssuer = "3dpaint.auth";
     public const string AuthAudience = "3dpaint";
 
@@ -49,10 +45,6 @@ public sealed class MonolithAppFactory : WebApplicationFactory<Program>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DefaultConnection"] = DbConnection,
-                ["Jwt:Key"] = JwtKey,
-                ["Jwt:Issuer"] = JwtIssuer,
-                ["Jwt:Audience"] = JwtAudience,
-                ["Jwt:ExpiryMinutes"] = "60",
                 // Exact expiry semantics in the tests (no 30 s default skew).
                 ["Jwt:ClockSkewSeconds"] = "0",
                 ["AuthJwks:Url"] = JwksUrl,

@@ -1,19 +1,15 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Text;
 using Microsoft.IdentityModel.Tokens;
 
 namespace LoginAndReg.Tests;
 
 /// <summary>
-/// Builds test JWTs in the exact shapes the two production issuers produce:
-///
-/// - HS256: the legacy monolith token — the <c>ClaimTypes.Name</c> claim
-///   (login) plus iss/aud (step 4.3a added the latter to JwtService).
-/// - RS256: the Auth service token — <c>sub</c> (user id as a string),
-///   <c>unique_name</c> (login), iss/aud/nbf/exp and a <c>kid</c> header
-///   (services/auth JwtTokenService).
+/// Builds the Auth service test token (step 4.3c.1: the monolith issues no
+/// tokens anymore, so the legacy HS256 helper is gone): <c>sub</c> (the
+/// lower-case GUID user id), <c>unique_name</c> (login), iss/aud/nbf/exp and
+/// a <c>kid</c> header — the exact shape of services/auth JwtTokenService.
 /// </summary>
 public static class TestTokens
 {
@@ -67,39 +63,5 @@ public static class TestTokens
         // "kid" entry, the entry itself is writable.
         token.Header["kid"] = kid;
         return handler.WriteToken(token);
-    }
-
-    public static string MakeHs256(
-        string secret,
-        string login,
-        string issuer = MonolithAppFactory.JwtIssuer,
-        string audience = MonolithAppFactory.JwtAudience,
-        DateTimeOffset? expires = null,
-        DateTimeOffset? notBefore = null)
-    {
-        var handler = new JwtSecurityTokenHandler();
-        var now = DateTimeOffset.UtcNow;
-        var exp = expires ?? now.AddMinutes(5);
-        // nbf must stay before exp (IDX12401) — see MakeRs256.
-        var nbf = notBefore ?? (expires.HasValue ? exp.AddMinutes(-5) : now.AddMinutes(-1));
-        var descriptor = new SecurityTokenDescriptor
-        {
-            // The legacy token carries only the login (ClaimTypes.Name),
-            // exactly as the monolith's JwtService has always done.
-            Subject = new ClaimsIdentity(new[]
-            {
-                new Claim(ClaimTypes.Name, login),
-            }),
-            SigningCredentials = new SigningCredentials(
-                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)),
-                SecurityAlgorithms.HmacSha256),
-            Issuer = issuer,
-            Audience = audience,
-            IssuedAt = now.UtcDateTime,
-            NotBefore = nbf.UtcDateTime,
-            Expires = exp.UtcDateTime,
-        };
-
-        return handler.WriteToken(handler.CreateToken(descriptor)!);
     }
 }

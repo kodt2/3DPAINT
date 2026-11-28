@@ -6,11 +6,11 @@ using System.Text.Json;
 namespace LoginAndReg.Tests;
 
 /// <summary>
-/// File ownership with a string owner (step 4.3a): for RS256 tokens the
-/// owner is the <c>sub</c> claim (an Auth user id as a string) and must be
-/// enforced in SQL as <c>WHERE user_id = @owner</c> — this is the IDOR guard
-/// for the new identity model. Legacy HS256 owners keep resolving through
-/// login → Users.id (stored as a string).
+/// File ownership with a string owner (steps 4.3a / 4.3c.1): the owner is
+/// the <c>sub</c> claim of the Auth RS256 token (an Auth user id as a
+/// string) and must be enforced in SQL as <c>WHERE user_id = @owner</c> —
+/// this is the IDOR guard. Legacy numeric owners ('5'-shaped strings from
+/// the pre-4.3b monolith accounts) are never matched by a GUID sub.
 /// </summary>
 public sealed class OwnerResolutionTests : IAsyncLifetime
 {
@@ -118,37 +118,6 @@ public sealed class OwnerResolutionTests : IAsyncLifetime
         {
             await DbQuery.DeleteFileAsync(legacyFileId);
         }
-    }
-
-    [Fact]
-    public async Task LegacyHs256_OwnerResolvesThroughLogin()
-    {
-        var login = ApiHelpers.UniqueLogin();
-        var password = "Str0ng-Passw0rd!";
-
-        var registered = await ApiHelpers.Send(_factory, HttpMethod.Post, "/api/auth/register",
-            new { fullName = "Legacy User", birthDate = new DateOnly(1985, 5, 4), login, password });
-        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
-
-        var loginResponse = await ApiHelpers.Send(_factory, HttpMethod.Post, "/api/auth/login",
-            new { login, password });
-        Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
-        var token = LegacyTokenTests.ExtractCookieValue(
-            loginResponse.Headers.GetValues("Set-Cookie").First(), "jwt");
-
-        // Upload through the legacy HS256 cookie: the owner is the numeric
-        // Users.id, stored as a string (the "5" → '5' shape).
-        var uploaded = await ApiHelpers.Send(_factory, HttpMethod.Post, "/api/files/upload",
-            multipart: ApiHelpers.GlbUpload($"legacy-{login}.glb"), jwtToken: token);
-        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
-
-        var list = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
-        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
-        var uploadedId = (await ReadPagedItemsAsync(list)).Single();
-
-        // The stored owner is a decimal string (the Users.id), not a GUID.
-        var storedOwner = await AssertStoredOwnerAsync(uploadedId, null);
-        Assert.Matches("^[0-9]+$", storedOwner);
     }
 
     /// <summary>

@@ -24,7 +24,7 @@ public class UserFilesController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetMyFiles(CancellationToken cancellationToken)
     {
-        var owner = await GetCurrentOwnerAsync(cancellationToken);
+        var owner = CurrentOwner.Resolve(User);
         if (owner is null)
         {
             return Unauthorized();
@@ -67,7 +67,7 @@ public class UserFilesController : ControllerBase
             return BadRequest(new { message = "Файл не передан." });
         }
 
-        var owner = await GetCurrentOwnerAsync(cancellationToken);
+        var owner = CurrentOwner.Resolve(User);
         if (owner is null)
         {
             return Unauthorized();
@@ -112,10 +112,4 @@ public class UserFilesController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// The owner as a string (step 4.3a) — see
-    /// <see cref="CurrentOwner"/>. Null means unauthenticated.
-    /// </summary>
-    private Task<string?> GetCurrentOwnerAsync(CancellationToken cancellationToken)
-        => CurrentOwner.ResolveAsync(_context, User, cancellationToken);
 }

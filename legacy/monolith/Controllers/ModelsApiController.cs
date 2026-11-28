@@ -62,7 +62,7 @@ namespace LoginAndReg.Controllers
                     detail: $"page must be >= 1 and pageSize between {MinPageSize} and {MaxPageSize}.");
             }
 
-            var owner = await GetCurrentOwnerAsync(cancellationToken);
+            var owner = CurrentOwner.Resolve(User);
             if (owner is null)
             {
                 return Unauthorized();
@@ -99,7 +99,7 @@ namespace LoginAndReg.Controllers
         [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
         public async Task<IActionResult> GetMyModel(Guid id, CancellationToken cancellationToken)
         {
-            var owner = await GetCurrentOwnerAsync(cancellationToken);
+            var owner = CurrentOwner.Resolve(User);
             if (owner is null)
             {
                 return Unauthorized();
@@ -140,7 +140,7 @@ namespace LoginAndReg.Controllers
         [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
         public async Task<IActionResult> DeleteMyModel(Guid id, CancellationToken cancellationToken)
         {
-            var owner = await GetCurrentOwnerAsync(cancellationToken);
+            var owner = CurrentOwner.Resolve(User);
             if (owner is null)
             {
                 return Unauthorized();
@@ -181,14 +181,6 @@ namespace LoginAndReg.Controllers
             await _context.SaveChangesAsync(cancellationToken);
             return NoContent();
         }
-
-        /// <summary>
-        /// The owner as a string (step 4.3a): <c>sub</c> for the Auth RS256
-        /// tokens, the legacy numeric id for the HS256 monolith tokens — see
-        /// <see cref="CurrentOwner"/>. Null means unauthenticated.
-        /// </summary>
-        private Task<string?> GetCurrentOwnerAsync(CancellationToken cancellationToken)
-            => CurrentOwner.ResolveAsync(_context, User, cancellationToken);
 
         private async Task<IReadOnlyList<ModelDto>> ToModelDtosAsync(
             IReadOnlyList<UserFile> files,
