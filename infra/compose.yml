@@ -67,6 +67,14 @@ services:
         condition: service_healthy
     environment:
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}
+      # Step 4.3c.2b safety pin (ADR 0018 §16): a plain `make up` applies
+      # monolith migrations only up to the migration BEFORE the irreversible
+      # Users/Persons drop, so a routine rebuild can never drop those tables
+      # on its own. The full chain (including the drop) is applied only via
+      # the explicit command: make migrate-monolith-full (i.e.
+      # MONOLITH_MIGRATE_TARGET=full). Unpinned to `full` once the drop has
+      # been applied to the dev database (end of 4.3c.2b).
+      MONOLITH_MIGRATE_TARGET: ${MONOLITH_MIGRATE_TARGET:-20261127001848_UserFilesUserIdToText}
     # The image ENTRYPOINT is [dotnet, LoginAndReg.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]
