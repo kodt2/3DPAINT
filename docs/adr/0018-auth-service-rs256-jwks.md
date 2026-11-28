@@ -480,6 +480,102 @@ Identity (PBKDF2-HMAC-SHA512, 100 000 итераций, 16-байтовая со
   (`'1'`, `'5'`, …) — в 4.3b **не удаляются** (чистка — 4.3c, только с
   отдельным подтверждением).
 
+### 14. Пересмотр параметров хэширования паролей (2026-12-01)
+
+Решение человека (2026-12-01): **сейчас не меняем** — Auth остаётся на
+дефолте Identity .NET 10: PBKDF2-HMAC-SHA512, **100 000** итераций,
+соль 16 Б (§12). Причины: параметры работают, менять ради соответствия
+бенчмарку — отдельное решение с последствиями для времени ответа логина
+и для всех существующих хэшей (пересохранение при следующем входе).
+
+**Сверка с OWASP Password Storage Cheat Sheet** (проверено по
+`cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html`,
+доступ 2026-12-01; бенчмарк страницы — декабрь 2022, RTX 4000 GPU):
+
+| Алгоритм | Рекомендация OWASP (на дату проверки) |
+|---|---|
+| PBKDF2-HMAC-SHA256 | 600 000 итераций (рекомендуемый) |
+| **PBKDF2-HMAC-SHA512** | **220 000 итераций** |
+| PBKDF2-HMAC-SHA1 | 1 400 000 (legacy, для новых систем не выбирать) |
+| FIPS-140 | PBKDF2, ≥ 600 000 итераций, HMAC-SHA-256 |
+
+Текущее значение Auth (100 000, SHA-512) **ниже** текущей рекомендации
+OWASP для SHA-512 (220 000). Расхождение зафиксировано осознанно.
+
+**Условие пересмотра** (когда возвращаться к параметрам):
+
+1. Изменилась рекомендация OWASP/NIST для PBKDF2 (повторно сверить цифры
+   по источнику; если доступ к сети недоступен — пометить «не
+   проверено» и не менять по памяти).
+2. Или человек принял решение привести Auth к актуальной рекомендации
+   (на 2026-12-01 это `PasswordHasherOptions:IterationCount = 220000`
+   в конфиге Auth — без кода, параметры уже из опций).
+
+Механика пересмотра (без миграции данных): work factor зашит в сам хэш
+(V3-формат, §12), поэтому при смене `IterationCount` существующие хэши
+**пересохраняются автоматически при следующем успешном входе**
+(`SuccessRehashNeeded` → `UserManager.ChangePasswordAsync`-путь Identity);
+неактивные пользователи останутся на старых параметрах до своего входа —
+это штатное поведение, принятное OWASP тем же разделом (work factor
+может повышаться постепенно, старые хэши можно оставить до входа
+пользователя).
+
+### 15. Удаление legacy-auth-кода монолита (шаг 4.3c.1, 2026-12-02)
+
+После 4.3b весь трафик auth идёт через Auth; legacy-код монолита стал
+мёртвым (снаружи недостижим с 4.3b). 4.3c.1 — только код и конфиг, **без
+миграций БД и без удаления данных** (это 4.3c.2, отдельное подтверждение).
+Rollback-тег: `pre-auth-cleanup`.
+
+**Удалено (14 файлов):** `Controllers/AuthApiController.cs`,
+`Models/Api/{LoginRequest,RegisterRequest,AuthUserDto}.cs`,
+`Models/ViewModels/{LoginViewModel,RegistrationViewModel}.cs`,
+`Services/{AccountService,IAccountService,PasswordService,IPasswordService,
+JwtService,AuthCookie}.cs`, `Security/JwtSchemes.cs`,
+`tests/LegacyTokenTests.cs`.
+
+**`Program.cs`:** HS256-схема удалена — осталась **одна** дефолтная
+JwtBearer-схема RS256/JWKS (§11: ленивый JWKS, `kid`, 401-не-500, throttle
+30 с). Кастомный 401-middleware и выбор схемы по JOSE `alg`
+(`JwtSchemes.ForToken`) удалены: JSON-401 теперь отдаёт `OnChallenge`
+ JwtBearer (`{"code":"unauthorized","message":"Authentication required"}`),
+`[Authorize]` работает через default-схему. `JwtOptions` урезан до
+`ClockSkewSeconds`; из `appsettings*` удалены `Jwt:Key/Issuer/Audience/
+ExpiryMinutes`.
+
+**`CurrentOwner`:** синхронный `Resolve(ClaimsPrincipal)` — только `sub`
+(фолбэк на mapped `NameIdentifier`); lookup «логин → `Users.id`» удалён —
+HS256-токенов больше нет, `Users`-таблица не читается.
+
+**`/api/me` удалён из монолита** (`ApiStatusController` остался только с
+`/api/health`): с 4.3b Gateway точный `/api/me` отдаёт Auth (ADR 0011 §6.3).
+OpenAPI монолита больше не содержит `/api/auth/**` и `/api/me`; слияние
+`gen:api` не изменилось по составу (10 путей, 9 схем; DTO-тела идентичны —
+Auth-документ их отдаёт), перестановка путей в `schema.ts` — косметика.
+
+**Сущности `User`/`Person` заморожены, а не удалены:** `Migrations
+ModelSnapshot` их ссылает — удаление `DbSet`/сущностей автоматически
+сгенерировало бы drop-миграцию, а 4.3c.1 миграции не создаёт. Таблицы
+`"Users"`/`"Persons"` остаются в БД (локальные dev-данные, осиротевшие
+числовые владельцы); drop — в 4.3c.2 отдельной миграцией.
+
+**Конфиг:** `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` удалены из
+`infra/env/.env.example` и `infra/compose.yml` (монолит). Осталось
+`JWT_CLOCK_SKEW_SECONDS` + `AUTH_JWKS_*`/`AUTH_JWT_*`. Защита от
+регрессии: `check-prod-stack.sh` §2c — `make check-prod` падает, если в
+production-профиле монолита появятся `Jwt__Key`/`Jwt__Issuer`/
+`Jwt__Audience`.
+
+**Тесты монолита:** `LegacyTokenTests` удалён; `TestTokens` — только
+RS256; `OwnerResolutionTests` без legacy-теста (RS256-sub/IDOR и
+невидимость legacy-числовых владельцев сохранены); проверки
+`Rs256TokenTests`/`JwksUnavailableTests`/`JwksThrottleTests` перенесены с
+`/api/me` на owner-эндпоинт `/api/models`.
+
+**Что НЕ сделано (4.3c.2, после отдельного подтверждения):** drop
+`"Users"`/`"Persons"` миграцией, `pg_dump`-бэкап и проверка restore,
+инвентаризация и удаление осиротевших `user_files`/S3-объектов.
+
 ## Последствия
 
 - **Плюс:** Auth автономен (своя БД, свои ключи, свои миграции), dev

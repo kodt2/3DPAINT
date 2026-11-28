@@ -2,9 +2,7 @@ using LoginAndReg.Models.Options;
 using LoginAndReg.OpenApi;
 using LoginAndReg.Security;
 using LoginAndReg.Services;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Http;
@@ -84,15 +82,8 @@ if (args.Length > 0 && args[0] == "migrate")
 // lazily (on the first RS256 token), so a down Auth service does not block
 // monolith startup or the /api/health probe.
 builder.Services.AddSingleton(sp =>
-{
-    var jwt = ReadJwtOptions(sp.GetRequiredService<IConfiguration>());
-    return new JwtService(jwt.Key, jwt.ExpiryMinutes, jwt.Issuer, jwt.Audience);
-});
-builder.Services.AddSingleton(sp =>
     ReadAuthJwksOptions(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<JwksKeyProvider>();
-builder.Services.AddScoped<IPasswordService, PasswordService>();
-builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddScoped<IFileStorageService, FileStorageService>();
 
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
@@ -157,27 +148,20 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// Two JWT schemes (step 4.3a, ADR 0018): the legacy HS256 (monolith-issued)
-// and the RS256 from the Auth service (JWKS-validated). The 401 middleware
-// below picks the scheme per request from the JOSE <c>alg</c> header.
-// Neither scheme is weakened: signature, issuer, audience and lifetime are
-// validated for both; ClockSkew is the same for both.
-Task MessageReceivedReadJwtCookie(MessageReceivedContext context)
-{
-    if (context.Request.Cookies.TryGetValue(AuthCookie.Name, out var token) && !string.IsNullOrWhiteSpace(token))
-    {
-        context.Token = token;
-    }
-
-    return Task.CompletedTask;
-}
-
-// The JwtBearer configure actions run lazily — on the first options
+// Single JWT scheme (step 4.3c.1, ADR 0018 §15): RS256 tokens from the
+// Auth service, validated against its JWKS. The legacy HS256 scheme was
+// removed together with the monolith auth endpoints — the Gateway routes
+// /api/auth/** and /api/me to the Auth service since 4.3b (ADR 0011 §6.3).
+// Nothing is weakened: signature, issuer, audience and lifetime are all
+// validated (AuthJwks:Issuer / AuthJwks:Audience).
+//
+// The JwtBearer configure action runs lazily — on the first options
 // resolution (the first authentication request, i.e. after Build()) — so
 // the JwksKeyProvider is captured through this local and assigned right
 // after the app is built below. The configuration is read inside the
-// configure actions for the same reason: only from the build on are the
+// configure action for the same reason: only from the build on are the
 // in-memory overrides of the test stand visible.
+const string JwtCookieName = "jwt"; // set by the Auth service through the Gateway
 JwksKeyProvider? jwksProvider = null;
 JwksKeyProvider RequireJwksProvider() => jwksProvider
     ?? throw new InvalidOperationException("JwksKeyProvider is not initialized yet.");
@@ -188,30 +172,11 @@ builder.Services.AddAuthentication(options =>
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
     options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
 })
-.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
-{
-    var jwt = ReadJwtOptions(configuration);
-    options.RequireHttpsMetadata = false;
-    options.SaveToken = true;
-    options.Events = new JwtBearerEvents { OnMessageReceived = MessageReceivedReadJwtCookie };
-    options.TokenValidationParameters = new TokenValidationParameters
-    {
-        ValidateIssuer = true,
-        ValidIssuer = jwt.Issuer,
-        ValidateAudience = true,
-        ValidAudience = jwt.Audience,
-        ValidateLifetime = true,
-        ValidateIssuerSigningKey = true,
-        ClockSkew = TimeSpan.FromSeconds(jwt.ClockSkewSeconds),
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key))
-    };
-})
-.AddJwtBearer(JwtSchemes.Rs256, options =>
+.AddJwtBearer(options =>
 {
     // Keys come from our own lazy JwksKeyProvider (no built-in metadata
     // download), so RequireHttpsMetadata is moot; the http-allowance for the
     // internal Auth address is the explicit AuthJwks:RequireHttps config.
-    var jwks = RequireJwksProvider();
     var jwt = ReadJwtOptions(configuration);
     var authJwks = ReadAuthJwksOptions(configuration);
 
@@ -221,7 +186,12 @@ builder.Services.AddAuthentication(options =>
     {
         OnMessageReceived = async context =>
         {
-            await MessageReceivedReadJwtCookie(context);
+            if (context.Request.Cookies.TryGetValue(JwtCookieName, out var token)
+                && !string.IsNullOrWhiteSpace(token))
+            {
+                context.Token = token;
+            }
+
             if (string.IsNullOrWhiteSpace(context.Token))
             {
                 return;
@@ -231,23 +201,38 @@ builder.Services.AddAuthentication(options =>
             // resolver hook is synchronous, so the async (throttled) JWKS
             // fetch happens here. Any miss becomes a clean 401 (Fail),
             // never a 500.
-            if (!JwtTokenHeader.TryParse(context.Token, out var alg, out var kid))
+            if (!JwtTokenHeader.TryParse(context.Token, out _, out var kid))
             {
                 context.Fail("Malformed JWT header.");
                 return;
             }
 
+            // The monolith issues no tokens anymore: every access token is
+            // an Auth RS256 one and must carry its key id in the header.
             if (string.IsNullOrWhiteSpace(kid))
             {
-                context.Fail("RS256 token without a kid.");
+                context.Fail("Access token without a kid (only Auth RS256 tokens are accepted).");
                 return;
             }
 
+            var jwks = RequireJwksProvider();
             var result = await jwks.EnsureLoadedAsync(kid!, context.HttpContext.RequestAborted);
             if (result is not JwksLoadResult.Found)
             {
                 context.Fail($"Signing key '{kid}' is not available (JWKS: {result}).");
             }
+
+        },
+        // /api/** must answer 401 with a JSON body (the SPA parses it)
+        // instead of the default empty challenge.
+        OnChallenge = async context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.ContentType = "application/json";
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+            await context.Response.WriteAsync(
+                "{\"code\":\"unauthorized\",\"message\":\"Authentication required\"}");
+            context.HandleResponse();
         }
     };
     options.TokenValidationParameters = new TokenValidationParameters
@@ -259,19 +244,20 @@ builder.Services.AddAuthentication(options =>
         ValidateLifetime = true,
         ValidateIssuerSigningKey = true,
         ClockSkew = TimeSpan.FromSeconds(jwt.ClockSkewSeconds),
-        // Note: inbound claim mapping (sub -> ClaimTypes.NameIdentifier) is
-        // handler-level, not configurable through TokenValidationParameters;
-        // the owner is therefore read explicitly from "sub" with the mapped
-        // NameIdentifier as the documented fallback (CurrentOwner in
-        // ModelsApiController). A test pins the sub-based resolution.
+        // The owner is read explicitly from "sub" (CurrentOwner): inbound
+        // claim mapping is handler-level, not a TokenValidationParameters
+        // setting. A test pins the sub-based resolution.
         // The kid arrives from the JWS header (third resolver parameter) —
         // no dependency on the concrete SecurityToken type, which differs
         // between the IdentityModel 7.x (middleware) and 8.x (app) lines.
         IssuerSigningKeyResolver = (token, securityToken, kid, parameters) =>
-            kid is not null
-            && jwks.Resolve(kid) is SecurityKey key
-                ? new List<SecurityKey> { key }
-                : new List<SecurityKey>()
+        {
+            var jwks = RequireJwksProvider();
+            return kid is not null
+                && jwks.Resolve(kid) is SecurityKey key
+                    ? new List<SecurityKey> { key }
+                    : new List<SecurityKey>();
+        }
     };
 });
 
@@ -286,9 +272,9 @@ ReadJwtOptions(builder.Configuration);
 ReadAuthJwksOptions(builder.Configuration);
 ReadMinioOptions(builder.Configuration);
 
-// See RequireJwksProvider above: the JwtBearer options actions (and with
-// them the JWKS-validated scheme) only run on the first authentication
-// request, so assigning the provider here is always in time.
+// See RequireJwksProvider above: the JwtBearer options action (and with it
+// the JWKS-validated scheme) only runs on the first authentication request,
+// so assigning the provider here is always in time.
 jwksProvider = app.Services.GetRequiredService<JwksKeyProvider>();
 
 try
@@ -341,6 +327,7 @@ app.Use(async (context, next) =>
         "Unsupported Media Type",
         "JSON API endpoints accept only 'Content-Type: application/json'.");
 });
+
 
 app.UseAuthentication();
 
@@ -434,55 +421,6 @@ static bool HasApplicationJsonContentType(HttpRequest request)
     return mediaRange.Equals("application/json", StringComparison.OrdinalIgnoreCase);
 }
 
-// True when the endpoint carries [Authorize] without an [AllowAnonymous] override.
-static bool RequiresAuthorization(HttpContext context)
-{
-    var endpoint = context.GetEndpoint();
-    if (endpoint is null)
-    {
-        return false;
-    }
-
-    return endpoint.Metadata.GetMetadata<IAuthorizeData>() is not null
-           && endpoint.Metadata.GetMetadata<AllowAnonymousAttribute>() is null;
-}
-
-// /api/** must answer 401 with a JSON body (the SPA parses it) instead of the
-// default empty challenge. Done here — before authorization — so the JWT
-// handler never touches the response it would otherwise start for us.
-// Non-/api paths keep the legacy challenge behavior untouched.
-app.Use(async (context, next) =>
-{
-    // Only endpoints that actually require authentication ([AllowAnonymous]
-    // probes such as /api/health are left alone).
-    if (context.Request.Path.StartsWithSegments("/api") && RequiresAuthorization(context))
-    {
-        // Step 4.3a: pick the scheme from the token's JOSE header — the
-        // legacy HS256 (default) or the RS256 from the Auth service. A
-        // malformed token falls back to the legacy scheme and fails there.
-        var scheme = JwtSchemes.ForToken(context.Request.Cookies[AuthCookie.Name]);
-        var authResult = await context.AuthenticateAsync(scheme);
-
-        // .NET 8's AuthenticateAsync(scheme) does not assign context.User;
-        // without it UseAuthorization would challenge even on success.
-        if (authResult.Succeeded && authResult.Principal is not null)
-        {
-            context.User = authResult.Principal;
-        }
-
-        if (!authResult.Succeeded)
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            context.Response.ContentType = "application/json";
-            context.Response.Headers.WWWAuthenticate = "Bearer";
-            await context.Response.WriteAsync(
-                "{\"code\":\"unauthorized\",\"message\":\"Authentication required\"}");
-            return;
-        }
-    }
-
-    await next();
-});
 
 app.UseAuthorization();
 
@@ -515,24 +453,16 @@ static IReadOnlyList<string> ParseAllowedExtensions(string? raw)
 }
 
 /// <summary>
-/// Reads and validates the HS256 options. Single source of truth for what a
-/// valid configuration is: called by the DI registration, the JwtBearer
-/// configure actions and the post-build startup validation.
+/// Reads the JWT lifetime-validation options (step 4.3c.1: after the HS256
+/// scheme removal only the clock skew is left; the issuing-side key/issuer/
+/// audience expired with the monolith auth endpoints — the Auth service owns
+/// them now, ADR 0018 §15). Called by the JwtBearer configure action and the
+/// post-build startup validation.
 /// </summary>
 static JwtOptions ReadJwtOptions(IConfiguration configuration)
 {
     var jwt = configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
-        ?? throw new InvalidOperationException("JWT configuration is missing.");
-    if (string.IsNullOrWhiteSpace(jwt.Key))
-    {
-        throw new InvalidOperationException("JWT key is not configured!");
-    }
-    if (string.IsNullOrWhiteSpace(jwt.Issuer) || string.IsNullOrWhiteSpace(jwt.Audience))
-    {
-        // Step 4.3a: the HS256 tokens carry iss/aud and both are validated on
-        // read, so the values must exist (they were in the config before, unused).
-        throw new InvalidOperationException("JWT issuer and audience are not configured!");
-    }
+        ?? new JwtOptions();
     if (jwt.ClockSkewSeconds < 0)
     {
         throw new InvalidOperationException("Jwt:ClockSkewSeconds must be >= 0.");

@@ -2,14 +2,17 @@ using Xunit;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
-using System.Text.Json;
 
 namespace LoginAndReg.Tests;
 
 /// <summary>
-/// Auth RS256 tokens (step 4.3a): the monolith validates tokens issued by
-/// the Auth service against its JWKS endpoint (lazy fetch, kid matching).
-/// Full validation contract: signature, issuer, audience and expiry.
+/// Auth RS256 tokens (steps 4.3a / 4.3c.1): the monolith validates tokens
+/// issued by the Auth service against its JWKS endpoint (lazy fetch, kid
+/// matching) — the RS256/JWKS scheme is the monolith's only JWT scheme since
+/// the HS256 removal (ADR 0018 §15). Full validation contract: signature,
+/// issuer, audience and expiry. The probes go to the owner-scoped
+/// <c>/api/models</c> endpoint: the monolith /api/me belongs to the Auth
+/// service now (gateway route, 4.3b).
 /// </summary>
 public sealed class Rs256TokenTests : IAsyncLifetime
 {
@@ -50,18 +53,8 @@ public sealed class Rs256TokenTests : IAsyncLifetime
     {
         var token = TestTokens.MakeRs256(_key, Kid, sub: Sub, login: "authuser");
 
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var body = await response.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(body);
-
-        // The RS256 path resolves the identity from the token only (no
-        // monolith Users/Persons join): the login comes from unique_name and
-        // the profile fields are null (they belong to the Auth service).
-        Assert.Equal("authuser", doc.RootElement.GetProperty("login").GetString());
-        Assert.Equal(JsonValueKind.Null,
-            doc.RootElement.GetProperty("fullName").ValueKind);
     }
 
     [Fact]
@@ -72,7 +65,7 @@ public sealed class Rs256TokenTests : IAsyncLifetime
         var otherKey = TestTokens.NewRsaKey();
         var token = TestTokens.MakeRs256(otherKey, Kid, sub: Sub, login: "authuser");
 
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
@@ -80,7 +73,7 @@ public sealed class Rs256TokenTests : IAsyncLifetime
     public async Task Rs256_WrongIssuer_Returns401()
     {
         var token = TestTokens.MakeRs256(_key, Kid, sub: Sub, login: "authuser", issuer: "3dpaint.wrong");
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
@@ -88,7 +81,7 @@ public sealed class Rs256TokenTests : IAsyncLifetime
     public async Task Rs256_WrongAudience_Returns401()
     {
         var token = TestTokens.MakeRs256(_key, Kid, sub: Sub, login: "authuser", audience: "3dpaint.wrong");
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
@@ -97,7 +90,7 @@ public sealed class Rs256TokenTests : IAsyncLifetime
     {
         var token = TestTokens.MakeRs256(_key, Kid, sub: Sub, login: "authuser",
             expires: DateTimeOffset.UtcNow.AddMinutes(-5));
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
@@ -107,7 +100,7 @@ public sealed class Rs256TokenTests : IAsyncLifetime
         // A valid RS256 token without a kid header cannot be matched against
         // any JWKS entry and must be rejected (no key guessing).
         var token = MakeRs256WithoutKid();
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
@@ -119,7 +112,7 @@ public sealed class Rs256TokenTests : IAsyncLifetime
         {
             Subject = new System.Security.Claims.ClaimsIdentity(new[]
             {
-                new System.Security.Claims.Claim("sub", "42"),
+                new System.Security.Claims.Claim("sub", Sub),
                 new System.Security.Claims.Claim("unique_name", "authuser"),
             }),
             SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.RsaSha256),

@@ -34,12 +34,19 @@ public class AppDbContext : DbContext
             entity.HasIndex(f => f.user_id);
             entity.HasIndex(f => new { f.user_id, f.file_name }).IsUnique();
 
-            // No FK to Users since step 4.3a: user_id is a string owner id
-            // (Auth sub for RS256 tokens, legacy numeric id as a string for
-            // HS256 tokens). Auth users are not in this database (ADR 0018).
+            // No FK to Users since step 4.3a: user_id is a string owner id —
+            // the Auth service's sub (lower-case GUID). Legacy rows keep
+            // their numeric string owners (orphaned since 4.3b). Auth users
+            // are not in this database (ADR 0018).
         });
     }
 
+    // FROZEN (step 4.3c.1, ADR 0018 §15): the Users/Persons tables still
+    // exist in the database (local dev accounts; orphaned numeric
+    // UserFile owners). No monolith code reads or writes them anymore —
+    // user data lives in the Auth service. The entities stay in the EF
+    // model only because the Migrations ModelSnapshot references them;
+    // the tables are dropped in step 4.3c.2 as a separate migration.
     public DbSet<User> Users => Set<User>();
     public DbSet<Person> Persons => Set<Person>();
 

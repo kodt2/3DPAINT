@@ -5,11 +5,10 @@ namespace LoginAndReg.Security;
 
 /// <summary>
 /// Parses the JOSE header of a JWT without validating it (step 4.3a): the
-/// monolith needs the <c>alg</c>/<c>kid</c> to pick the JwtBearer scheme
-/// (HS256 legacy vs RS256-from-Auth) and to prefetch the signing key from
-/// the Auth JWKS before validation. Untrusted input: any malformed token is
-/// simply "unrecognized" and falls back to the legacy scheme, where it fails
-/// signature validation with a 401.
+/// monolith needs the <c>kid</c> to prefetch the signing key from the Auth
+/// JWKS before validation (step 4.3c.1: single RS256 scheme — every access
+/// token must carry a kid; tokens without one fail with a 401). Untrusted
+/// input: any malformed token is simply "unrecognized" and fails with a 401.
 /// </summary>
 public static class JwtTokenHeader
 {

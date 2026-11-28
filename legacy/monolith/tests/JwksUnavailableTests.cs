@@ -42,14 +42,14 @@ public sealed class JwksUnavailableTests : IAsyncLifetime
         var key = TestTokens.NewRsaKey();
         var token = TestTokens.MakeRs256(key, "kid-dead", sub: Sub, login: "authuser");
 
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
     public async Task MalformedToken_Returns401_Not500()
     {
-        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me",
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models",
             jwtToken: "not-a-jwt-at-all");
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

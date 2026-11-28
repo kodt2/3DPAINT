@@ -54,8 +54,8 @@ public sealed class JwksThrottleTests : IAsyncLifetime
 
         var hitsBefore = _jwks.HitCount;
 
-        var first = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
-        var second = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var first = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
+        var second = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
 
         Assert.Equal(HttpStatusCode.Unauthorized, first.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, second.StatusCode);
@@ -72,11 +72,11 @@ public sealed class JwksThrottleTests : IAsyncLifetime
         // the same kid must not trigger another document fetch.
         var token = TestTokens.MakeRs256(_key, "kid-present", sub: Sub, login: "authuser");
 
-        var first = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var first = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
         var hitsAfterFirst = _jwks.HitCount;
-        var second = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/me", jwtToken: token);
+        var second = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: token);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
 
         Assert.Equal(hitsAfterFirst, _jwks.HitCount);

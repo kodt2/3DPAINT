@@ -86,16 +86,15 @@ services:
       # (npm run gen:api); production-like stacks keep the Production default.
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - ConnectionStrings__DefaultConnection=Host=db;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}
-      - Jwt__Key=${JWT_SECRET}
-      - Jwt__Issuer=${JWT_ISSUER}
-      - Jwt__Audience=${JWT_AUDIENCE}
-      - Jwt__ExpiryMinutes=60
-      # Clock skew for JWT lifetime validation, both schemes (step 4.3a).
+      # The monolith issues no tokens anymore (step 4.3c.1): the only JWT
+      # setting left is the clock skew for lifetime validation of the Auth
+      # RS256 tokens.
       - Jwt__ClockSkewSeconds=${JWT_CLOCK_SKEW_SECONDS:-30}
       # RS256 tokens from the Auth service are validated against its JWKS
-      # (step 4.3a, ADR 0018). Issuer/audience reuse the Auth values so the
-      # signing and validating sides can never drift apart. JWKS is fetched
-      # lazily — a down Auth service does not block startup or /api/health.
+      # (steps 4.3a / 4.3c.1, ADR 0018). Issuer/audience reuse the Auth
+      # values so the signing and validating sides can never drift apart.
+      # JWKS is fetched lazily — a down Auth service does not block startup
+      # or /api/health.
       - AuthJwks__Url=${MONOLITH_JWKS_URL:-http://auth:8080/.well-known/jwks.json}
       - AuthJwks__Issuer=${AUTH_JWT_ISSUER:-3dpaint.auth}
       - AuthJwks__Audience=${AUTH_JWT_AUDIENCE:-3dpaint}

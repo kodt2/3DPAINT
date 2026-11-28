@@ -633,3 +633,57 @@ Gateway-тесты 72/72; `make e2e` 34 passed; `make e2e-short` 1 passed;
 `Set-Cookie` `jwt` (`Path=/`, Lax) и `rt` (`Path=/api/auth`, Strict),
 `/api/me` 200, legacy-аккаунт → 401, `/` и `/Account/Login` → 302
 `/spa/`, `/swagger` → 404.
+
+## 20. Монолит: legacy-auth-код удалён (шаг 4.3c.1, 2026-12-02, ADR 0018 §15)
+
+### 20.1 Что изменилось
+
+- **Удалено 14 файлов** (ADR 0018 §15): `AuthApiController`,
+  `LoginRequest`/`RegisterRequest`/`AuthUserDto` (Models/Api),
+  `LoginViewModel`/`RegistrationViewModel`, `AccountService`/`IAccountService`,
+  `PasswordService`/`IPasswordService`, `JwtService`, `AuthCookie`,
+  `JwtSchemes`, тест `LegacyTokenTests`.
+- **`Program.cs`**: HS256-схема удалена — единственная JwtBearer-схема
+  RS256/JWKS (ленивый JWKS по `kid`, 401-не-500, throttle 30 с — как в §18).
+  JSON-401 отдаёт `OnChallenge`; кастомный 401-middleware и выбор схемы по
+  JOSE `alg` удалены. `JwtOptions` — только `ClockSkewSeconds`.
+- **`/api/me` удалён из монолита** (`ApiStatusController` — только
+  `/api/health`); точный `/api/me` отдаёт Auth (маршрут Gateway, §19).
+  OpenAPI монолита: только `/api/config`, `/api/files`, `/api/health`,
+  `/api/models`, `/api/models/{id}` (схемы без auth-DTO).
+- **`CurrentOwner`** — синхронный, только `sub` (фолбэк на mapped
+  `NameIdentifier`); lookup «логин → `Users.id`» удалён, таблица `"Users"`
+  кодом не читается.
+- **`User`/`Person` заморожены** (комментарии FROZEN в `AppDbContext` и в
+  сущностях): `DbSet`/сущности остались, т.к. `Migrations ModelSnapshot` их
+  ссылает — их удаление автосгенерировало бы drop-миграцию, а 4.3c.1
+  миграций не создаёт. Таблицы `"Users"`/`"Persons"` в БД **остаются**
+  (drop — 4.3c.2, отдельная миграция + бэкап + подтверждение).
+- **Конфиг:** `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` удалены из
+  `.env.example` и `compose.yml`; в монолите остались
+  `JWT_CLOCK_SKEW_SECONDS` и `AUTH_JWKS_*`/`AUTH_JWT_*`.
+  `check-prod-stack.sh` §2c: `make check-prod` падает, если
+  `Jwt__Key`/`Jwt__Issuer`/`Jwt__Audience` вернутся в production-профиль
+  монолита.
+- **Тесты монолита:** `TestTokens` — только RS256; legacy-тест владельца
+  удалён (RS256-sub/IDOR + невидимость legacy-числовых владельцев
+  сохранены); `Rs256TokenTests`/`JwksUnavailableTests`/`JwksThrottleTests`
+  пробы авторизации — на `/api/models` (вместо `/api/me`).
+- **Rollback-тег:** `pre-auth-cleanup` (на `main` перед 4.3c.1).
+
+### 20.2 Последствия
+
+- Поведение системы **не изменилось**: маршруты Gateway те же (§19),
+  SPA-контракт тот же. `gen:api`: состав merged-схемы не изменился
+  (10 путей, 9 схем, DTO-тела идентичны — Auth-документ отдаёт auth-пути);
+  в `schema.ts` переставились пути за монолитным документом (косметика).
+- Локальные dev-аккаунты монолита (34 в `"Users"`) и 24 осиротевших файла с
+  числовыми `user_id` **не тронуты** (данные; чистка — 4.3c.2).
+
+### 20.3 Валидация
+
+Сборка монолита (Docker .NET 8) и тестов — 0 ошибок; `make test` /
+`make test-auth` / `make e2e` / `make e2e-short` / `make e2e-https` /
+`make check-prod` — см. отчёт шага 4.3c.1. Live-смоук через Gateway:
+register/login/`/api/me`/upload/models с Auth-токеном, 401-JSON на
+защищённом эндпоинте без токена.
