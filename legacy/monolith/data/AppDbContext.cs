@@ -17,14 +17,6 @@ public class AppDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<Person>()
-            .Property(p => p.birth_date)
-            .HasColumnType("date");
-
-        modelBuilder.Entity<User>()
-            .HasIndex(u => u.login)
-            .IsUnique();
-
         modelBuilder.Entity<UserFile>(entity =>
         {
             entity.Property(f => f.storage_path).IsRequired().HasMaxLength(500);
@@ -34,21 +26,17 @@ public class AppDbContext : DbContext
             entity.HasIndex(f => f.user_id);
             entity.HasIndex(f => new { f.user_id, f.file_name }).IsUnique();
 
-            // No FK to Users since step 4.3a: user_id is a string owner id —
+            // No FK to any users table: user_id is a string owner id —
             // the Auth service's sub (lower-case GUID). Legacy rows keep
             // their numeric string owners (orphaned since 4.3b). Auth users
-            // are not in this database (ADR 0018).
+            // are not in this database (ADR 0018). The legacy Users/Persons
+            // tables were dropped in step 4.3c.2 (migration
+            // DropUsersAndPersons, ADR 0018 §16).
         });
     }
 
-    // FROZEN (step 4.3c.1, ADR 0018 §15): the Users/Persons tables still
-    // exist in the database (local dev accounts; orphaned numeric
-    // UserFile owners). No monolith code reads or writes them anymore —
-    // user data lives in the Auth service. The entities stay in the EF
-    // model only because the Migrations ModelSnapshot references them;
-    // the tables are dropped in step 4.3c.2 as a separate migration.
-    public DbSet<User> Users => Set<User>();
-    public DbSet<Person> Persons => Set<Person>();
-
+    // The legacy User/Person entities were removed from the model in step
+    // 4.3c.2 (ADR 0018 §16): the DropUsersAndPersons migration drops the
+    // Users/Persons tables. User data belongs to the Auth service.
     public DbSet<UserFile> UserFiles => Set<UserFile>();
 }

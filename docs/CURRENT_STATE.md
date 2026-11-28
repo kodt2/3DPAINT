@@ -687,3 +687,67 @@ Gateway-тесты 72/72; `make e2e` 34 passed; `make e2e-short` 1 passed;
 `make check-prod` — см. отчёт шага 4.3c.1. Live-смоук через Gateway:
 register/login/`/api/me`/upload/models с Auth-токеном, 401-JSON на
 защищённом эндпоинте без токена.
+
+## 21. Подготовка к удалению Users/Persons (шаг 4.3c.2a, 2026-12-02, ADR 0018 §16)
+
+### 21.1 Что изменилось
+
+4.3c.2a — **только подготовка, read-only к живой БД/S3** (никаких записей
+в живые данные):
+
+- **Бэкап** обеих БД (`pg_dump -Fc`) в `~/backups/3dpaint/20261128-161732/`
+  (вне репозитория, 700/600, `manifest.txt` с sha256). Restore проверен на
+  временном Postgres: оба дампа восстанавливаются (exit 0), **числа строк
+  всех таблиц совпадают** (монолит: `Users` 34, `Persons` 34,
+  `UserFiles` 24; auth: `AspNetUsers` 3, `RefreshTokens` 6, …).
+- **`.gitignore`**: добавлены `*.dump`, `*.sql`, `backups/` — бэкапы не
+  попадают в репозиторий.
+- **Инвентаризация сирот** (read-only; отчёт в бэкап-каталоге):
+  `UserFiles` — 24 строки, **все** с не-GUID владельцем (0 строк с GUID);
+  S3-сироты — 48 объектов (24 original + 24 thumbnail), 49 751 856 Б
+  (47.4 MiB < порога 500 MiB); несвязанные с БД объекты — 3 (2 068 Б,
+  тестовые остатки) — cleanup их не трогает.
+- **Cleanup-инструмент**: `legacy/monolith/tools/orphan-cleanup.py`
+  (dry-run по умолчанию; `--apply` только явно; только строки с не-GUID
+  владельцем — guard и в SELECT, и в DELETE; до удаления — backup-копия
+  каждого объекта со сверкой размера; size guard 500 MiB; идемпотентен;
+  exit ≠ 0 при любой ошибке) + тестовый harness
+  `test-orphan-cleanup.sh` (T1–T4 на одноразовом стенде монолита: dry-run
+  ничего не меняет; guard останавливает; apply удаляет только сироты и не
+  трогает GUID-владельца/несвязанные объекты; повтор — no-op). Скрипт —
+  временный, живёт в `legacy/monolith/tools/` и исчезнет вместе с
+  монолитом (ADR 0018 §16).
+- **Миграция `20261128170914_DropUsersAndPersons`** создана (не
+  применена к живой БД): `Up()` — drop `"Persons"`/`"Users"` (FK
+  `UserFiles→Users` снят в 4.3a); `Down()` — пересоздаёт обе таблицы.
+  Сущности `User`/`Person`, их `DbSet` и конфиги удалены из `AppDbContext`
+  (размораживание §15), snapshot обновлён. Репетиция на восстановленной
+  из бэкапа временной копии: `migrate` → таблицы удалены, `UserFiles` на
+  месте; откат до `20261127001848` → `Down()` пересоздал таблицы.
+- **Тесты**: `JwksUnavailableTests.ProtectedEndpoint_WithoutCookie_
+Returns401` восстановлен (потерян с `LegacyTokenTests`; защищённый
+эндпоинт без токена → 401, теперь на `/api/models`).
+
+### 21.2 Состояние данных (не изменено)
+
+Живая БД монолита как была: `"Users"` (34), `"Persons"` (34),
+`"UserFiles"` (24 — все с не-GUID `user_id`), `__EFMigrationsHistory`
+(2 записи — новая миграция на живую БД **не применялась**). S3 — 51
+объект. Кодовый rollback-тег: `pre-auth-cleanup`.
+
+### 21.3 Что остаётся на 4.3c.2b (отдельная явная команда человека)
+
+1. свежий `pg_dump` обеих БД → 2. `migrate` в живой БД → 3.
+`orphan-cleanup.py --mode dry-run` (сверка с §21.1) → 4.
+`orphan-cleanup.py --mode apply` (backup-копия 48 объектов + удаление) →
+5. smoke-проверки. Rollback: restore `pg_dump`. Решения, ожидающие
+человека: запускать ли 4.3c.2b, судьба 3 несвязанных объектов, срок
+хранения бэкапов.
+
+### 21.4 Валидация
+
+`make test-monolith` — 15/15 (включая `MigrationPreservationTests` с новой
+миграцией в цепочке и восстановленный no-token-тест); тесты cleanup-
+harness (T1–T4) — все проверки прошли; `sha256sum -c manifest.txt` — OK;
+restore-проверка — OK (таблицы и числа строк совпадают); rehearsal
+миграции up/down на временной копии — OK.

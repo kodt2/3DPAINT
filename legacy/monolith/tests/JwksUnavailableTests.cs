@@ -53,4 +53,15 @@ public sealed class JwksUnavailableTests : IAsyncLifetime
             jwtToken: "not-a-jwt-at-all");
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    // Restored in the RS256-only world (step 4.3c.2a, item 0): the legacy
+    // LegacyTokenTests suite carried this no-token probe; its HS256
+    // siblings were removed with the HS256 scheme, but "no cookie -> 401"
+    // is a scheme-independent contract of the protected monolith endpoints.
+    [Fact]
+    public async Task ProtectedEndpoint_WithoutCookie_Returns401()
+    {
+        var response = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
 }
