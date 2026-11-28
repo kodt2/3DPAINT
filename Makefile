@@ -100,7 +100,7 @@ COMPOSE_E2E_HTTPS := \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build test test-auth test-monolith e2e e2e-short e2e-https up-https down-https check-prod
+.PHONY: up up-dev down logs build migrate-monolith-full test test-auth test-monolith e2e e2e-short e2e-https up-https down-https check-prod
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -120,6 +120,15 @@ logs: ## Tail stack logs
 
 build: ## Build stack images
 	$(COMPOSE) build
+
+# Explicit FULL-chain monolith migration (step 4.3c.2b, ADR 0018 §16):
+# a plain `make up` pins monolith-migrate to the migration BEFORE the
+# irreversible Users/Persons drop (safety pin in infra/compose.yml), so this
+# target is the only way the drop gets applied. One-shot: it runs the
+# migration container and leaves the rest of the stack untouched.
+migrate-monolith-full: ## Apply the FULL monolith migration chain (explicit; irreversible after 4.3c.2b)
+	MONOLITH_MIGRATE_TARGET=full $(COMPOSE) run --rm monolith-migrate
+	@echo "Full monolith migration chain applied (MONOLITH_MIGRATE_TARGET=full)."
 
 test: ## Build the monolith, run monolith + gateway tests (in containers; host SDK not required)
 	docker run --rm -v "$(CURDIR):/work" -w /work/legacy/monolith $(DOTNET_SDK_8_IMG) dotnet build

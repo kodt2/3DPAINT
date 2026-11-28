@@ -751,3 +751,57 @@ Returns401` восстановлен (потерян с `LegacyTokenTests`; за
 harness (T1–T4) — все проверки прошли; `sha256sum -c manifest.txt` — OK;
 restore-проверка — OK (таблицы и числа строк совпадают); rehearsal
 миграции up/down на временной копии — OK.
+
+## 22. Удаление Users/Persons применено (шаг 4.3c.2b, 2026-11-28, ADR 0018 §17)
+
+### 22.1 Что изменилось
+
+4.3c.2b — разрушительное применение по явной команде человека (полный
+порядок, бэкапы, rollback — ADR 0018 §17):
+
+- **Безопасность one-shot (первый коммит ветки):** `monolith-migrate`
+  получил `MONOLITH_MIGRATE_TARGET` (дефолт в compose —
+  `20261127001848_UserFilesUserIdToText`, т.е. до разрушительной
+  миграции); обычный `make up` больше **не может** удалить `Users`/
+  `Persons` сам. Полная цепочка — только `make migrate-monolith-full`
+  (`MONOLITH_MIGRATE_TARGET=full`, `compose run --rm`, блокирует до
+  завершения).
+- **Cleanup-скрипт** (`legacy/monolith/tools/orphan-cleanup.py`) получил
+  скоуп `--scope unreferenced` (отдельное удаление объектов, не
+  привязанных ни к одной строке `UserFiles`; БД в этом скоупе — read-only)
+  и тесты T5–T6 в harness.
+- **Применено:** 24 сиротские строки `UserFiles` и 48 S3-объектов
+  удалены (копии 48 объектов — в `~/backups/3dpaint/20261128-202108/
+  orphan-objects/`); 3 несвязанных тестовых объекта удалены отдельной
+  командой (копии — `unreferenced-objects/`); миграция
+  `20261128170914_DropUsersAndPersons` применена к живой dev-БД через
+  `make migrate-monolith-full`.
+
+### 22.2 Состояние данных после шага
+
+- БД монолита: таблицы `"UserFiles"` (0 строк) и
+  `__EFMigrationsHistory` (3 записи); `"Users"`/`"Persons"` **удалены**.
+- S3-бакет `userdata`: **пуст** (0 объектов).
+- Бэкапы (хранить 30 дней, напоминание в README):
+  - **#1** — `~/backups/3dpaint/20261128-161732/` (4.3c.2a, до всех
+    изменений 4.3c.2b),
+  - **#2** — `~/backups/3dpaint/20261128-202108/` (сразу перед apply;
+    содержит все 51 backup-копию объектов + логи dry-run/apply).
+  Оба проверены restore; rollback-команды — ADR 0018 §17.
+
+### 22.3 Поведение
+
+- Монолит стартует против зачистленной схемы; live smoke через Gateway:
+  register → `/api/me` → upload GLB (строка с GUID-`sub`) → библиотека →
+  DELETE — весь цикл работает, тестовые данные удалены по обычному API.
+- `make test` — монолит 15/15, Gateway 72/72; `make test-auth` — 32/32;
+  `make e2e` — 34 passed; `make e2e-short` — 1 passed;
+  `make e2e-https` — 36 passed; `make check-prod` — PASS.
+
+### 22.4 Фаза 4 завершена
+
+План (IMPLEMENTATION_PLAN.md, раздел Фазы 4) отмечен выполненным.
+Следующий шаг — Фаза 5 (Model Service); при его начале — проверить, что
+`MONOLITH_MIGRATE_TARGET` разблокирован только если монолит ещё жив (на
+момент завершения 4.3c.2b пин оставлен: `make up` — no-op и после drop,
+EF не откатывает).

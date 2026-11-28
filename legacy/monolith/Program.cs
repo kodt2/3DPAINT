@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 using Minio;
@@ -59,13 +61,32 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // container, which carries only the connection string — so the command is
 // handled here, before the JWT/JWKS/Minio validation below that the web
 // process needs but a migration does not.
+//
+// Target (step 4.3c.2b, ADR 0018 §16): MONOLITH_MIGRATE_TARGET holds a
+// migration id (inclusive) or the literal "full"/empty for the whole chain.
+// The compose safety pin keeps plain `make up` at the migration BEFORE the
+// irreversible Users/Persons drop, so a routine rebuild can never drop those
+// tables on its own; the drop is applied only via the explicit full-chain
+// command (make migrate-monolith-full).
 if (args.Length > 0 && args[0] == "migrate")
 {
     var migrationHost = builder.Build();
     using var scope = migrationHost.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.Migrate();
-    Console.WriteLine("Monolith database migrated.");
+    var target = Environment.GetEnvironmentVariable("MONOLITH_MIGRATE_TARGET");
+    if (string.IsNullOrWhiteSpace(target) || string.Equals(target, "full", StringComparison.OrdinalIgnoreCase))
+    {
+        db.Database.Migrate();
+        Console.WriteLine("Monolith database migrated (full chain).");
+    }
+    else
+    {
+        // EF 8 has no Migrate(target) overload on DatabaseFacade: drive the
+        // migrator directly (same pattern as MigrationPreservationTests).
+        var migrator = (IMigrator)db.GetService<IMigrator>();
+        migrator.Migrate(target);
+        Console.WriteLine($"Monolith database migrated to target '{target}'.");
+    }
     // A bare return exits the top-level Main with code 0 before the HTTP
     // pipeline is ever built.
     return;
