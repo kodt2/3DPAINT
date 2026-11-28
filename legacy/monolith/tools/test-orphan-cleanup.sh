@@ -9,6 +9,10 @@
 #       rows and objects are never touched; unreferenced objects are untouched;
 #       local backup copies exist with matching sizes
 #   T4  re-run apply: idempotent no-op, exit 0
+#   T5  unreferenced dry-run: changes nothing, database untouched
+#   T6  unreferenced apply: only the unreferenced object is deleted (with a
+#       verified local backup copy); GUID objects and ALL DB rows are intact;
+#       re-run is an idempotent no-op
 #
 # The stand is torn down on exit (trap). The temporary env file and backup
 # dir live outside the repo.
@@ -183,6 +187,33 @@ check "re-run exit code" 0 $?
 check "re-run: rows unchanged" 1 "$(rows)"
 check "re-run: s3 keys unchanged" 3 "$(s3count)"
 grep -q "idempotent no-op" "$WORK/rerun.out" && pass "re-run reported no-op" || fail "re-run did not report no-op"
+
+echo "== T5: unreferenced dry-run changes nothing (DB included) =="
+r1=$(rows); s1=$(s3count)
+python3 "$TOOL" --scope unreferenced --mode dry-run --env-file "$ENVFILE" --db-container "$DB_CONTAINER" \
+  --s3-endpoint "http://127.0.0.1:$S3_PORT" --backup-dir "$BKDIR" --log-file "$WORK/urdry.log" > "$WORK/urdry.out" 2>&1
+check "unref dry-run exit code" 0 $?
+check "unref dry-run: rows unchanged" "$r1" "$(rows)"
+check "unref dry-run: s3 keys unchanged" "$s1" "$(s3count)"
+grep -q "unreferenced S3 objects: 1" "$WORK/urdry.out" && pass "unref dry-run found exactly 1 unreferenced object" || fail "unref dry-run did not find exactly 1 unreferenced object"
+
+echo "== T6: unreferenced apply =="
+python3 "$TOOL" --scope unreferenced --mode apply --env-file "$ENVFILE" --db-container "$DB_CONTAINER" \
+  --s3-endpoint "http://127.0.0.1:$S3_PORT" --backup-dir "$BKDIR" --log-file "$WORK/urapply.log" > "$WORK/urapply.out" 2>&1
+check "unref apply exit code" 0 $?
+s3keys | grep -q "unreferenced/tail.bin" && fail "unreferenced object was not deleted" || pass "unreferenced object deleted"
+s3keys | grep -q "guid/keep-me.glb" && pass "guid original object intact" || fail "guid original object deleted"
+s3keys | grep -q "guid/thumbnails/keep-me.svg" && pass "guid thumbnail object intact" || fail "guid thumbnail object deleted"
+check "unref apply: DB rows untouched (read-only scope)" 1 "$(rows)"
+if [ -f "$BKDIR/unreferenced-objects/unreferenced/tail.bin" ] && [ "$(stat -c%s "$BKDIR/unreferenced-objects/unreferenced/tail.bin")" = "40" ]; then
+  pass "backup copy unreferenced/tail.bin (40 B)"
+else
+  fail "backup copy unreferenced/tail.bin missing or wrong size"
+fi
+python3 "$TOOL" --scope unreferenced --mode apply --env-file "$ENVFILE" --db-container "$DB_CONTAINER" \
+  --s3-endpoint "http://127.0.0.1:$S3_PORT" --backup-dir "$BKDIR" --log-file "$WORK/urrerun.log" > "$WORK/urrerun.out" 2>&1
+check "unref re-run exit code" 0 $?
+grep -q "no unreferenced S3 objects found" "$WORK/urrerun.out" && pass "unref re-run reported no-op" || fail "unref re-run did not report no-op"
 
 echo
 if [ "$FAILURES" -eq 0 ]; then
