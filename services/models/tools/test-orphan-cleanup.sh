@@ -70,8 +70,8 @@ echo "== applying EF migrations to the stand DB (one-shot migrate) =="
 docker run --rm --network "${PROJECT}_models-test-net" \
   -v "$REPO_ROOT/services/models:/work" -w /work \
   -e ConnectionStrings__DefaultConnection="Host=models-test-db;Port=5432;Database=models_test;Username=app;Password=app" \
-  mcr.microsoft.com/dotnet/sdk:8.0 \
-  sh -c "dotnet build ThreePaint.Models.csproj -c Release -v quiet --nologo && dotnet bin/Release/net8.0/ThreePaint.Models.dll migrate" > "$WORK/migrate.log" 2>&1
+  mcr.microsoft.com/dotnet/sdk:10.0 \
+  sh -c "dotnet build ThreePaint.Models.csproj -c Release -v quiet --nologo && dotnet bin/Release/net10.0/ThreePaint.Models.dll migrate" > "$WORK/migrate.log" 2>&1
 if [ $? -ne 0 ]; then echo "migrate failed:"; tail -20 "$WORK/migrate.log"; exit 1; fi
 
 echo "== seeding data =="

@@ -23,9 +23,10 @@ AUTH_TEST_DOWN := $(COMPOSE_AUTH_TEST) down --volumes --remove-orphans
 COMPOSE_MODELS_TEST := docker compose -p 3dpaint-models-test -f infra/compose.models-test.yml
 MODELS_TEST_DOWN := $(COMPOSE_MODELS_TEST) down --volumes --remove-orphans
 MODELS_CSPROJ := services/models/ThreePaint.Models.csproj
-# The legacy monolith stays on .NET 8; new services use .NET 10 (ADR 0012).
-DOTNET_SDK_8_IMG := mcr.microsoft.com/dotnet/sdk:8.0
-DOTNET_SDK_10_IMG := mcr.microsoft.com/dotnet/sdk:10.0
+# All .NET services target .NET 10 (LTS) — step 5.0 moved the Models service
+# (the former monolith) to .NET 10, so a single SDK image serves every
+# in-container build (ADR 0012, ADR 0019).
+DOTNET_SDK_IMG := mcr.microsoft.com/dotnet/sdk:10.0
 
 # E2E stand (step 3c.2): a throwaway stack in its own compose project, on
 # its own ports, with a raised auth rate limit (100/min). The main stack and
@@ -127,13 +128,13 @@ build: ## Build stack images
 # target is the only way the drop gets applied. One-shot: it runs the
 # migration container and leaves the rest of the stack untouched.
 migrate-models-full: ## Apply the FULL Models migration chain (explicit; irreversible after 4.3c.2b)
-	MONOLITH_MIGRATE_TARGET=full $(COMPOSE) run --rm models-migrate
-	@echo "Full Models migration chain applied (MONOLITH_MIGRATE_TARGET=full)."
+	MODELS_MIGRATE_TARGET=full $(COMPOSE) run --rm models-migrate
+	@echo "Full Models migration chain applied (MODELS_MIGRATE_TARGET=full)."
 
 test: ## Build the Models service, run Models + gateway tests (in containers; host SDK not required)
-	docker run --rm -v "$(CURDIR):/work" -w /work/services/models $(DOTNET_SDK_8_IMG) dotnet build
+	docker run --rm -v "$(CURDIR):/work" -w /work/services/models $(DOTNET_SDK_IMG) dotnet build
 	$(MAKE) test-models
-	docker run --rm -v "$(CURDIR):/work" -w /work/services/gateway/tests $(DOTNET_SDK_10_IMG) dotnet test
+	docker run --rm -v "$(CURDIR):/work" -w /work/services/gateway/tests $(DOTNET_SDK_IMG) dotnet test
 
 test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, ADR 0018)
 	-@$(MODELS_TEST_DOWN) >/dev/null 2>&1
