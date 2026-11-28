@@ -229,7 +229,8 @@ Swagger UI и включён dev-профиль OpenAPI):
 | `MAX_UPLOAD_BYTES` | байты (дефолт `104857600` = 100 MiB) | единый лимит загрузки: Gateway (Kestrel + YARP) и монолит (body-лимиты + приложение, `413 ProblemDetails`) читают одну и ту же переменную (ADR 0015); значение отдаётся SPA в `GET /api/config` |
 | `WEB_PORT` | публичный порт Gateway (обычно `80` за TLS-прокси) | дефолтный origin и порты compose |
 | `KNOWN_PROXIES` | адрес reverse-прокси перед Gateway (IP, или CIDR в `KNOWN_NETWORKS`) | rate limiting входа: `X-Forwarded-For` доверяется только от него (ADR 0011 §6.2); без этого все пользователи делят один бакет по IP прокси |
-| секреты (`JWT_SECRET`, `MINIO_ROOT_PASSWORD`, `DB_PASSWORD`) | настоящие, не dev-значения из `.env.example` | — |
+| секреты (`DB_PASSWORD`, `AUTH_DB_PASSWORD`, `MINIO_ROOT_PASSWORD`) | настоящие, не dev-значения из `.env.example` | — |
+| `JWT_CLOCK_SKEW_SECONDS` | пусто (дефолт 30) или секунды | допуск расхождений часов при валидации RS256-токенов Auth монолитом (с 4.3c.1 единственный JWT-параметр монолита; `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` удалены — ADR 0018 §15) |
 
 Важные детали:
 
