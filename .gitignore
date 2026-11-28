@@ -365,6 +365,12 @@ FodyWeavers.xsd
 #Enviroment
 .env
 
+# Database dumps and backups — never commit (AGENTS.md §2.7, шаг 4.3c.2a):
+# pg_dump -Fc файлы, SQL-дампы и каталог локальных бэкапов.
+*.dump
+*.sql
+backups/
+
 AGENTS.md
 ARCHITECTURE.md
 IMPLEMENTATION_PLAN.md
