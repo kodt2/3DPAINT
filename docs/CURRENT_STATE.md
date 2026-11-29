@@ -892,9 +892,10 @@ EF не откатывает).
   `glb_object_key = original_object_key`,
   `content_type = 'application/octet-stream'`,
   `updated_at = created_at`.
-- Индексы: `IX_Models_owner_id_original_file_name` (unique),
-  `IX_Models_owner_id_created_at` (DESC), `IX_Models_status`; старые
-  `IX_UserFiles_*` удалены.
+- Индексы: `IX_Models_owner_id_original_file_name` (unique; **с 5.2 —
+  не-уникальный**, миграция `20261129044554_ModelsFileNameIndexNonUnique`,
+  ADR 0020 послесловие / ADR 0021 §9), `IX_Models_owner_id_created_at`
+  (DESC), `IX_Models_status`; старые `IX_UserFiles_*` удалены.
 - `Down()` обратим (ADR 0020 §1).
 
 Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
@@ -941,3 +942,58 @@ Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
   схемой (проверено `\d "Models"`).
 - Frontend: `gen:api:check`, lint, 131/131 unit-тестов (4 новых —
   `model-status`), сборка.
+
+## 25. Presigned-загрузка напрямую в S3 (шаг 5.2, 2026-11-29, ADR 0021)
+
+### 25.1 Новый поток загрузки (серверная часть)
+
+- `POST /api/models` (JSON `{name, fileName, sizeBytes, contentType}`,
+  JWT): валидация (имя ≤ 255 без управляющих; fileName — базовое имя,
+  NFC, расширение из `Upload:AllowedExtensions`; `0 < sizeBytes ≤
+  MaxUploadBytes`; MIME regex) → `Model(Status=Pending)` → `201
+  {id, uploadUrl, headers, expiresAt}`. Ключ объекта
+  `{ownerId}/{modelId}/original/{sanitizedName}` строится только на
+  сервере. Квота: > `PresignedUpload:PendingQuota` (дефолт 20)
+  Pending-моделей на владельца → `429`.
+- `POST /api/models/{id}/complete` (JWT): объект есть + размер =
+  заявленному + GLB-заголовок (первые 12 байт: presigned GET +
+  `Range: bytes=0-11`) → `Pending→Uploaded→Processing→Ready` (TEMP до
+  Фазы 6, `// TEMP:` в коде) и `size_bytes` := фактический размер
+  (TD-32 закрыт для нового потока). Идемпотентен для
+  `Uploaded/Processing/Ready` (200); `Failed` → 409; объекта нет →
+  409 (модель остаётся Pending); размер/GLB не сошлись → `Failed` +
+  удаление объекта + 422. Чужой/чужой `id` → 404.
+- Конкурентность: атомарный условный SQL-UPDATE на claim перехода;
+  параллельные complete дают один результат (тест: 8 вызовов).
+- Cleanup: `PendingModelCleanupService`/`PendingModelCleanupWorker`
+  (hosted, часовой цикл, батчи 100): Pending старше
+  `PresignedUpload:PendingExpiryHours` (дефолт 24 ч) — сначала объект,
+  потом строка; устойчив к ошибкам S3.
+- Oграничение размера — **вариант (c)** ADR 0021: presigned PUT SeaweedFS
+  не ограничивает размер (a/b live-отклонены), поэтому — проверка на
+  complete + cleanup; остаточный риск — TD-34.
+- Presigned URL — против `Minio:PublicEndpoint` (`PUBLIC_S3_ENDPOINT`),
+  внутренний хост `storage:9000` в URL не попадает (тесты). Presigned-
+  флоу сам создаёт бакет (SeaweedFS auto-create из presigned PUT требует
+  Admin-ключ — не настраиваем).
+- Конфиг: `MODELS_UPLOAD_URL_EXPIRY_MINUTES=15`,
+  `MODELS_PENDING_QUOTA=20`, `MODELS_PENDING_EXPIRY_HOURS=24` (в
+  `.env.example`); лимит размера — существующий `MAX_UPLOAD_BYTES`.
+- v1-multipart-эндпоинт **не тронут** (удаление — 5.3); SPA ещё не
+  переведён (5.3).
+- `schema.ts` перегенерирован (`CreateModelRequest/Response`,
+  `CompleteModelResponse`; `downloadUrl` — nullable для Pending/Failed).
+
+### 25.2 Валидация (2026-11-29)
+
+- `make test` — Models 78/78 (+12 presigned + public-endpoint),
+  Gateway 72/72.
+- `make test-auth` — 32/32 (sanity).
+- `make e2e` — 40/40 (новых 6: `presigned-upload.spec.ts`, PUT из
+  браузера — реальная CORS-проверка, через Gateway); `make e2e-short`
+  — 1/1; `make e2e-https` — 42/42 (те же 6 на HTTPS-стенде).
+- `make check-prod` — PASS.
+- Frontend: `gen:api:check`, lint, 131/131 unit-тестов, сборка.
+- Миграция `20261129044554_ModelsFileNameIndexNonUnique` применена к
+  dev-БД (не-уникальный индекс; `MODELS_MIGRATE_TARGET` поднят до этой
+  головы).
