@@ -1,8 +1,13 @@
 using System.Net.Http;
+using System.Text.Json;
 using Gateway.Health;
 using Gateway.Middleware;
+using Gateway.Options;
+using Gateway.Security;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.IdentityModel.Tokens;
 using Serilog;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Forwarder;
@@ -192,7 +197,145 @@ var rateLimitWindowSeconds = AuthRateLimitMiddleware.ReadPositiveInt(
     AuthRateLimitMiddleware.DefaultWindowSeconds);
 builder.Services.AddSingleton(new SlidingWindowCounter(TimeSpan.FromSeconds(rateLimitWindowSeconds)));
 
+// JWT validation on the edge (step 5.4, ADR 0011 §7, closes TD-31):
+// the Auth service's RS256 tokens are validated against the Auth JWKS with
+// the same parameters as the Models service (issuer, audience, clock skew),
+// so the Gateway and the services agree on what a valid token is. The
+// services keep validating the token themselves (defense in depth — the
+// internal network is not the only route to them); the Gateway is the first
+// line: a request without a valid token never reaches an upstream.
+//
+// The JwtBearer configure action runs lazily (first options resolution = the
+// first AuthenticateAsync in ProtectedApiMiddleware, after Build), so the
+// JwksKeyProvider is captured through this local and assigned right after
+// the app is built — the same pattern as the Models service.
+const string JwtCookieName = "jwt"; // set by the Auth service through the Gateway
+JwksKeyProvider? jwksProvider = null;
+JwksKeyProvider RequireJwksProvider() => jwksProvider
+    ?? throw new InvalidOperationException("JwksKeyProvider is not initialized yet.");
+var configuration = builder.Configuration;
+
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    var jwt = ReadJwtOptions(configuration);
+    var authJwks = ReadAuthJwksOptions(configuration);
+
+    options.RequireHttpsMetadata = false;
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = async context =>
+        {
+            // The cookie wins over Authorization: Bearer — the same
+            // precedence as the Models service, so a mismatch between the
+            // two sources cannot produce different outcomes at the edge
+            // and at the service. The Bearer fallback is read here (not
+            // left to the framework's post-event default) because the JWKS
+            // prefetch below needs the token before validation starts.
+            if (context.Request.Cookies.TryGetValue(JwtCookieName, out var cookieToken)
+                && !string.IsNullOrWhiteSpace(cookieToken))
+            {
+                context.Token = cookieToken;
+            }
+            else if (string.IsNullOrWhiteSpace(context.Token))
+            {
+                var authorization = context.Request.Headers.Authorization.ToString();
+                if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Token = authorization["Bearer ".Length..].Trim();
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(context.Token))
+            {
+                return;
+            }
+
+            if (!JwtTokenHeader.TryParse(context.Token, out _, out var kid))
+            {
+                context.Fail("Malformed JWT header.");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(kid))
+            {
+                // Only Auth RS256 tokens are accepted (ADR 0018 §15): a
+                // token without a kid cannot be matched against a JWKS key.
+                context.Fail("Access token without a kid (only Auth RS256 tokens are accepted).");
+                return;
+            }
+
+            var jwks = RequireJwksProvider();
+            var result = await jwks.EnsureLoadedAsync(kid!, context.HttpContext.RequestAborted);
+            if (result is not JwksLoadResult.Found)
+            {
+                // 401, never 500: an unavailable JWKS (Auth down) or an
+                // unknown kid fails the request without leaking internals.
+                context.Fail($"Signing key '{kid}' is not available (JWKS: {result}).");
+            }
+        },
+        // A Gateway 401 must be indistinguishable from a service 401 (the
+        // SPA refreshes /api/auth/refresh on any 401 and does not parse the
+        // body): the same application/problem+json shape as the Auth
+        // service's ProblemDetails (title "Unauthorized", detail
+        // "Not authenticated"), and a bare WWW-Authenticate without
+        // realm/error parameters to disclose.
+        OnChallenge = async context =>
+        {
+            context.Response.Clear();
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.ContentType = "application/problem+json; charset=utf-8";
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+            var problem = new
+            {
+                type = "https://httpwg.org/specs/rfc7807#about-blank",
+                title = "Unauthorized",
+                status = StatusCodes.Status401Unauthorized,
+                detail = "Not authenticated",
+            };
+            await context.Response.WriteAsync(
+                JsonSerializer.Serialize(problem, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            context.HandleResponse();
+        },
+    };
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidIssuer = authJwks.Issuer,
+        ValidateAudience = true,
+        ValidAudience = authJwks.Audience,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ClockSkew = TimeSpan.FromSeconds(jwt.ClockSkewSeconds),
+        // RS256 only: alg=none is rejected (no key can be resolved), and an
+        // HS256 "substitution" that reuses the RSA public key as the HMAC
+        // secret cannot validate against an RSA key.
+        ValidAlgorithms = new List<string> { SecurityAlgorithms.RsaSha256 },
+        IssuerSigningKeyResolver = (token, securityToken, kid, parameters) =>
+        {
+            var jwks = RequireJwksProvider();
+            return kid is not null
+                && jwks.Resolve(kid) is SecurityKey key
+                    ? new List<SecurityKey> { key }
+                    : new List<SecurityKey>();
+        },
+    };
+});
+
 var app = builder.Build();
+
+// Fail-fast option validation and the lazy JWKS provider (same pattern as
+// the Models service). The tests override the options in memory before
+// Build, so validating here catches misconfiguration for real runs.
+ReadJwtOptions(configuration);
+ReadAuthJwksOptions(configuration);
+jwksProvider = new JwksKeyProvider(
+    ReadAuthJwksOptions(configuration),
+    app.Services.GetRequiredService<ILogger<JwksKeyProvider>>());
 
 app.UseMiddleware<CorrelationIdMiddleware>();
 
@@ -209,6 +352,13 @@ app.UseForwardedHeaders();
 // must match the gateway's public origin (PUBLIC_ORIGIN, ADR 0011). Must run
 // before the reverse proxy so rejected requests never reach the Models service.
 app.UseMiddleware<OriginCheckMiddleware>();
+
+// JWT authn for protected /api/** routes (step 5.4): after the origin check
+// (a bad Origin is a 403 even without a token) and before any proxying.
+// No UseAuthentication() in the pipeline: the middleware authenticates
+// explicitly, so /spa/**, /assets/** and the health endpoints never pay for
+// a token validation.
+app.UseMiddleware<ProtectedApiMiddleware>();
 
 // Site root -> SPA (3d.1): a relative 302 to /spa/ (no absolute URL, ADR 0016).
 // Registered before any Map* (health, reverse proxy) so it runs before routing;
@@ -249,5 +399,53 @@ app.MapFallback(async context =>
 await app.RunAsync();
 
 return 0;
+
+/// <summary>
+/// Reads the JWT lifetime-validation options (only the clock skew — the
+/// issuing-side key/issuer/audience are owned by the Auth service). Called
+/// by the JwtBearer configure action and the post-build startup validation.
+/// </summary>
+static JwtOptions ReadJwtOptions(IConfiguration configuration)
+{
+    var jwt = configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
+        ?? new JwtOptions();
+    if (jwt.ClockSkewSeconds < 0)
+    {
+        throw new InvalidOperationException("Jwt:ClockSkewSeconds must be >= 0.");
+    }
+
+    return jwt;
+}
+
+/// <summary>
+/// Reads the Auth JWKS options (step 5.4): the JWKS URL is an internal
+/// app-network address, so RequireHttps stays false for it; issuer and
+/// audience come from the shared AUTH_JWT_ISSUER / AUTH_JWT_AUDIENCE values
+/// (same as the Models service, ADR 0018 §15).
+/// </summary>
+static AuthJwksOptions ReadAuthJwksOptions(IConfiguration configuration)
+{
+    var authJwks = configuration.GetSection(AuthJwksOptions.SectionName).Get<AuthJwksOptions>()
+        ?? new AuthJwksOptions();
+    if (string.IsNullOrWhiteSpace(authJwks.Url))
+    {
+        throw new InvalidOperationException("AuthJwks:Url is not configured.");
+    }
+    if (authJwks.RequireHttps
+        && !authJwks.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("AuthJwks:RequireHttps is true but AuthJwks:Url is not https.");
+    }
+    if (string.IsNullOrWhiteSpace(authJwks.Issuer) || string.IsNullOrWhiteSpace(authJwks.Audience))
+    {
+        throw new InvalidOperationException("AuthJwks issuer and audience are not configured.");
+    }
+    if (authJwks.RefreshThrottleSeconds < 0)
+    {
+        throw new InvalidOperationException("AuthJwks:RefreshThrottleSeconds must be >= 0.");
+    }
+
+    return authJwks;
+}
 
 public partial class Program;
