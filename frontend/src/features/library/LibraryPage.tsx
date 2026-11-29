@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { logout, meQueryKey, useMe } from '../../api/auth';
 import { deleteModel, modelsListKey, useModels, type Model } from '../../api/models';
 import { formatDate, formatSize } from '../../lib/format';
+import { modelStatusLabel } from './model-status';
 import { UploadPanel } from '../upload/UploadPanel';
 
 /**
@@ -110,6 +111,10 @@ interface ModelCardProps {
 
 function ModelCard({ model, onPreviewError, onDeleted }: ModelCardProps) {
   const [confirming, setConfirming] = useState(false);
+  // Step 5.1 (ADR 0020): the API now reports the model status. v1 models
+  // are Ready (no badge); non-Ready states get a badge so a future
+  // processing pipeline is visible in the library.
+  const statusLabel = modelStatusLabel(model.status);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -140,6 +145,17 @@ function ModelCard({ model, onPreviewError, onDeleted }: ModelCardProps) {
       <p className="library-card-meta">
         {formatSize(model.sizeBytes ?? 0)} · {formatDate(model.createdAt ?? '')}
       </p>
+      {statusLabel && (
+        <p
+          className={
+            model.status === 'Failed'
+              ? 'library-card-status library-card-status-failed'
+              : 'library-card-status'
+          }
+        >
+          {statusLabel}
+        </p>
+      )}
       <div className="library-card-actions">
         <Link className="library-open-3d" to={`/models/${model.id}`}>
           Открыть 3D
