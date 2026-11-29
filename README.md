@@ -27,18 +27,20 @@
 ## Структура репозитория
 
 ```
-├── legacy/monolith/   # рабочее монолитное приложение (ASP.NET Core MVC)
-├── services/gateway/  # Gateway (ASP.NET Core + YARP): единственный публичный вход
-├── infra/             # Docker Compose (dev-стек)
-├── docs/              # документация, ADR (docs/adr/)
-├── contracts/         # контракты событий (с Фазы 2)
-├── AGENTS.md          # инструкции для ИИ-агентов (не в git, локально)
-└── Makefile           # up / down / logs / build / test
+├── services/models/    # Models Service (бывш. монолит, ADR 0019): JSON API, S3, owner-check
+├── services/auth/      # Auth Service (RS256 + JWKS, ADR 0018)
+├── services/gateway/   # Gateway (ASP.NET Core + YARP): единственный публичный вход
+├── frontend/           # SPA (React + Vite + Three.js, с Фазы 3)
+├── infra/              # Docker Compose (dev-стек)
+├── docs/               # документация, ADR (docs/adr/)
+├── contracts/          # контракты событий (с Фазы 2)
+├── AGENTS.md           # инструкции для ИИ-агентов (не в git, локально)
+└── Makefile            # up / down / logs / build / test
 ```
 
 Весь трафик идёт через Gateway на порту `${WEB_PORT:-8080}` (`127.0.0.1`);
-порт монолита наружу не публикуется. Health-эндпоинты Gateway:
-`/health/live`, `/health/ready` (готовность = монолит доступен).
+порт сервиса Models наружу не публикуется. Health-эндпоинты Gateway:
+`/health/live`, `/health/ready` (готовность = сервис Models доступен).
 
 Целевая архитектура и план миграции на микросервисы описаны в `ARCHITECTURE.md`
 и `IMPLEMENTATION_PLAN.md` (удерживаются локально, в git не коммитятся).
@@ -80,7 +82,7 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 
 | Путь | Куда |
 |---|---|
-| `/api/**` | монолит (JSON API) |
+| `/api/**` | Models (JSON API) |
 | `/assets/**` | frontend (hashed-ассеты сборки) |
 | `/spa/**` | frontend (префикс снимается, SPA-fallback) |
 | `/` (GET/HEAD) | 302 → `/spa/` |
@@ -93,10 +95,10 @@ presigned-превью, пагинация, удаление с подтверж
 экран загрузки) и `/spa/models/:id` — 3D-вьюер (с шага 3c.3).
 Razor-интерфейс удалён (шаг 3d.2): корень `/` и старые пути `/Home/**`,
 `/Account/**` редиректят на `/spa/` (302); неизвестные пути — 404 от
-Gateway (catch-all в монолит убран).
+Gateway (catch-all на Models убран).
 
 **Библиотека (с шага 3c.2, ADR 0013).** SPA ходит в новый JSON-эндпоинт
-монолита `/api/models` (`GET` список с `page`/`pageSize` 1..100, `GET`/{id}
+сервиса Models `/api/models` (`GET` список с `page`/`pageSize` 1..100, `GET`/{id}
 деталь с presigned-ссылками, `DELETE`/{id} — запись + S3-объекты, повторный
 `DELETE` идемпотентен). Владелец проверяется в самом SQL
 (`id = @id AND user_id = @userId`): чужой `id` — обычный `404`. DTO не
@@ -124,7 +126,7 @@ S3 по presigned URL с прогрессом; внешние URI внутри �
 Диагностика файла: `npm run inspect:glb <файл.glb>` (в `frontend/`).
 
 **Загрузка моделей (с шага 3c.4, ADR 0015, временный экран).**
-`/spa/library` — панель загрузки на multipart-эндпоинт монолита
+`/spa/library` — панель загрузки на multipart-эндпоинт сервиса Models
 `POST /api/files/upload` (кнопка + drag&drop, очередь до 2 файлов,
 прогресс через XHR `upload.onprogress`, «Отменить»/«Повторить» у каждого
 файла). Клиентские проверки (расширение, размер, пустой файл) идут **до**
@@ -132,8 +134,8 @@ S3 по presigned URL с прогрессом; внешние URI внутри �
 сервер повторно проверяет и дополнительно требует для `.glb` валидный
 заголовок GLB (magic `glTF`, версия 2, длина ≤ размеру файла), иначе
 `400 ProblemDetails` до записи в S3/БД. Лимит размера — одна переменная
-`MAX_UPLOAD_BYTES` (дефолт 100 MiB), читаемая и Gateway, и монолитом:
-превышение — `413` на любом из краёв (у монолита — читаемый
+`MAX_UPLOAD_BYTES` (дефолт 100 MiB), читаемая и Gateway, и сервисом Models:
+превышение — `413` на любом из краёв (у Models — читаемый
 `File too large`). Отмена загрузки не оставляет записи в БД и объекта в
 S3. Экран временный: в Фазе 5 загрузка перейдёт на presigned-флоу
 (ADR 0003) и этот экран будет заменён; список форматов SPA пока только
@@ -185,7 +187,7 @@ production-дефолты намеренно консервативны (пов�
 
 Типы API-клиента генерируются из **двух** OpenAPI-документов (`npm run gen:api`
 в `frontend/`, требует работающий dev-стэк `make up`): `/api/auth/**` и
-`/api/me` — из Auth, остальное — из монолита; скрипт
+`/api/me` — из Auth, остальное — из сервиса Models; скрипт
 `frontend/scripts/gen-api.mjs` склеивает документ и вызывает
 `openapi-typescript`. Gateway `/swagger` не маршрутизирует (3d.2), поэтому в
 dev оба документа доступны по loopback-портам из `infra/compose.override.yml`
@@ -238,11 +240,11 @@ Swagger UI и включён dev-профиль OpenAPI):
 | `ASPNETCORE_ENVIRONMENT` | `Production` | OpenAPI `/swagger` → `404`, без dev-диагностики |
 | `PUBLIC_ORIGIN` | `https://<домен>` (тот же, под которым открыт сайт) | CSRF-проверка мутаций `/api/**` в Gateway (ADR 0011 §6); по умолчанию (`пусто`) разрешён только `http://localhost:{WEB_PORT}` — из браузера по домену мутации получат `403` |
 | `S3_CORS_ORIGINS` | тот же origin, что в `PUBLIC_ORIGIN` | браузерные загрузки/скачивания через presigned URL (раздел «Публичный S3») |
-| `MAX_UPLOAD_BYTES` | байты (дефолт `104857600` = 100 MiB) | единый лимит загрузки: Gateway (Kestrel + YARP) и монолит (body-лимиты + приложение, `413 ProblemDetails`) читают одну и ту же переменную (ADR 0015); значение отдаётся SPA в `GET /api/config` |
+| `MAX_UPLOAD_BYTES` | байты (дефолт `104857600` = 100 MiB) | единый лимит загрузки: Gateway (Kestrel + YARP) и сервис Models (body-лимиты + приложение, `413 ProblemDetails`) читают одну и ту же переменную (ADR 0015); значение отдаётся SPA в `GET /api/config` |
 | `WEB_PORT` | публичный порт Gateway (обычно `80` за TLS-прокси) | дефолтный origin и порты compose |
 | `KNOWN_PROXIES` | адрес reverse-прокси перед Gateway (IP, или CIDR в `KNOWN_NETWORKS`) | rate limiting входа: `X-Forwarded-For` доверяется только от него (ADR 0011 §6.2); без этого все пользователи делят один бакет по IP прокси |
 | секреты (`DB_PASSWORD`, `AUTH_DB_PASSWORD`, `MINIO_ROOT_PASSWORD`) | настоящие, не dev-значения из `.env.example` | — |
-| `JWT_CLOCK_SKEW_SECONDS` | пусто (дефолт 30) или секунды | допуск расхождений часов при валидации RS256-токенов Auth монолитом (с 4.3c.1 единственный JWT-параметр монолита; `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` удалены — ADR 0018 §15) |
+| `JWT_CLOCK_SKEW_SECONDS` | пусто (дефолт 30) или секунды | допуск расхождений часов при валидации RS256-токенов Auth сервисом Models (с 4.3c.1 единственный JWT-параметр Models; `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` удалены — ADR 0018 §15) |
 
 Важные детали:
 
