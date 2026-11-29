@@ -45,11 +45,12 @@ test('the model list DTO contains no internal addresses, S3 keys or owner data',
     items: Array<Record<string, unknown>>;
   };
 
-  // Page metadata plus exactly the card fields — nothing else.
+  // Page metadata plus exactly the card fields (step 5.1 adds the model
+  // status trio) — nothing else.
   expect(body.page).toBe(1);
   expect(body.totalCount).toBe(1);
   expect(Object.keys(body.items[0]).sort()).toEqual(
-    ['createdAt', 'id', 'name', 'sizeBytes', 'thumbnailUrl'].sort(),
+    ['createdAt', 'failureReason', 'hasUv', 'id', 'name', 'sizeBytes', 'status', 'thumbnailUrl'].sort(),
   );
 
   const raw = JSON.stringify(body);

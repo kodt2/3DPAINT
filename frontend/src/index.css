@@ -123,6 +123,22 @@ body {
   font-size: 0.9rem;
 }
 
+/* Model status badge (step 5.1): shown only for non-Ready statuses. */
+.library-card-status {
+  margin: 0;
+  padding: 0.1rem 0.5rem;
+  width: fit-content;
+  border: 1px solid #8884;
+  border-radius: 999px;
+  color: #9ca4bc;
+  font-size: 0.8rem;
+}
+
+.library-card-status-failed {
+  border-color: #c6282866;
+  color: #c62828;
+}
+
 .library-card-actions {
   display: flex;
   flex-wrap: wrap;

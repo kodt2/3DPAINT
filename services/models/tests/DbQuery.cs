@@ -14,7 +14,7 @@ public static class DbQuery
         await using var connection = new NpgsqlConnection(ModelsAppFactory.DbConnection);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
-            "SELECT user_id FROM \"UserFiles\" WHERE id::text = @id", connection)
+            "SELECT owner_id FROM \"Models\" WHERE id::text = @id", connection)
         {
             Parameters = { new NpgsqlParameter("@id", fileId) },
         };
@@ -23,9 +23,10 @@ public static class DbQuery
     }
 
     /// <summary>
-    /// Inserts a UserFiles row directly with the given string owner and
+    /// Inserts a Models row directly with the given string owner and
     /// returns the row id. Used to simulate a legacy file whose owner is a
-    /// numeric string (e.g. '4') without any API call.
+    /// numeric string (e.g. '4') without any API call. Seeded as a
+    /// finished upload (status = 'Ready'), like the pre-5.1 rows.
     /// </summary>
     public static async Task<string> SeedFileAsync(string userId, string fileName)
     {
@@ -33,8 +34,13 @@ public static class DbQuery
         await using var connection = new NpgsqlConnection(ModelsAppFactory.DbConnection);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
-            "INSERT INTO \"UserFiles\" (id, user_id, file_name, storage_path, file_size, created_at) " +
-            "VALUES (@id, @userId, @fileName, @path, 12, now())",
+            "INSERT INTO \"Models\" (" +
+            "  id, owner_id, name, status, original_object_key, original_file_name, " +
+            "  content_type, size_bytes, created_at, updated_at" +
+            ") VALUES (" +
+            "  @id, @userId, @fileName, 'Ready', @path, @fileName, " +
+            "  'application/octet-stream', 12, now(), now()" +
+            ")",
             connection)
         {
             Parameters =
@@ -50,13 +56,13 @@ public static class DbQuery
         return id.ToString("D");
     }
 
-    /// <summary>Deletes a seeded UserFiles row (test cleanup).</summary>
+    /// <summary>Deletes a seeded Models row (test cleanup).</summary>
     public static async Task DeleteFileAsync(string fileId)
     {
         await using var connection = new NpgsqlConnection(ModelsAppFactory.DbConnection);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
-            "DELETE FROM \"UserFiles\" WHERE id::text = @id", connection)
+            "DELETE FROM \"Models\" WHERE id::text = @id", connection)
         {
             Parameters = { new NpgsqlParameter("@id", fileId) },
         };

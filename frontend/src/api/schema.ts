@@ -525,6 +525,9 @@ export interface components {
             sizeBytes?: number;
             /** Format: date-time */
             createdAt?: string;
+            status?: string | null;
+            hasUv?: boolean | null;
+            failureReason?: string | null;
             thumbnailUrl?: string | null;
             downloadUrl?: string | null;
         };
@@ -536,6 +539,9 @@ export interface components {
             sizeBytes?: number;
             /** Format: date-time */
             createdAt?: string;
+            status?: string | null;
+            hasUv?: boolean | null;
+            failureReason?: string | null;
             thumbnailUrl?: string | null;
         };
         ModelsPageDto: {

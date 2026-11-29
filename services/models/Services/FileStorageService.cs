@@ -42,7 +42,7 @@ public class FileStorageService : IFileStorageService
         _logger = logger;
     }
 
-    public async Task<UserFile> UploadFileAsync(string userId, IFormFile file, CancellationToken cancellationToken = default)
+    public async Task<Model> UploadFileAsync(string userId, IFormFile file, CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(">>> [UPLOAD START] User: {UserId}, FileName: {FileName}, Size: {FileSize} bytes",
             userId, file.FileName, file.Length);
@@ -92,23 +92,35 @@ public class FileStorageService : IFileStorageService
             _logger.LogDebug("Thumbnail uploaded to: {ThumbnailPath}", thumbnailPath);
             uploadedThumbnailPath = thumbnailPath;
 
-            var userFile = new UserFile
+            // The multipart upload (kept until the presigned flow, steps
+            // 5.2/5.3) is atomic: the bytes are already final in storage,
+            // so the record is created directly in the finished state
+            // (v1 is GLB-only, there is no processing pipeline yet).
+            var now = DateTime.UtcNow;
+            var model = new Model
             {
                 id = fileId,
-                user_id = userId,
-                file_name = uniqueName,
-                storage_path = storagePath,
-                thumbnail_path = thumbnailPath,
-                file_size = file.Length,
-                created_at = DateTime.UtcNow
+                owner_id = userId,
+                name = uniqueName,
+                status = ThreePaint.Models.Domain.ModelStatus.Ready,
+                original_object_key = storagePath,
+                glb_object_key = storagePath,
+                preview_object_key = thumbnailPath,
+                original_file_name = uniqueName,
+                content_type = string.IsNullOrWhiteSpace(file.ContentType)
+                    ? "application/octet-stream"
+                    : file.ContentType,
+                size_bytes = file.Length,
+                created_at = now,
+                updated_at = now
             };
 
             _logger.LogDebug("Saving metadata to Database for file {FileId}...", fileId);
-            _context.UserFiles.Add(userFile);
+            _context.Models.Add(model);
             await _context.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation(">>> [UPLOAD COMPLETE] Successfully saved file {FileId} for user {UserId}", fileId, userId);
-            return userFile;
+            return model;
         }
         catch (OperationCanceledException)
         {
@@ -152,10 +164,10 @@ public class FileStorageService : IFileStorageService
         }
     }
 
-    public async Task<IReadOnlyList<UserFile>> GetUserFilesAsync(string userId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<Model>> GetUserFilesAsync(string userId, CancellationToken cancellationToken = default)
     {
-        return await _context.UserFiles
-            .Where(x => x.user_id == userId)
+        return await _context.Models
+            .Where(x => x.owner_id == userId)
             .OrderByDescending(x => x.created_at)
             .ToListAsync(cancellationToken);
     }
@@ -173,26 +185,26 @@ public class FileStorageService : IFileStorageService
         return await GetPresignClient().PresignedGetObjectAsync(args);
     }
 
-    public async Task DeleteFileAsync(UserFile file, CancellationToken cancellationToken = default)
+    public async Task DeleteFileAsync(Model model, CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
-            ">>> [S3 DELETE] Model {ModelId}: original {StoragePath}, thumbnail {ThumbnailPath}",
-            file.id,
-            file.storage_path,
-            file.thumbnail_path ?? "<none>");
+            ">>> [S3 DELETE] Model {ModelId}: original {OriginalObjectKey}, preview {PreviewObjectKey}",
+            model.id,
+            model.original_object_key,
+            model.preview_object_key ?? "<none>");
 
         await _minioClient.RemoveObjectAsync(
             new RemoveObjectArgs()
                 .WithBucket(_options.BucketName)
-                .WithObject(file.storage_path),
+                .WithObject(model.original_object_key),
             cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(file.thumbnail_path))
+        if (!string.IsNullOrWhiteSpace(model.preview_object_key))
         {
             await _minioClient.RemoveObjectAsync(
                 new RemoveObjectArgs()
                     .WithBucket(_options.BucketName)
-                    .WithObject(file.thumbnail_path),
+                    .WithObject(model.preview_object_key),
                 cancellationToken);
         }
     }
@@ -346,7 +358,7 @@ public class FileStorageService : IFileStorageService
         var candidate = Path.GetFileName(originalName);
         var suffix = 1;
 
-        while (await _context.UserFiles.AnyAsync(x => x.user_id == userId && x.file_name == candidate, cancellationToken))
+        while (await _context.Models.AnyAsync(x => x.owner_id == userId && x.original_file_name == candidate, cancellationToken))
         {
             candidate = $"{baseName} ({suffix++}){extension}";
         }

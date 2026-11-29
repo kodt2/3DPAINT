@@ -67,14 +67,12 @@ services:
         condition: service_healthy
     environment:
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}
-      # Step 4.3c.2b safety pin (ADR 0018 §16): a plain `make up` applies
-      # Models migrations only up to the migration BEFORE the irreversible
-      # Users/Persons drop, so a routine rebuild can never drop those tables
-      # on its own. The full chain (including the drop) is applied only via
-      # the explicit command: make migrate-models-full (i.e.
-      # MODELS_MIGRATE_TARGET=full). Unpinned to `full` once the drop has
-      # been applied to the dev database (end of 4.3c.2b).
-      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261127001848_UserFilesUserIdToText}
+      # Step 5.1 pin (ADR 0020): a plain `make up` applies Models migrations
+      # up to the 5.1 head (the UserFiles → Models adaptation). The service
+      # code only works with the 5.1 schema, so a fresh database must receive
+      # the whole chain (including the 4.3c.2b Users/Persons drop) to be
+      # usable. Pre-5.1 history of the earlier safety pin: CURRENT_STATE 22.3.
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261129005535_ModelsTargetEntity}
     # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]

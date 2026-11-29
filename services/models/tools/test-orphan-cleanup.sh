@@ -88,11 +88,17 @@ GUID_ID='11111111-1111-4111-8111-111111111111'
 LEG_A='22222222-2222-4222-8222-222222222222'
 LEG_B='33333333-3333-4333-8333-333333333333'
 
+# The 5.1 schema (ADR 0020): the table is "Models"; the seeded rows are
+# finished v1 uploads (status 'Ready'), like the pre-5.1 rows.
 docker exec -i "$DB_CONTAINER" psql -U app -d models_test -v ON_ERROR_STOP=1 > /dev/null <<SQL
-insert into "UserFiles" (id, user_id, file_name, storage_path, thumbnail_path, file_size, created_at) values
-  ('$GUID_ID', '0197aaaa-0000-7000-8000-000000000001', 'keep-me.glb', 'guid/keep-me.glb', 'guid/thumbnails/keep-me.svg', 100, now()),
-  ('$LEG_A', '42', 'legacy-a.glb', '42/$LEG_A.glb', '42/thumbnails/$LEG_A.svg', 200, now()),
-  ('$LEG_B', '7', 'legacy-b.glb', '7/$LEG_B.glb', null, 300, now());
+insert into "Models" (id, owner_id, name, status, original_object_key, preview_object_key,
+                      original_file_name, content_type, size_bytes, created_at, updated_at) values
+  ('$GUID_ID', '0197aaaa-0000-7000-8000-000000000001', 'keep-me.glb', 'Ready', 'guid/keep-me.glb', 'guid/thumbnails/keep-me.svg',
+   'keep-me.glb', 'application/octet-stream', 100, now(), now()),
+  ('$LEG_A', '42', 'legacy-a.glb', 'Ready', '42/$LEG_A.glb', '42/thumbnails/$LEG_A.svg',
+   'legacy-a.glb', 'application/octet-stream', 200, now(), now()),
+  ('$LEG_B', '7', 'legacy-b.glb', 'Ready', '7/$LEG_B.glb', null,
+   'legacy-b.glb', 'application/octet-stream', 300, now(), now());
 SQL
 [ $? -eq 0 ] || { echo "db seeding failed"; exit 1; }
 
@@ -122,7 +128,7 @@ print(f"seeded {len(objs)} S3 objects")
 PY
 [ $? -eq 0 ] || { echo "s3 seeding failed"; exit 1; }
 
-rows() { docker exec "$DB_CONTAINER" psql -U app -d models_test -tAc 'select count(*) from "UserFiles"'; }
+rows() { docker exec "$DB_CONTAINER" psql -U app -d models_test -tAc 'select count(*) from "Models"'; }
 s3keys() {
   python3 - "$S3_PORT" <<'PY'
 import sys, boto3
@@ -159,7 +165,7 @@ check "apply exit code" 0 $?
 check "apply: only the GUID row remains" 1 "$(rows)"
 check "apply: s3 keeps only guid + unreferenced objects" 3 "$(s3count)"
 docker exec "$DB_CONTAINER" psql -U app -d models_test -tAc \
-  "select user_id from \"UserFiles\"" | grep -q "0197aaaa-0000-7000-8000-000000000001" \
+  "select owner_id from \"Models\"" | grep -q "0197aaaa-0000-7000-8000-000000000001" \
   && pass "GUID owner row intact" || fail "GUID owner row was deleted"
 s3keys | grep -q "guid/keep-me.glb" && pass "guid original object intact" || fail "guid original object deleted"
 s3keys | grep -q "guid/thumbnails/keep-me.svg" && pass "guid thumbnail object intact" || fail "guid thumbnail deleted"
