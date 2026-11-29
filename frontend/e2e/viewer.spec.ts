@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb, buildHeaderValidCorruptGlb } from '../src/test/glbfactory';
-import { apiHeaders, baseUrl, registerViaUi, uniqueLogin } from './helpers';
+import { apiHeaders, baseUrl, registerViaUi, uniqueLogin, uploadGlbBuffer } from './helpers';
 
 /**
  * Step 3c.3 E2E: the 3D viewer screen /spa/models/:id, exercised through
@@ -13,29 +13,6 @@ import { apiHeaders, baseUrl, registerViaUi, uniqueLogin } from './helpers';
  */
 
 const DRAWN_TIMEOUT = 30_000;
-
-/** Uploads an arbitrary GLB payload under the given file name. */
-async function uploadGlbBuffer(
-  page: Page,
-  fileName: string,
-  glb: ArrayBuffer,
-): Promise<{ id: string }> {
-  const response = await page.request.post(`${baseUrl}/api/files/upload`, {
-    headers: await apiHeaders(page),
-    multipart: {
-      file: {
-        name: fileName,
-        mimeType: 'model/gltf-binary',
-        buffer: Buffer.from(glb),
-      },
-    },
-  });
-  if (response.status() !== 200) {
-    throw new Error(`upload failed: ${response.status()} ${await response.text()}`);
-  }
-  const body = (await response.json()) as { id: string };
-  return { id: body.id };
-}
 
 async function openViewer(page: Page, id: string) {
   await page.goto(`/spa/models/${id}`);
@@ -175,15 +152,20 @@ test('a non-GLB (.stl) upload is rejected by the server', async ({ page }) => {
   // Models service rejects other extensions with 400 before anything is stored, so a
   // non-GLB model can no longer reach the viewer through an upload. (The
   // viewer's "preview unavailable" notice is still unit-tested in
-  // ViewerPage.test.tsx for models that are not .glb.)
+  // ViewerPage.test.tsx for models that are not .glb.) Step 5.3: the check
+  // happens on the presigned create step (POST /api/models), before any
+  // object is uploaded.
   const stl = Buffer.from('solid e2e\nendsolid e2e\n', 'utf8');
-  const response = await page.request.post(`${baseUrl}/api/files/upload`, {
+  const response = await page.request.post(`${baseUrl}/api/models`, {
     headers: await apiHeaders(page),
-    multipart: {
-      file: { name: 'tri.stl', mimeType: 'model/stl', buffer: stl },
+    data: {
+      name: 'tri.stl',
+      fileName: 'tri.stl',
+      sizeBytes: stl.byteLength,
+      contentType: 'model/stl',
     },
   });
   expect(response.status()).toBe(400);
-  const body = (await response.json()) as { message: string };
-  expect(body.message).toContain('.glb');
+  const body = (await response.json()) as { detail: string };
+  expect(body.detail).toContain('.glb');
 });

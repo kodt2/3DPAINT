@@ -54,24 +54,60 @@ export async function loginViaUi(page: Page, login: string, password = 'e2e-secr
 }
 
 /**
- * Uploads a model through the legacy /api/files/upload endpoint (the only
- * upload path until the Models Service exists, Phase 5).
+ * Uploads a model through the presigned flow (step 5.3, ADR 0021):
+ *   1. POST /api/models               -> 201 {id, uploadUrl, headers}
+ *   2. PUT  <uploadUrl>               -> the object lands in S3
+ *   3. POST /api/models/{id}/complete -> 200 (Ready, TEMP until Phase 6)
+ *
+ * Every call goes through the page's request context: the session cookie
+ * and, on the https stand, the browser's trust of Caddy's internal CA
+ * (the spki-list launch argument) are inherited automatically.
  */
+export async function presignedUpload(
+  page: Page,
+  fileName: string,
+  glb: ArrayBuffer | Buffer,
+): Promise<{ id: string; name: string }> {
+  const create = await page.request.post(`${baseUrl}/api/models`, {
+    headers: await apiHeaders(page),
+    data: {
+      name: fileName,
+      fileName,
+      sizeBytes: glb.byteLength,
+      contentType: 'model/gltf-binary',
+    },
+  });
+  if (create.status() !== 201) {
+    throw new Error(`presigned create failed: ${create.status()} ${await create.text()}`);
+  }
+  const created = (await create.json()) as {
+    id: string;
+    uploadUrl: string;
+    headers?: Record<string, string> | null;
+  };
+  const put = await page.request.put(created.uploadUrl, {
+    data: Buffer.from(glb),
+    // Only the server-recommended headers (Content-Type) — nothing extra.
+    headers: created.headers ?? {},
+  });
+  if (put.status() !== 200) {
+    throw new Error(`presigned PUT failed: ${put.status()} ${await put.text()}`);
+  }
+  const complete = await page.request.post(`${baseUrl}/api/models/${created.id}/complete`, {
+    headers: await apiHeaders(page),
+  });
+  if (complete.status() !== 200) {
+    throw new Error(`presigned complete failed: ${complete.status()} ${await complete.text()}`);
+  }
+  return { id: created.id, name: fileName };
+}
+
+/** Uploads a minimal GLB under the given name (fixtures for other specs). */
 export async function uploadModel(
   page: Page,
   fileName: string,
 ): Promise<{ id: string; name: string }> {
-  const response = await page.request.post(`${baseUrl}/api/files/upload`, {
-    headers: await apiHeaders(page),
-    multipart: {
-      file: { name: fileName, mimeType: 'model/gltf-binary', buffer: minimalGlb() },
-    },
-  });
-  if (response.status() !== 200) {
-    throw new Error(`upload failed: ${response.status()} ${await response.text()}`);
-  }
-  const body = (await response.json()) as { id: string; fileName: string };
-  return { id: body.id, name: body.fileName };
+  return presignedUpload(page, fileName, minimalGlb());
 }
 
 /**
@@ -107,21 +143,8 @@ export async function uploadGlbBuffer(
   fileName: string,
   glb: ArrayBuffer,
 ): Promise<{ id: string }> {
-  const response = await page.request.post(`${baseUrl}/api/files/upload`, {
-    headers: await apiHeaders(page),
-    multipart: {
-      file: {
-        name: fileName,
-        mimeType: 'model/gltf-binary',
-        buffer: Buffer.from(glb),
-      },
-    },
-  });
-  if (response.status() !== 200) {
-    throw new Error(`upload failed: ${response.status()} ${await response.text()}`);
-  }
-  const body = (await response.json()) as { id: string };
-  return { id: body.id };
+  const { id } = await presignedUpload(page, fileName, glb);
+  return { id };
 }
 
 export async function openViewer(page: Page, id: string) {
