@@ -867,3 +867,77 @@ EF не откатывает).
   - до (тег `pre-models-rename`, .NET 8): 64.2 с; образ 340 МБ / 96.4 МБ gzip.
   - после (.NET 10): 56.2 с; образ 359 МБ / 96.6 МБ gzip
     (+19 МБ без сжатия — runtime .NET 10; gzip почти не меняется).
+
+## 24. Целевая сущность Models: Model + статус-машина (шаг 5.1, 2026-11-29, ADR 0020)
+
+### 24.1 Схема БД
+
+Таблица `UserFiles` адаптирована **на месте** миграцией
+`20261129005535_ModelsTargetEntity` (preserving: rename + бэкилл +
+затягивание NOT NULL, без drop/recreate):
+
+- Таблица: `"Models"`.
+- Переименованы: `user_id → owner_id`, `file_name →
+  original_file_name`, `storage_path → original_object_key`,
+  `thumbnail_path → preview_object_key`, `file_size → size_bytes`.
+- Добавлены: `name` (varchar 255, NOT NULL), `glb_object_key`
+  (varchar 500, nullable), `bounding_box` (jsonb, nullable), `has_uv`
+  (bool, nullable), `face_count`/`vertex_count` (int, nullable),
+  `description` (text, nullable), `content_type` (varchar 100, NOT
+  NULL), `status` (text, NOT NULL), `failure_code` (varchar 50,
+  nullable), `failure_reason` (text, nullable), `updated_at`
+  (timestamptz, NOT NULL).
+- Бэкилл legacy-строк (каждая — завершённая v1-загрузка):
+  `status = 'Ready'`, `name = original_file_name`,
+  `glb_object_key = original_object_key`,
+  `content_type = 'application/octet-stream'`,
+  `updated_at = created_at`.
+- Индексы: `IX_Models_owner_id_original_file_name` (unique),
+  `IX_Models_owner_id_created_at` (DESC), `IX_Models_status`; старые
+  `IX_UserFiles_*` удалены.
+- `Down()` обратим (ADR 0020 §1).
+
+Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
+`20261127001848_UserFilesUserIdToText` →
+`20261129005535_ModelsTargetEntity` — и свежая, и существующая БД
+получают цепочку до этой головы.
+
+### 24.2 Код
+
+- Домен (`services/models/Domain/`): `ModelStatus` (5 состояний),
+  `ModelStatusMachine` (единственная точка переходов по диаграмме
+  ARCHITECTURE.md §4.2; `Ready` — терминальное),
+  `InvalidModelStatusTransitionException`; `MoveTo` требует
+  `FailureReason` для `Failed` и очищает её при выходе из `Failed`.
+- Сущность: `UserFile` → `Model` (`git mv`, история сохранена);
+  `AppDbContext` — `DbSet<Model> Models`, jsonb-маппинг `bounding_box`.
+- Загрузка (v1): `ModelsApiController`/`UserFilesController` создают
+  `Model` сразу со статусом `Ready` (событий и processing-пайплайна
+  пока нет — шаги 5.2–5.3).
+- API: `ModelDto`/`ModelDetailDto` + `status`, `hasUv`,
+  `failureReason`; старые поля не удалялись (контракт аддитивный).
+- Инструменты: `orphan-cleanup.py` / `test-orphan-cleanup.sh` — новая
+  схема (`Models`, `owner_id`, `original_object_key`,
+  `preview_object_key`, `original_file_name`).
+
+### 24.3 Frontend
+
+- `schema.ts` перегенерирован из OpenAPI (`status`/`hasUv`/
+  `failureReason` в `ModelDto`/`ModelDetailDto`).
+- Библиотека: бейдж статуса на карточке только для статусов ≠ `Ready`
+  (v1-модели — без бейджа); неизвестный статус выводится как есть
+  (`model-status.ts` + тесты).
+
+### 24.4 Валидация (2026-11-29)
+
+- `make test` — Models 53/53 (15 старых + 37 статус-машины +
+  1 adaptation), Gateway 72/72.
+- `make test-auth` — 32/32 (не затронут, sanity).
+- `make e2e` — 34/34 (обновлён чек DTO: набор полей += status/hasUv/
+  failureReason); `make e2e-short` — 1/1; `make e2e-https` — 36/36.
+- `make check-prod` — PASS.
+- `dotnet ef migrations has-pending-model-changes` — чисто.
+- Миграция применена к dev-БД: данные сохранены, `Models` с целевой
+  схемой (проверено `\d "Models"`).
+- Frontend: `gen:api:check`, lint, 131/131 unit-тестов (4 новых —
+  `model-status`), сборка.
