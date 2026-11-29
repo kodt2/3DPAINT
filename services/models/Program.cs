@@ -2,6 +2,7 @@ using ThreePaint.Models.Options;
 using ThreePaint.Models.OpenApi;
 using ThreePaint.Models.Security;
 using ThreePaint.Models.Services;
+using ThreePaint.Models.Workers;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -106,6 +107,16 @@ builder.Services.AddSingleton(sp =>
     ReadAuthJwksOptions(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<JwksKeyProvider>();
 builder.Services.AddScoped<IFileStorageService, FileStorageService>();
+
+// Presigned uploads (step 5.2, ADR 0021): URL expiry, the soft Pending
+// quota and the cleanup deadline. The "s3" HttpClient is the one the
+// storage service uses for the unsigned-Range GET (GLB header check).
+builder.Services.Configure<PresignedUploadOptions>(
+    builder.Configuration.GetSection(PresignedUploadOptions.SectionName));
+builder.Services.AddHttpClient("s3");
+builder.Services.AddScoped<IUploadCompletionService, UploadCompletionService>();
+builder.Services.AddScoped<PendingModelCleanupService>();
+builder.Services.AddHostedService<PendingModelCleanupWorker>();
 
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 // Presigned URLs must be reachable from the browser (TD-3): sign them with the

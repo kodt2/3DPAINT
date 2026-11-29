@@ -24,6 +24,10 @@ public sealed record ModelDto(
 /// <summary>
 /// Single-model read (GET /api/models/{id}): the card fields plus a
 /// presigned URL to the original file (for download / the future editor).
+///
+/// Step 5.2: <c>downloadUrl</c> is null for models that do not have a
+/// final object yet (Pending) or whose upload was rejected (Failed) —
+/// the SPA already treats a missing downloadUrl as "not openable".
 /// </summary>
 public sealed record ModelDetailDto(
     Guid Id,
@@ -34,7 +38,7 @@ public sealed record ModelDetailDto(
     bool? HasUv,
     string? FailureReason,
     string? ThumbnailUrl,
-    string DownloadUrl);
+    string? DownloadUrl);
 
 /// <summary>
 /// Paginated page of the current user's models (?page=&pageSize=,
