@@ -1,10 +1,13 @@
 using System.Security.Claims;
 using ThreePaint.Models.Api;
+using ThreePaint.Models.Domain;
 using ThreePaint.Models.Entities;
+using ThreePaint.Models.Options;
 using ThreePaint.Models.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace ThreePaint.Models.Controllers
 {
@@ -30,17 +33,188 @@ namespace ThreePaint.Models.Controllers
         public const int MaxPageSize = 100;
 
         private readonly IFileStorageService _fileStorage;
+        private readonly IUploadCompletionService _completion;
         private readonly AppDbContext _context;
+        private readonly UploadOptions _uploadOptions;
+        private readonly PresignedUploadOptions _presignedOptions;
         private readonly ILogger<ModelsApiController> _logger;
 
         public ModelsApiController(
             IFileStorageService fileStorage,
+            IUploadCompletionService completion,
             AppDbContext context,
+            IOptions<UploadOptions> uploadOptions,
+            IOptions<PresignedUploadOptions> presignedOptions,
             ILogger<ModelsApiController> logger)
         {
             _fileStorage = fileStorage;
+            _completion = completion;
             _context = context;
+            _uploadOptions = uploadOptions.Value;
+            _presignedOptions = presignedOptions.Value;
             _logger = logger;
+        }
+
+        /// <summary>
+        /// POST /api/models — starts a presigned upload (step 5.2,
+        /// ADR 0021). Validates the declared metadata, creates a Pending
+        /// model and returns a presigned PUT URL (public S3 endpoint). The
+        /// object key is built server-side; the client never chooses it.
+        /// </summary>
+        [HttpPost]
+        [ProducesResponseType(typeof(CreateModelResponse), StatusCodes.Status201Created)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
+        public async Task<IActionResult> CreateModel(
+            [FromBody] CreateModelRequest? request,
+            CancellationToken cancellationToken)
+        {
+            var owner = CurrentOwner.Resolve(User);
+            if (owner is null)
+            {
+                return Unauthorized();
+            }
+
+            if (request is null)
+            {
+                return Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Bad Request",
+                    detail: "Тело запроса не может быть пустым.");
+            }
+
+            var fileNameError = PresignedUploadValidator.ValidateFileName(
+                request.FileName, _uploadOptions.AllowedExtensions, out var sanitizedFileName);
+
+            var error = PresignedUploadValidator.ValidateName(request.Name)
+                ?? PresignedUploadValidator.ValidateSize(request.SizeBytes, _uploadOptions.MaxBytes)
+                ?? fileNameError
+                ?? PresignedUploadValidator.ValidateContentType(request.ContentType);
+
+            if (error is not null)
+            {
+                return Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Bad Request",
+                    detail: error);
+            }
+
+            // Soft quota: more than N concurrent Pending models per owner
+            // means a client that does not complete/cancel — reject new
+            // starts (429). A race between parallel creates can exceed the
+            // quota by one; that is acceptable (ADR 0021 §3).
+            var pendingCount = await _context.Models
+                .CountAsync(m => m.owner_id == owner && m.status == ModelStatus.Pending, cancellationToken);
+            if (pendingCount >= _presignedOptions.PendingQuota)
+            {
+                return Problem(
+                    statusCode: StatusCodes.Status429TooManyRequests,
+                    title: "Too Many Requests",
+                    detail: $"Слишком много незавершённых загрузок (лимит {_presignedOptions.PendingQuota}). "
+                        + "Дождитесь завершения загрузки или удалите модель.");
+            }
+
+            var now = DateTime.UtcNow;
+            var modelId = Guid.NewGuid();
+            var model = new Model
+            {
+                id = modelId,
+                owner_id = owner,
+                // Non-null: validated above (ValidateName/ValidateContentType).
+                name = request.Name!.Trim(),
+                original_file_name = sanitizedFileName,
+                content_type = request.ContentType!,
+                // Declared at create; the actual size is written by complete
+                // (TD-32). Until then it is only the expected size.
+                size_bytes = request.SizeBytes!.Value,
+                status = ModelStatus.Pending,
+                original_object_key = PresignedUploadValidator.BuildObjectKey(
+                    owner, modelId, sanitizedFileName),
+                created_at = now,
+                updated_at = now
+            };
+
+            _context.Models.Add(model);
+            await _context.SaveChangesAsync(cancellationToken);
+
+            var upload = await _fileStorage.CreatePresignedUploadAsync(
+                model.original_object_key, request.ContentType!, cancellationToken);
+
+            _logger.LogInformation(
+                ">>> [CREATE] Model {ModelId} (owner {OwnerId}) created, pending upload, key {ObjectKey}",
+                model.id, owner, model.original_object_key);
+
+            return Created($"/api/models/{model.id}", new CreateModelResponse(
+                model.id,
+                upload.Url,
+                upload.Headers,
+                upload.ExpiresAt));
+        }
+
+        /// <summary>
+        /// POST /api/models/{id}/complete — the client finished the direct
+        /// upload to S3 and asks the server to verify the object and move
+        /// the model on (step 5.2, ADR 0021). Idempotent for models that
+        /// are already Uploaded/Processing/Ready; 409 for Failed models
+        /// and for a not-yet-uploaded object (retryable); 422 when the
+        /// object violates the size/GLB rules (the model becomes Failed
+        /// and the object is deleted).
+        /// </summary>
+        [HttpPost("{id:guid}/complete")]
+        [ProducesResponseType(typeof(CompleteModelResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+        public async Task<IActionResult> CompleteModel(Guid id, CancellationToken cancellationToken)
+        {
+            var owner = CurrentOwner.Resolve(User);
+            if (owner is null)
+            {
+                return Unauthorized();
+            }
+
+            var result = await _completion.CompleteAsync(id, owner, cancellationToken);
+
+            switch (result.StatusCode)
+            {
+                case 200:
+                    return Ok(new CompleteModelResponse(id, result.Status!));
+                case 404:
+                    return Problem(
+                        statusCode: StatusCodes.Status404NotFound,
+                        title: "Not Found",
+                        detail: result.Detail);
+                case 409:
+                {
+                    var conflict = new ProblemDetails
+                    {
+                        Status = StatusCodes.Status409Conflict,
+                        Title = "Conflict",
+                        Detail = result.Detail,
+                        Instance = $"/api/models/{id}"
+                    };
+                    conflict.Extensions["failureCode"] = result.FailureCode;
+                    return Conflict(conflict);
+                }
+                case 422:
+                {
+                    var unprocessable = new ProblemDetails
+                    {
+                        Status = StatusCodes.Status422UnprocessableEntity,
+                        Title = "Unprocessable Entity",
+                        Detail = result.Detail,
+                        Instance = $"/api/models/{id}"
+                    };
+                    unprocessable.Extensions["failureCode"] = result.FailureCode;
+                    return UnprocessableEntity(unprocessable);
+                }
+                default:
+                    return Problem(
+                        statusCode: StatusCodes.Status500InternalServerError,
+                        title: "Internal Server Error",
+                        detail: result.Detail ?? "Internal server error.");
+            }
         }
 
         /// <summary>GET /api/models?page=1&amp;pageSize=20 — the current user's models, newest first.</summary>
@@ -117,6 +291,11 @@ namespace ThreePaint.Models.Controllers
                     detail: "Model not found.");
             }
 
+            // Step 5.2: only a Ready model has a downloadable object; a
+            // Pending/Failed one has no usable original (the SPA treats a
+            // missing URL as "not openable").
+            var ready = model.status == ModelStatus.Ready;
+
             return Ok(new ModelDetailDto(
                 model.id,
                 model.name,
@@ -125,8 +304,8 @@ namespace ThreePaint.Models.Controllers
                 model.status.ToString(),
                 model.has_uv,
                 model.failure_reason,
-                await PresignAsync(model.preview_object_key, cancellationToken),
-                await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken)));
+                ready ? await PresignAsync(model.preview_object_key, cancellationToken) : null,
+                ready ? await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken) : null));
         }
 
         /// <summary>
@@ -192,6 +371,8 @@ namespace ThreePaint.Models.Controllers
             var result = new List<ModelDto>(models.Count);
             foreach (var model in models)
             {
+                // Step 5.2: a thumbnail URL only for Ready models (the
+                // placeholder preview is created by complete/finalize).
                 result.Add(new ModelDto(
                     model.id,
                     model.name,
@@ -200,7 +381,9 @@ namespace ThreePaint.Models.Controllers
                     model.status.ToString(),
                     model.has_uv,
                     model.failure_reason,
-                    await PresignAsync(model.preview_object_key, cancellationToken)));
+                    model.status == ModelStatus.Ready
+                        ? await PresignAsync(model.preview_object_key, cancellationToken)
+                        : null));
             }
 
             return result;

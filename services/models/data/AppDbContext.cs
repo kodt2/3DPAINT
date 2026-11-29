@@ -35,9 +35,12 @@ public class AppDbContext : DbContext
             // Phase 6); jsonb keeps it indexable/queryable later.
             entity.Property(f => f.bounding_box).HasColumnType("jsonb");
 
-            // (owner_id, original_file_name) stays unique: the upload flow
-            // deduplicates names per owner ("name (1)" suffix).
-            entity.HasIndex(f => new { f.owner_id, f.original_file_name }).IsUnique();
+            // (owner_id, original_file_name) is NON-unique (step 5.2, person
+            // decision 2026-11-30): duplicate names are allowed — the object
+            // key is built from {ownerId}/{modelId}/original/..., so the file
+            // name is only cosmetic. The v1 upload still deduplicates names
+            // in code ("name (1)" suffix) for library readability.
+            entity.HasIndex(f => new { f.owner_id, f.original_file_name });
 
             // The library list query: WHERE owner_id = @o ORDER BY
             // created_at DESC (id is the deterministic tiebreaker).

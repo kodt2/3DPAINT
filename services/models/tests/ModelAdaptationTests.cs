@@ -60,10 +60,14 @@ public sealed class ModelAdaptationTests
                     "'0197aaaa/cat (1).glb', null, 300, '2026-05-02 11:00:00+00')");
             }
 
-            // 3. The 5.1 migration.
+            // 3. The 5.1 migration. Stop at the 5.1 head: this test verifies
+            //    the 5.1 adaptation in isolation (the unique
+            //    (owner_id, original_file_name) index it asserts below was
+            //    made non-unique by the 5.2 migration, which the full chain
+            //    would otherwise apply here).
             await using (var context = CreateContext(scratchConnection))
             {
-                await context.Database.MigrateAsync();
+                await context.Database.MigrateAsync("20261129005535_ModelsTargetEntity");
             }
 
             await using var db = new NpgsqlConnection(scratchConnection);

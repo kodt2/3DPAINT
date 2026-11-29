@@ -27,6 +27,12 @@ public sealed class ModelsAppFactory : WebApplicationFactory<Program>
 
     public string JwksUrl { get; }
 
+    /// <summary>
+    /// Extra in-memory configuration for a test class (merged over the
+    /// defaults below, e.g. a different Minio:PublicEndpoint).
+    /// </summary>
+    public Dictionary<string, string?>? ExtraConfig { get; init; }
+
     public ModelsAppFactory(string jwksUrl)
     {
         JwksUrl = jwksUrl;
@@ -42,7 +48,7 @@ public sealed class ModelsAppFactory : WebApplicationFactory<Program>
             // entries stay flat top-level keys and never merge into the
             // sections). Highest-priority source: overrides appsettings and
             // the stand environment.
-            config.AddInMemoryCollection(new Dictionary<string, string?>
+            var overrides = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DefaultConnection"] = DbConnection,
                 // Exact expiry semantics in the tests (no 30 s default skew).
@@ -58,9 +64,30 @@ public sealed class ModelsAppFactory : WebApplicationFactory<Program>
                 ["Minio:BucketName"] = Bucket,
                 ["Minio:Region"] = "us-east-1",
                 ["Minio:UseSsl"] = "false",
+                // The test stand has no separate public host; the tests
+                // assert the URL is signed against this configured value.
+                // The configured form is a full URL (scheme included) — the
+                // same shape as PUBLIC_S3_ENDPOINT in infra/.env.
+                ["Minio:PublicEndpoint"] = $"http://{StorageEndpoint}",
                 ["MaxUploadBytes"] = "10485760",
                 ["AllowedUploadExtensions"] = ".glb",
-            });
+                // Presigned uploads (step 5.2): a small quota so the 429
+                // test needs only a few creates; the cleanup tests backdate
+                // created_at instead of shrinking the 24 h deadline.
+                ["PresignedUpload:UrlExpiryMinutes"] = "15",
+                ["PresignedUpload:PendingQuota"] = "3",
+                ["PresignedUpload:PendingExpiryHours"] = "24",
+            };
+
+            if (ExtraConfig is not null)
+            {
+                foreach (var (key, value) in ExtraConfig)
+                {
+                    overrides[key] = value;
+                }
+            }
+
+            config.AddInMemoryCollection(overrides);
         });
     }
 }

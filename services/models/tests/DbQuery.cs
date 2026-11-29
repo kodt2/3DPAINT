@@ -56,6 +56,45 @@ public static class DbQuery
         return id.ToString("D");
     }
 
+    /// <summary>
+    /// Returns the stored original_object_key for the model id (null when
+    /// the row is missing — the row was deleted or never existed).
+    /// </summary>
+    public static async Task<string?> StoredObjectKeyAsync(string fileId)
+    {
+        await using var connection = new NpgsqlConnection(ModelsAppFactory.DbConnection);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT original_object_key FROM \"Models\" WHERE id::text = @id", connection)
+        {
+            Parameters = { new NpgsqlParameter("@id", fileId) },
+        };
+
+        return (await command.ExecuteScalarAsync()) as string;
+    }
+
+    /// <summary>
+    /// Backdates created_at/updated_at (the expired-Pending cleanup tests
+    /// substitute the 24 h deadline this way instead of waiting).
+    /// </summary>
+    public static async Task BackdateModelAsync(string fileId, DateTime createdAtUtc)
+    {
+        await using var connection = new NpgsqlConnection(ModelsAppFactory.DbConnection);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "UPDATE \"Models\" SET created_at = @when, updated_at = @when " +
+            "WHERE id::text = @id", connection)
+        {
+            Parameters =
+            {
+                new NpgsqlParameter("@when", createdAtUtc),
+                new NpgsqlParameter("@id", fileId),
+            },
+        };
+
+        await command.ExecuteNonQueryAsync();
+    }
+
     /// <summary>Deletes a seeded Models row (test cleanup).</summary>
     public static async Task DeleteFileAsync(string fileId)
     {
