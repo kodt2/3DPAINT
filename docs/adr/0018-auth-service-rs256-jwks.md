@@ -756,6 +756,32 @@ Rollback 4.3c.2b: restore из бэкапа `pg_dump` (таблицы и дан�
 исправления); добавлены тесты T5–T6 для скоупа `unreferenced` (harness —
 все проверки прошли).
 
+### 18. JWT-валидация на Gateway (шаг 5.4, 2026-11-29; TD-31 закрыт)
+
+Gateway теперь валидирует access-токен до проксирования (детали —
+ADR 0011 §7). Для Auth-контракта существенное:
+
+- **Тот же валидационный контракт**: RS256 единственный алгоритм, `kid`
+  обязателен, issuer/audience/expiry, `ClockSkew` из той же
+  `JWT_CLOCK_SKEW_SECONDS`. Токены, выпущенные Auth, принимаются на краю
+  (cookie `jwt` **или** `Authorization: Bearer`); сервисы (Models/Auth)
+  продолжают валидировать сами — defense in depth.
+- **JWKS-клиент продублирован**: `JwksKeyProvider` скопирован в Gateway
+  (без кросс-ссылки проектов, AGENTS.md §5). JWKS-клиент теперь живёт в
+  двух сервисах (Gateway + Models); при появлении третьего потребителя
+  вынести общий клиент в `ThreePaint.Contracts`/отдельный пакет.
+- **Найден latent-баг Models (TD-36, live-проверено)**: `OnMessageReceived`
+  Models читает только cookie; Bearer-токен при холодном JWKS-кэше даёт
+  401 (проба: `bearer-fresh=401`, `cookie=200`, `bearer-after-cookie=200`).
+  Gateway реализован с явным Bearer-fallback — по нему же должно
+  исправляться Models (вне 5.4).
+- **`/.well-known/jwks.json` на Gateway не добавлен**: клиенты ходят за
+  ключами только в Auth; Gateway — валидатор, не источник ключей.
+- **Форма 401 Gateway** совпадает с сервисной (`application/problem+json`,
+  `WWW-Authenticate: Bearer`) — single-flight refresh SPA (раздел 9)
+  работает и через Gateway: проверено E2E, включая `e2e-short`
+  (5-секундные токены, refresh при 401).
+
 ## Последствия
 
 - **Плюс:** Auth автономен (своя БД, свои ключи, свои миграции), dev

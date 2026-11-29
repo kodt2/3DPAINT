@@ -260,6 +260,53 @@ Lax покрывает большинство сценариев (кросс-с�
 - **Ограничение (принято сознательно)**: Gateway до Фазы 5 JWT **не
   валидирует** — только маршрутизирует и троттлит; валидацию делает
   монолит (HS256 + RS256/JWKS, 4.3a). Отслеживается как TD-31.
+  **Закрыто в шаге 5.4 — см. раздел 7.**
+
+## 7. JWT-валидация на Gateway (шаг 5.4, 2026-11-29; TD-31 закрыт)
+
+- **Что**: Gateway теперь валидирует access-токен до проксирования. Это
+  крайний рубеж (fail-fast до upstream), а не замена валидации в сервисах —
+  Models/Auth продолжают проверять токен сами (defense in depth).
+- **Источники токена**: cookie `jwt` (приоритет, как в Models) **или**
+  `Authorization: Bearer`. Оба читаются явно в `OnMessageReceived` (в т.ч.
+  Bearer-fallback): так JWKS подгружается до начала валидации — синхронный
+  `IssuerSigningKeyResolver` сам JWKS не fetchит. (В Models Bearer-fallback
+  отсутствует — latent-баг, TD-36.)
+- **Параметры валидации** — те же, что у Models (ADR 0018): RS256
+  единственный алгоритм, `kid` обязателен, issuer/audience/expiry,
+  `ClockSkew` = `JWT_CLOCK_SKEW_SECONDS`. Ключ — по `kid` из JWKS Auth.
+- **JWKS**: `JwksKeyProvider` (копия реализации Models — без кросс-ссылки
+  проектов, AGENTS.md §5): ленивая загрузка (сервис стартует без Auth),
+  кэш по `kid`, неизвестный `kid` — повторный fetch не чаще раза в 30 с
+  (`AuthJwks:RefreshThrottleSeconds`), сбой JWKS → 401, а не 500, кэш при
+  сбое не сбрасывается.
+- **Публичные пути** — явный allowlist, default-protected (denylist не
+  используется): `/api/auth/login|register|refresh|logout`, `/api/config`,
+  `/api/health`. Всё остальное `/api/**` (включая неопубликованные в
+  OpenAPI пути, напр. `/api/auth/anything/deeper`) — только с токеном.
+  Non-`/api` маршруты (`/spa/**`, `/assets/**`, health, редиректы) — вне
+  middleware.
+- **Гигиена заголовков**: на всех `/api/**` Gateway удаляет клиентские
+  `X-User-*` и `X-Forwarded-User` (сервисы не должны доверять этим
+  заголовкам; токен не переписывается, «доверенные» user-заголовки не
+  подменяются).
+- **Форма 401**: `application/problem+json`, title `Unauthorized`,
+  detail `Not authenticated`, `WWW-Authenticate: Bearer` (без лишних
+  параметров) — неотличим от сервисного 401, single-flight refresh SPA
+  работает и через Gateway (проверено E2E, т.ч. `e2e-short` с 5-секундными
+  токенами).
+- **Порядок middleware**: correlation → rate limit → origin (CSRF) →
+  authn → маршрутизация (проверено тестом: чужой Origin → 403 до 401).
+- **`/.well-known/jwks.json` на Gateway НЕ добавлен** (решение 5.4): клиенты
+  ходят за ключами только в Auth; Gateway — валидатор, не источник ключей.
+- **Конфигурация**: `GATEWAY_JWKS_URL`, `GATEWAY_JWKS_REQUIRE_HTTPS`,
+  `GATEWAY_JWKS_REFRESH_THROTTLE_SECONDS` (+ существующие
+  `AUTH_JWT_ISSUER`/`AUTH_JWT_AUDIENCE`/`JWT_CLOCK_SKEW_SECONDS`);
+  отсутствие `AuthJwks:Url`/issuer/audience — fail-fast при старте.
+- **Тесты**: `JwtAuthTests` (34): полный перебор защищённых маршрутов,
+  чужой ключ / `alg=none` / HS256-подмена / неверные iss/aud / истёкший /
+  без `kid`, троттлинг неизвестного `kid`, JWKS-сбой → 401, публичные пути,
+  cookie vs Bearer приоритет, strip-заголовки, порядок middleware.
 
 ## Последствия
 

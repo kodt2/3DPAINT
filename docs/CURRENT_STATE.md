@@ -967,7 +967,8 @@ Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
   параллельные complete дают один результат (тест: 8 вызовов).
 - Cleanup: `PendingModelCleanupService`/`PendingModelCleanupWorker`
   (hosted, часовой цикл, батчи 100): Pending старше
-  `PresignedUpload:PendingExpiryHours` (дефолт 24 ч) — сначала объект,
+  `PresignedUpload:PendingExpiryHours` (дефолт 6 ч, замечание к 5.2) —
+  сначала объект,
   потом строка; устойчив к ошибкам S3.
 - Oграничение размера — **вариант (c)** ADR 0021: presigned PUT SeaweedFS
   не ограничивает размер (a/b live-отклонены), поэтому — проверка на
@@ -977,7 +978,7 @@ Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
   флоу сам создаёт бакет (SeaweedFS auto-create из presigned PUT требует
   Admin-ключ — не настраиваем).
 - Конфиг: `MODELS_UPLOAD_URL_EXPIRY_MINUTES=15`,
-  `MODELS_PENDING_QUOTA=20`, `MODELS_PENDING_EXPIRY_HOURS=24` (в
+  `MODELS_PENDING_QUOTA=20`, `MODELS_PENDING_EXPIRY_HOURS=6` (в
   `.env.example`); лимит размера — существующий `MAX_UPLOAD_BYTES`.
 - v1-multipart-эндпоинт **не тронут** (удаление — 5.3); SPA ещё не
   переведён (5.3).
@@ -997,3 +998,166 @@ Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
 - Миграция `20261129044554_ModelsFileNameIndexNonUnique` применена к
   dev-БД (не-уникальный индекс; `MODELS_MIGRATE_TARGET` поднят до этой
   головы).
+
+## 26. SPA на presigned-загрузке (шаг 5.3, 2026-11-29, ADR 0021 §10)
+
+SPA переведена с multipart на presigned-флоу (ADR 0021 §10). Multipart-
+эндпоинт `POST /api/files/upload` и `upload-client.ts` **остаются в коде,
+но не вызываются** (удаление — отдельный шаг после подтверждения, план —
+в отчёте 5.3).
+
+### 26.1 Клиент (`frontend/src/features/upload/`)
+
+- `presigned-upload-client.ts` — новый клиент: `POST /api/models`
+  (через общего `api`-клиента, single-flight refresh 401 без изменений)
+  → XHR PUT в S3 (байтовый прогресс, abort; шлются только заголовки из
+  ответа create) → `POST /api/models/{id}/complete`. Таймауты: PUT 10
+  минут, create/complete по 5 минут. Сетевой сбой PUT — один
+  автоматический повтор; 403 (истёкшая/чужая ссылка) — «Повторить»
+  вручную, без авто-создания дубля.
+- `upload-queue.ts` — переписан под новый клиент: стадии queued /
+  preparing / uploading (прогресс) / checking / done / canceled /
+  error; отмена после create — abort + best-effort `DELETE
+  /api/models/{id}`; повтор — новая запись, устаревшая Pending-строка
+  (кроме 422) удаляется перед стартом; 401 → `onSessionExpired`.
+- `hidden-model-ids.ts` + `UploadPanel.tsx` — Pending-строка
+  создаваемой модели скрывается из списка библиотеки, пока идёт
+  загрузка (queue-строка — единственный виджет); список рефетчится
+  после complete.
+- `UploadPanel.tsx` — стадии «Подготовка…» / «Загрузка NN%» /
+  «Проверка…» / «Готово» / «Отменено» / ошибка + «Повторить»
+  (повторяемые) без него (422/400).
+- `LibraryPage.tsx` — подписка на `hiddenModelIds`, скрытие Pending-строк
+  загружаемых моделей; «нет моделей» показывается только когда нет ни
+  строк, ни активных загрузок.
+- `upload-client.ts` / `upload-client.test.ts` (v1 multipart) — не
+  тронуты, остались как legacy-остаток.
+
+### 26.2 E2E
+
+- `frontend/e2e/upload.spec.ts` переписан под SPA-флоу (8 тестов):
+  GLB → «Готово» → карточка → вьюер; два файла; перегруз и не-GLB —
+  локальное отклонение (create не шлится); битый GLB → 422-сообщение
+  без «Повторить» + карточка «Ошибка обработки»; квота Pending (429,
+  стенд `MODELS_PENDING_QUOTA=3`); отмена на середине при CDP-троттлинге
+  (карточки нет и после перезагрузки — строка удалена); просроченная
+  сессия → логин.
+- `frontend/e2e/helpers.ts`: `presignedUpload()` — create → PUT →
+  complete из страницы (через Gateway, реальный CORS); `uploadModel` /
+  `uploadGlbBuffer` делегируют в него — остальные спеки (library,
+  viewer, compressed-glb, gateway-auth, https-viewer) загружают модели
+  новым флоу. `viewer.spec.ts` проверил серверный 400 на create для
+  не-GLB.
+- E2E-стенды (`make e2e`, `e2e-short`, `e2e-https`) получили
+  `MODELS_PENDING_QUOTA=3` (квота достижима тестом без 20 моделей).
+
+### 26.3 Замечания к 5.2 (принятые человеком)
+
+- `MODELS_PENDING_EXPIRY_HOURS`: дефолт 24 → **6** (во всех местах:
+  код, compose, `.env.example`, ADR 0021, тесты).
+- `TD-34` переписана как **предусловие первого прод-деплоя** (квота/
+  лимит диска на бакет + алерт объёма), а не «отложено».
+- Новый долг `TD-35`: SeaweedFS 4.54 не хранит заявленный `Content-Type`
+  presigned PUT (объект — `application/octet-stream`); для прямых
+  open-по-ссылке — `response-content-type` в presigned GET;
+  SPA-вьюер не страдает.
+
+### 26.4 Валидация (2026-11-29)
+
+- `make test` — Models 78/78, Gateway 72/72.
+- `make test-auth` — 32/32 (sanity).
+- `make e2e` — 41/41; `make e2e-short` — 1/1; `make e2e-https` — 43/43.
+- `make check-prod` — PASS.
+- Frontend: `gen:api:check` (схема без изменений), lint, 156/156
+  unit-тестов (было 131), сборка.
+- Миграции и API-контракт шагом не менялись (только клиент + E2E +
+  дефолт `MODELS_PENDING_EXPIRY_HOURS`).
+
+## 27. Gateway валидирует JWT (шаг 5.4, 2026-11-29, ADR 0011 §7, ADR 0018 §18; TD-31 закрыт)
+
+Gateway теперь проверяет access-токен до проксирования — это крайний
+рубеж, сервисы (Models/Auth) продолжают валидировать токен сами
+(defense in depth). Полный контракт — ADR 0011 §7; здесь только фактическое
+состояние кода.
+
+### 27.1 Код Gateway (`services/gateway/`)
+
+- `Security/JwksKeyProvider.cs`, `Security/JwtTokenHeader.cs`,
+  `Options/AuthJwksOptions.cs`, `Options/JwtOptions.cs` — копии
+  реализации Models (без кросс-ссылки проектов): ленивая загрузка JWKS,
+  кэш по `kid`, троттлинг неизвестного `kid` (30 с), сбой JWKS — кэш не
+  сбрасывается, результат — 401, а не 500.
+- `Middleware/ProtectedApiMiddleware.cs` — явный allowlist публичных
+  `/api/**`-путей (default-protected): `/api/auth/login`,
+  `/api/auth/register`, `/api/auth/refresh`, `/api/auth/logout`,
+  `/api/config`, `/api/health`; остальное `/api/**` —
+  `AuthenticateAsync`/`ChallengeAsync` по схеме JwtBearer. Non-`/api`
+  маршруты — мимо middleware. На всех `/api/**` удаляются клиентские
+  `X-User-*` и `X-Forwarded-User`.
+- `Program.cs` — `AddJwtBearer`: cookie `jwt` (приоритет) **или**
+  `Authorization: Bearer` (явный Bearer-fallback в `OnMessageReceived` +
+  prefetch JWKS до валидации); RS256 единственный алгоритм, `kid`
+  обязателен, issuer/audience/expiry, `ClockSkew` из
+  `JWT_CLOCK_SKEW_SECONDS`. `OnChallenge` — `401` `application/problem+json`
+  (title `Unauthorized`, detail `Not authenticated`) +
+  `WWW-Authenticate: Bearer` — неотличим от сервисного 401. Отсутствие
+  `AuthJwks:Url`/issuer/audience — fail-fast при старте; недоступный
+  Auth не блокирует старт (health отвечает).
+- Порядок middleware: correlation → Serilog → rate limit →
+  `UseForwardedHeaders` → origin (CSRF) → **authn** → root-redirect →
+  Razor-редиректы → health → YARP.
+- Зависимость: `Microsoft.AspNetCore.Authentication.JwtBearer 10.0.15`
+  (тесты: `System.IdentityModel.Tokens.Jwt 8.23.0`).
+
+### 27.2 Конфигурация
+
+- `infra/compose.yml` (gateway): `AuthJwks__Url` из
+  `GATEWAY_JWKS_URL` (дефолт `http://auth:8080/.well-known/jwks.json`),
+  `AuthJwks__RequireHttps` из `GATEWAY_JWKS_REQUIRE_HTTPS` (дефолт
+  false), `AuthJwks__RefreshThrottleSeconds` из
+  `GATEWAY_JWKS_REFRESH_THROTTLE_SECONDS` (дефолт 30); issuer/audience —
+  существующие `AUTH_JWT_ISSUER`/`AUTH_JWT_AUDIENCE`, clock skew —
+  `JWT_CLOCK_SKEW_SECONDS`.
+- `infra/env/.env.example` — раздел «Gateway JWT validation (step 5.4, TD-31)».
+
+### 27.3 Тесты Gateway
+
+- `tests/JwtAuthTests.cs` (34 теста): полный перебор защищённых
+  маршрутов (включая неопубликованный `/api/auth/anything/deeper`),
+  публичные пути без токена (с Auth-заглушкой), cookie vs Bearer
+  (приоритет, «invalid cookie не падает в Bearer»), чужой ключ, `alg=none`,
+  HS256-подмена, неверные issuer/audience, истёкший токен, токен без
+  `kid`, троттлинг неизвестного `kid` (1 fetch за окно), JWKS-сбой → 401
+  (не 500) + старт без Auth, strip `X-User-*`/`X-Forwarded-User` (в т.ч.
+  на публичных путях), порядок origin→authn (чужой Origin → 403 до 401),
+  форма 401 + `WWW-Authenticate: Bearer`.
+- Существующие тесты Gateway обновлены: фабрики — `TestAuth.UseTestJwks()`
+  (`tests/TestAuth.cs`, `tests/JwksTestServer.cs`, `tests/TestTokens.cs` —
+  копии Models-хелперов), protected-маршруты в роутинг-тестах — с
+  валидным cookie (`UseValidCookie()`), мутации — с валидным Origin.
+
+### 27.4 Сопутствующие находки
+
+- **TD-36**: latent-баг Models — Bearer принимается только после
+  прогрева JWKS-кэша cookie-запросом (live-проба: `bearer-fresh=401`,
+  `cookie=200`, `bearer-after-cookie=200`). Gateway реализован с
+  Bearer-fallback; Models — поправить отдельно.
+- **TD-37**: мёртвый ключ `Upstream:Monolith` в
+  `services/gateway/appsettings.json` (после 5.0 upstream — `Models`).
+
+### 27.5 Валидация (2026-11-29)
+
+- `make test` — Models 78/78, Gateway 107/107 (было 72; +34
+  `JwtAuthTests`, обновлённые существующие).
+- `make test-auth` — 32/32 (sanity).
+- `make e2e` — 41/41; `make e2e-short` — 1/1 (5-секундные токены:
+  refresh через Gateway работает); `make e2e-https` — 43/43.
+- `make check-prod` — PASS.
+- Frontend: `gen:api:check` (схема без изменений) — OK.
+- Live-смоук через dev-Gateway (после `make up`): protected-маршрут без
+  токена — 401 problem+json + `WWW-Authenticate: Bearer`; публичные
+  `/api/config`/`/api/health`/login/register — без токена; мутация без
+  Origin — 403 (origin до authn); cookie и Bearer (включая холодный
+  JWKS-кэш — Bearer-fallback работает) — 200; garbage-токен — 401;
+  create/delete без токена — 401.
+- Migrations, OpenAPI-схемы и API-контракт шагом не менялись.
