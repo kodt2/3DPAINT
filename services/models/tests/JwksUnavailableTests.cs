@@ -4,7 +4,7 @@ using System.Net;
 namespace ThreePaint.Models.Tests;
 
 /// <summary>
-/// JWKS unavailable (Auth down): the monolith must still start and answer
+/// JWKS unavailable (Auth down): the Models service must still start and answer
 /// /api/health, and protected endpoints must return a clean 401 for RS256
 /// tokens — never a 500.
 /// </summary>
@@ -57,7 +57,7 @@ public sealed class JwksUnavailableTests : IAsyncLifetime
     // Restored in the RS256-only world (step 4.3c.2a, item 0): the legacy
     // LegacyTokenTests suite carried this no-token probe; its HS256
     // siblings were removed with the HS256 scheme, but "no cookie -> 401"
-    // is a scheme-independent contract of the protected monolith endpoints.
+    // is a scheme-independent contract of the protected Models endpoints.
     [Fact]
     public async Task ProtectedEndpoint_WithoutCookie_Returns401()
     {

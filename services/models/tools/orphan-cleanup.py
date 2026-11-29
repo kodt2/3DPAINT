@@ -2,11 +2,12 @@
 """Step 4.3c.2b tool: delete orphaned UserFiles rows (non-GUID owners) and their
 S3 objects, with a verified local S3 backup first.
 
-Form choice (step 4.3c.2a item 3): a standalone script instead of a monolith
-command, because (a) the monolith is temporary and will be removed, so no new
-long-lived code is added to it; (b) the host has no psql, and the script reuses
-the exact toolchain validated in 4.3c.2a (psql via `docker exec` + boto3);
-(c) it is disposable together with the monolith it cleans.
+Form choice (step 4.3c.2a item 3): a standalone script instead of a service
+command, because (a) the monolith was then expected to be removed (it became
+the Models service, ADR 0019), so no new long-lived code was added to it;
+(b) the host has no psql, and the script reuses the exact toolchain validated
+in 4.3c.2a (psql via `docker exec` + boto3);
+(c) it is a disposable one-shot ops tool.
 
 Scopes (--scope):
 - `orphans` (default): UserFiles rows whose owner is NOT a GUID (legacy

@@ -6,7 +6,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace ThreePaint.Models.Tests;
 
 /// <summary>
-/// Minimal in-process JWKS endpoint for the monolith's lazy
+/// Minimal in-process JWKS endpoint for the Models service's lazy
 /// <c>JwksKeyProvider</c>: a swappable JWKS document and a fetch hit counter
 /// (the throttle test asserts the exact number of fetches). Binds loopback
 /// inside the test container; the app runs in the same process host.

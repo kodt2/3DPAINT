@@ -9,7 +9,7 @@ namespace ThreePaint.Models.Tests;
 /// <summary>
 /// Request helpers mirroring the Auth test suite: a plain in-memory handler
 /// (no cookie container) so cookies are passed explicitly via the Cookie
-/// header — the monolith reads the JWT from the "jwt" cookie, not the
+/// header — the Models service reads the JWT from the "jwt" cookie, not the
 /// Authorization header.
 /// </summary>
 public static class ApiHelpers

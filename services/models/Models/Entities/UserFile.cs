@@ -3,9 +3,9 @@ namespace ThreePaint.Models.Entities
     /// <summary>
     /// <c>user_id</c> is the owner as a string (step 4.3a): for the RS256
     /// tokens of the Auth service it is the <c>sub</c> claim (the Auth user
-    /// id), for the legacy HS256 monolith tokens it is the numeric
+    /// id), for the legacy HS256 tokens it was the numeric
     /// <c>Users.id</c> kept as a string. There is no FK to <c>Users</c> —
-    /// Auth users do not exist in the monolith database (ADR 0018).
+    /// Auth users do not exist in the Models database (ADR 0018).
     /// </summary>
     public class UserFile
     {

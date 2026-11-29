@@ -200,16 +200,16 @@ test('pageSize beyond 100 is rejected with 400', async ({ page }) => {
   expect(response.status()).toBe(400);
 });
 
-test('the monolith rejects an over-limit file directly (413, without the gateway)', async ({
+test('the Models service rejects an over-limit file directly (413, without the gateway)', async ({
   page,
 }) => {
-  // Straight to the monolith (compose.e2e.yml exposes it on E2E_WEB_PORT),
+  // Straight to the Models service (compose.e2e.yml exposes it on E2E_MODELS_PORT),
   // bypassing the Gateway. A valid session is required on purpose: without
   // the cookie the request dies with 401 before the body is even read, and
   // the body-level limits never run. The file is ~33.9 MB: above the e2e
   // stand limit (32 MiB), but below the body-level limit (limit + 1 MiB
   // multipart headroom), so it reaches the app-level check and is rejected
-  // with a readable 413 ProblemDetails by the monolith itself.
+  // with a readable 413 ProblemDetails by the Models service itself.
   const login = uniqueLogin('e2e_limit');
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);
@@ -232,7 +232,7 @@ test('a file exactly at the limit passes the gateway (envelope slack, ADR 0015)'
   // The body-level limit applies to the whole multipart body (file bytes +
   // boundary/headers), so a file of exactly MAX_UPLOAD_BYTES must still pass
   // the Gateway: both edges use the limit + 1 MiB envelope slack and the
-  // monolith's app-level check (file size vs the limit) is authoritative.
+  // Models service's app-level check (file size vs the limit) is authoritative.
   // Without the slack this request would die with a bare 413 in the Gateway.
   const login = uniqueLogin('e2e_exact');
   await registerViaUi(page, login);

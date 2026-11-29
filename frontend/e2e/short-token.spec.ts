@@ -5,7 +5,7 @@ import { apiHeaders, baseUrl, registerViaUi, uniqueLogin } from './helpers';
  * Step 4.3b E2E, short-token stand only (Makefile `e2e-short`):
  *
  *   AUTH_JWT_EXPIRY_SECONDS=5   — Auth issues 5-second access tokens;
- *   JWT_CLOCK_SKEW_SECONDS=0    — the monolith validates with no tolerance,
+ *   JWT_CLOCK_SKEW_SECONDS=0    — the Models service validates with no tolerance,
  *                                 so an expired token really is a 401.
  *
  * The access token therefore expires mid-test and the SPA's refresh-on-401

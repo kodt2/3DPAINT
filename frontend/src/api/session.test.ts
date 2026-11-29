@@ -70,7 +70,8 @@ describe('session single-flight 401 handler (step 4.2)', () => {
       const url = new URL(input instanceof Request ? input.url : String(input), ORIGIN);
       if (url.pathname === '/api/auth/refresh') {
         refreshCalls += 1;
-        // The monolith (until step 4.3) does not know /api/auth/refresh.
+        // Simulate a failed refresh (non-2xx, the same shape as a missing
+        // endpoint) so the redirect path is exercised.
         return json(404, {});
       }
       return json(401);

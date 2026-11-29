@@ -16,9 +16,8 @@
  *      skipped when the app is already on /spa/login or /spa/register:
  *      those pages call /api/me too ("already signed in?" probe), and a
  *      failed refresh there must not bounce the page into a reload cycle.
- *      While the monolith does not implement /api/auth/refresh yet (that is
- *      step 4.3), the refresh answers non-2xx and the observable behaviour
- *      stays equivalent to today's "401 -> login screen".
+ *      A failed refresh answers non-2xx, so the observable behaviour stays
+ *      equivalent to the pre-refresh "401 -> login screen".
  *
  * Requests under /api/auth/** (login, register, refresh, logout) are never
  * intercepted: a 401 there is a failed login or an expired session token,

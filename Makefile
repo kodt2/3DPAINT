@@ -160,7 +160,7 @@ down-https: ## Stop the HTTPS stack (the profile must be on: caddy otherwise is 
 
 # Production profile validation (step 3d.0, smoke suite): resolves
 # infra/compose.yml + infra/compose.https.yml (profile https) and asserts that
-# only Caddy is published on the external address, the monolith publishes no
+# only Caddy is published on the external address, the Models service publishes no
 # ports, and no dev/localhost origins leak. Pass CHECK_PROD_ARGS to model a
 # specific deployment, e.g.
 #   make check-prod CHECK_PROD_ARGS="--bind 192.168.1.100 --origin https://3dpaint.example.com --s3-origin https://3dpaint.example.com --tls prod"

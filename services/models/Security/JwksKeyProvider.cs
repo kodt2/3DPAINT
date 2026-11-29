@@ -31,7 +31,7 @@ public enum JwksLoadResult
 /// Lazy, cached JWKS key source for the Auth service (step 4.3a, ADR 0018).
 ///
 /// - No fetch at startup: the first RS256 token triggers the first load, so
-///   the monolith boots and answers /api/health even when Auth is down.
+///   the Models service boots and answers /api/health even when Auth is down.
 /// - The key set is kept in memory and replaced wholesale on every fetch
 ///   (the JWKS document lists the current AND the previous key — rotation).
 /// - Unknown-<c>kid</c> refreshes are throttled to once per

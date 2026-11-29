@@ -101,7 +101,7 @@ if (args.Length > 0 && args[0] == "migrate")
 //
 // RS256 tokens from the Auth service (step 4.3a, ADR 0018): JWKS is fetched
 // lazily (on the first RS256 token), so a down Auth service does not block
-// monolith startup or the /api/health probe.
+// Models startup or the /api/health probe.
 builder.Services.AddSingleton(sp =>
     ReadAuthJwksOptions(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<JwksKeyProvider>();
@@ -152,9 +152,9 @@ builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new Microsoft.OpenApi.Models.OpenApiInfo
     {
-        Title = "3DPAINT monolith API",
+        Title = "3DPAINT Models API",
         Version = "v1",
-        Description = "JSON API of the legacy monolith consumed by the SPA (frontend/).",
+        Description = "JSON API of the Models service (the former monolith, ADR 0019) consumed by the SPA (frontend/).",
     });
     options.DocumentFilter<ApiOnlyDocumentFilter>();
     // Swashbuckle 7.x cannot model [FromForm] IFormFile parameters; the upload
@@ -171,7 +171,7 @@ builder.Services.AddSwaggerGen(options =>
 
 // Single JWT scheme (step 4.3c.1, ADR 0018 §15): RS256 tokens from the
 // Auth service, validated against its JWKS. The legacy HS256 scheme was
-// removed together with the monolith auth endpoints — the Gateway routes
+// removed together with the legacy auth endpoints — the Gateway routes
 // /api/auth/** and /api/me to the Auth service since 4.3b (ADR 0011 §6.3).
 // Nothing is weakened: signature, issuer, audience and lifetime are all
 // validated (AuthJwks:Issuer / AuthJwks:Audience).
@@ -228,7 +228,7 @@ builder.Services.AddAuthentication(options =>
                 return;
             }
 
-            // The monolith issues no tokens anymore: every access token is
+            // The Models service issues no tokens: every access token is
             // an Auth RS256 one and must carry its key id in the header.
             if (string.IsNullOrWhiteSpace(kid))
             {
@@ -476,7 +476,7 @@ static IReadOnlyList<string> ParseAllowedExtensions(string? raw)
 /// <summary>
 /// Reads the JWT lifetime-validation options (step 4.3c.1: after the HS256
 /// scheme removal only the clock skew is left; the issuing-side key/issuer/
-/// audience expired with the monolith auth endpoints — the Auth service owns
+/// audience expired with the removed auth endpoints — the Auth service owns
 /// them now, ADR 0018 §15). Called by the JwtBearer configure action and the
 /// post-build startup validation.
 /// </summary>

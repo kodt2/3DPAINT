@@ -6,7 +6,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace ThreePaint.Models.Tests;
 
 /// <summary>
-/// Builds the Auth service test token (step 4.3c.1: the monolith issues no
+/// Builds the Auth service test token (step 4.3c.1: the Models service issues no
 /// tokens anymore, so the legacy HS256 helper is gone): <c>sub</c> (the
 /// lower-case GUID user id), <c>unique_name</c> (login), iss/aud/nbf/exp and
 /// a <c>kid</c> header — the exact shape of services/auth JwtTokenService.

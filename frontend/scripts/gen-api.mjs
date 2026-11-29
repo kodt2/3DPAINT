@@ -1,7 +1,7 @@
 // Step 4.3a: dual-source OpenAPI generation for the SPA.
 //
 // The committed schema (src/api/schema.ts) is generated from TWO documents:
-//   1. the monolith document (SWAGGER_URL, default
+//   1. the Models service document (SWAGGER_URL, default
 //      http://127.0.0.1:18097/swagger/v1/swagger.json);
 //   2. the Auth document (AUTH_SWAGGER_URL, default
 //      http://127.0.0.1:18096/swagger/v1/swagger.json).
@@ -10,9 +10,10 @@
 //
 // Merge rules (which mirror what the Gateway actually serves):
 //   - /api/auth/** and /api/me come from the Auth document (step 4.3b routes
-//     them to the Auth service; the rest of /api/** stays on the monolith);
-//   - all other paths come from the monolith document;
-//   - components.schemas: the monolith's first, then the Auth's — the Auth
+//     them to the Auth service; the rest of /api/** stays on the Models
+//     service);
+//   - all other paths come from the Models document;
+//   - components.schemas: the Models' first, then the Auth's — the Auth
 //     shape wins on a name collision (its only collision, AuthUserDto, is
 //     referenced exclusively by the paths replaced above).
 //
@@ -24,7 +25,7 @@
 //
 // The main stack must be running (`make up` — it picks up the dev override
 // with the two loopback ports) with ASPNETCORE_ENVIRONMENT=Development
-// (the monolith only serves /swagger in Development).
+// (the Models service only serves /swagger in Development).
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,7 +33,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const check = process.argv.includes('--check');
-const monolithUrl = process.env.SWAGGER_URL ?? 'http://127.0.0.1:18097/swagger/v1/swagger.json';
+const modelsUrl = process.env.SWAGGER_URL ?? 'http://127.0.0.1:18097/swagger/v1/swagger.json';
 const authUrl = process.env.AUTH_SWAGGER_URL ?? 'http://127.0.0.1:18096/swagger/v1/swagger.json';
 
 async function fetchJson(url) {
@@ -49,20 +50,20 @@ async function fetchJson(url) {
 // Paths the Auth service serves from step 4.3a on: /api/auth/** and /api/me.
 const fromAuth = (p) => p === '/api/me' || p.startsWith('/api/auth');
 
-const [monolith, auth] = await Promise.all([fetchJson(monolithUrl), fetchJson(authUrl)]);
+const [models, auth] = await Promise.all([fetchJson(modelsUrl), fetchJson(authUrl)]);
 
 const merged = {
-  ...monolith,
+  ...models,
   info: {
-    ...monolith.info,
+    ...models.info,
     description:
-      'Merged OpenAPI document (frontend/scripts/gen-api.mjs): /api/auth/** and /api/me from the Auth service, the rest from the monolith.',
+      'Merged OpenAPI document (frontend/scripts/gen-api.mjs): /api/auth/** and /api/me from the Auth service, the rest from the Models service.',
   },
-  paths: { ...monolith.paths },
+  paths: { ...models.paths },
   components: {
-    ...monolith.components,
+    ...models.components,
     schemas: {
-      ...(monolith.components?.schemas ?? {}),
+      ...(models.components?.schemas ?? {}),
       ...(auth.components?.schemas ?? {}),
     },
   },

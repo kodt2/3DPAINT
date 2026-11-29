@@ -5,7 +5,7 @@ using Microsoft.Extensions.Configuration;
 namespace ThreePaint.Models.Tests;
 
 /// <summary>
-/// Runs the real monolith in-process (<c>WebApplicationFactory</c>) against
+/// Runs the real Models service in-process (<c>WebApplicationFactory</c>) against
 /// the compose-stand PostgreSQL and SeaweedFS. Every test class gets its own
 /// factory (hence its own <c>JwksKeyProvider</c> cache): the JWKS URL is a
 /// constructor parameter so a class can point the app at a live JWKS test

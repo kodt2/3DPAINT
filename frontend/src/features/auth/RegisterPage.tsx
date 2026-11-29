@@ -5,8 +5,8 @@ import { ApiError, meQueryKey, register, useMe } from '../../api/auth';
 
 /**
  * Registration screen (step 3c.1). POST /api/auth/register; on success the
- * monolith creates the user and sets the "jwt" cookie (auto-login), so the
- * SPA lands directly on the library.
+ * Auth service creates the user and sets the "jwt" cookie (auto-login), so
+ * the SPA lands directly on the library.
  *
  * Errors: 409 — the login is taken (ProblemDetails.detail), 400 — validation
  * (per-field messages from the errors map).

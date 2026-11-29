@@ -5,7 +5,7 @@ namespace ThreePaint.Models.Security;
 
 /// <summary>
 /// Parses the JOSE header of a JWT without validating it (step 4.3a): the
-/// monolith needs the <c>kid</c> to prefetch the signing key from the Auth
+/// Models service needs the <c>kid</c> to prefetch the signing key from the Auth
 /// JWKS before validation (step 4.3c.1: single RS256 scheme — every access
 /// token must carry a kid; tokens without one fail with a 401). Untrusted
 /// input: any malformed token is simply "unrecognized" and fails with a 401.

@@ -14,7 +14,7 @@ namespace ThreePaint.Models.Tests;
 /// </summary>
 public sealed class OwnerResolutionTests : IAsyncLifetime
 {
-    private const string Kid = "monolith-test-key-1";
+    private const string Kid = "models-test-key-1";
 
     private readonly JwksTestServer _jwks;
     private readonly ModelsAppFactory _factory;

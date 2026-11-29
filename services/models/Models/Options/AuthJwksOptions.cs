@@ -1,10 +1,10 @@
 namespace ThreePaint.Models.Options;
 
 /// <summary>
-/// JWKS source of the Auth service (step 4.3a, ADR 0018): the monolith
-/// validates Auth-issued RS256 tokens against these keys. The URL is an
-/// internal app-network address (no Gateway route to JWKS — the monolith
-/// talks to Auth directly). <see cref="RequireHttps"/> stays false for that
+/// JWKS source of the Auth service (step 4.3a, ADR 0018): the Models
+/// service validates Auth-issued RS256 tokens against these keys. The URL
+/// is an internal app-network address (no Gateway route to JWKS — the
+/// Models service talks to Auth directly). <see cref="RequireHttps"/> stays false for that
 /// internal address; it is a config decision, never a hardcode.
 /// </summary>
 public class AuthJwksOptions

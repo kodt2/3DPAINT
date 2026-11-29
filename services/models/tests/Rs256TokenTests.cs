@@ -6,17 +6,17 @@ using System.Net;
 namespace ThreePaint.Models.Tests;
 
 /// <summary>
-/// Auth RS256 tokens (steps 4.3a / 4.3c.1): the monolith validates tokens
-/// issued by the Auth service against its JWKS endpoint (lazy fetch, kid
-/// matching) — the RS256/JWKS scheme is the monolith's only JWT scheme since
-/// the HS256 removal (ADR 0018 §15). Full validation contract: signature,
-/// issuer, audience and expiry. The probes go to the owner-scoped
-/// <c>/api/models</c> endpoint: the monolith /api/me belongs to the Auth
-/// service now (gateway route, 4.3b).
+/// Auth RS256 tokens (steps 4.3a / 4.3c.1): the Models service validates
+/// tokens issued by the Auth service against its JWKS endpoint (lazy fetch,
+/// kid matching) — the RS256/JWKS scheme is the Models service's only JWT
+/// scheme since the HS256 removal (ADR 0018 §15). Full validation contract:
+/// signature, issuer, audience and expiry. The probes go to the owner-scoped
+/// <c>/api/models</c> endpoint: the former monolith /api/me belongs to the
+/// Auth service now (gateway route, 4.3b).
 /// </summary>
 public sealed class Rs256TokenTests : IAsyncLifetime
 {
-    private const string Kid = "monolith-test-key-1";
+    private const string Kid = "models-test-key-1";
 
     // The Auth service issues the user id as a canonical lower-case GUID
     // string in the sub claim (step 4.3a.1).

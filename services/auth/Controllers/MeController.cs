@@ -9,11 +9,11 @@ namespace Auth.Controllers;
 
 /// <summary>
 /// Current-user endpoint. Serves <c>GET /api/me</c> — the exact route the SPA
-/// calls (and the monolith serves). The response is the AuthUserDto contract
+/// calls (served by the Auth service since step 4.3b). The response is the AuthUserDto contract
 /// (login, fullName, birthDate) plus the added <c>id</c> (step 4.1).
 ///
 /// The JWT carries <c>sub</c> = user id; the endpoint resolves the id (the
-/// monolith read the login from the Name claim, but the id is the stable
+/// old monolith implementation read the login from the Name claim, but the id is the stable
 /// identifier and both are present in the token).
 /// </summary>
 [ApiController]
