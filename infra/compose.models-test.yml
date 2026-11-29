@@ -54,7 +54,13 @@ services:
     environment:
       # Needed by the one-shot `migrate` command below (the in-process app
       # under test gets its own connection string from the test factory).
+      # MaxUploadBytes is read EAGERLY from builder.Configuration in
+      # Program.cs (top-level statements), where WebApplicationFactory's
+      # in-memory overrides are not visible yet — the environment variable
+      # is the source that reaches that read (10 MB, the value the test
+      # suite assumes).
       ConnectionStrings__DefaultConnection: "Host=models-test-db;Port=5432;Database=models_test;Username=app;Password=app"
+      MaxUploadBytes: "10485760"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
     volumes:
