@@ -998,3 +998,77 @@ Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
 - Миграция `20261129044554_ModelsFileNameIndexNonUnique` применена к
   dev-БД (не-уникальный индекс; `MODELS_MIGRATE_TARGET` поднят до этой
   головы).
+
+## 26. SPA на presigned-загрузке (шаг 5.3, 2026-11-29, ADR 0021 §10)
+
+SPA переведена с multipart на presigned-флоу (ADR 0021 §10). Multipart-
+эндпоинт `POST /api/files/upload` и `upload-client.ts` **остаются в коде,
+но не вызываются** (удаление — отдельный шаг после подтверждения, план —
+в отчёте 5.3).
+
+### 26.1 Клиент (`frontend/src/features/upload/`)
+
+- `presigned-upload-client.ts` — новый клиент: `POST /api/models`
+  (через общего `api`-клиента, single-flight refresh 401 без изменений)
+  → XHR PUT в S3 (байтовый прогресс, abort; шлются только заголовки из
+  ответа create) → `POST /api/models/{id}/complete`. Таймауты: PUT 10
+  минут, create/complete по 5 минут. Сетевой сбой PUT — один
+  автоматический повтор; 403 (истёкшая/чужая ссылка) — «Повторить»
+  вручную, без авто-создания дубля.
+- `upload-queue.ts` — переписан под новый клиент: стадии queued /
+  preparing / uploading (прогресс) / checking / done / canceled /
+  error; отмена после create — abort + best-effort `DELETE
+  /api/models/{id}`; повтор — новая запись, устаревшая Pending-строка
+  (кроме 422) удаляется перед стартом; 401 → `onSessionExpired`.
+- `hidden-model-ids.ts` + `UploadPanel.tsx` — Pending-строка
+  создаваемой модели скрывается из списка библиотеки, пока идёт
+  загрузка (queue-строка — единственный виджет); список рефетчится
+  после complete.
+- `UploadPanel.tsx` — стадии «Подготовка…» / «Загрузка NN%» /
+  «Проверка…» / «Готово» / «Отменено» / ошибка + «Повторить»
+  (повторяемые) без него (422/400).
+- `LibraryPage.tsx` — подписка на `hiddenModelIds`, скрытие Pending-строк
+  загружаемых моделей; «нет моделей» показывается только когда нет ни
+  строк, ни активных загрузок.
+- `upload-client.ts` / `upload-client.test.ts` (v1 multipart) — не
+  тронуты, остались как legacy-остаток.
+
+### 26.2 E2E
+
+- `frontend/e2e/upload.spec.ts` переписан под SPA-флоу (8 тестов):
+  GLB → «Готово» → карточка → вьюер; два файла; перегруз и не-GLB —
+  локальное отклонение (create не шлится); битый GLB → 422-сообщение
+  без «Повторить» + карточка «Ошибка обработки»; квота Pending (429,
+  стенд `MODELS_PENDING_QUOTA=3`); отмена на середине при CDP-троттлинге
+  (карточки нет и после перезагрузки — строка удалена); просроченная
+  сессия → логин.
+- `frontend/e2e/helpers.ts`: `presignedUpload()` — create → PUT →
+  complete из страницы (через Gateway, реальный CORS); `uploadModel` /
+  `uploadGlbBuffer` делегируют в него — остальные спеки (library,
+  viewer, compressed-glb, gateway-auth, https-viewer) загружают модели
+  новым флоу. `viewer.spec.ts` проверил серверный 400 на create для
+  не-GLB.
+- E2E-стенды (`make e2e`, `e2e-short`, `e2e-https`) получили
+  `MODELS_PENDING_QUOTA=3` (квота достижима тестом без 20 моделей).
+
+### 26.3 Замечания к 5.2 (принятые человеком)
+
+- `MODELS_PENDING_EXPIRY_HOURS`: дефолт 24 → **6** (во всех местах:
+  код, compose, `.env.example`, ADR 0021, тесты).
+- `TD-34` переписана как **предусловие первого прод-деплоя** (квота/
+  лимит диска на бакет + алерт объёма), а не «отложено».
+- Новый долг `TD-35`: SeaweedFS 4.54 не хранит заявленный `Content-Type`
+  presigned PUT (объект — `application/octet-stream`); для прямых
+  open-по-ссылке — `response-content-type` в presigned GET;
+  SPA-вьюер не страдает.
+
+### 26.4 Валидация (2026-11-29)
+
+- `make test` — Models 78/78, Gateway 72/72.
+- `make test-auth` — 32/32 (sanity).
+- `make e2e` — 41/41; `make e2e-short` — 1/1; `make e2e-https` — 43/43.
+- `make check-prod` — PASS.
+- Frontend: `gen:api:check` (схема без изменений), lint, 156/156
+  unit-тестов (было 131), сборка.
+- Миграции и API-контракт шагом не менялись (только клиент + E2E +
+  дефолт `MODELS_PENDING_EXPIRY_HOURS`).
