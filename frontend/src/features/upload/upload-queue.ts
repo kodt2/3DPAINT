@@ -1,16 +1,29 @@
+import { deleteModel } from '../../api/models';
 import type { AppConfig } from '../../api/config';
-import { uploadFile, UploadError, type UploadHandle, type UploadProgress } from './upload-client';
+import {
+  PresignedUploadError,
+  startPresignedUpload,
+} from './presigned-upload-client';
 import { messageForRejectedFile, validateUploadFile } from './validate-upload';
 
 /**
- * Upload queue (step 3c.4): at most `concurrency` files in flight (default
- * 2), per-file status, cancel and retry. Framework-agnostic — the React
- * panel subscribes through useSyncExternalStore.
+ * Upload queue (step 3c.4, reworked in step 5.3 for the presigned flow):
+ * at most `concurrency` files in flight (default 2), per-file status,
+ * cancel and retry. Framework-agnostic — the React panel subscribes
+ * through useSyncExternalStore.
+ *
+ * Each file goes through the presigned pipeline (create -> direct PUT to
+ * S3 -> complete); see presigned-upload-client.ts. A model that the current
+ * client is still working on is reported through getHiddenModelIds() so the
+ * library list does not render its Pending row as a second, flickering
+ * card.
  */
 
 export type UploadStatus =
   | { state: 'queued' }
+  | { state: 'preparing' }
   | { state: 'uploading'; progress: number } // 0..1
+  | { state: 'checking' }
   | { state: 'done' }
   | { state: 'canceled' }
   | { state: 'error'; message: string; retryable: boolean };
@@ -37,14 +50,26 @@ export type UploadQueueListener = () => void;
 export class UploadQueue {
   private items: UploadItem[] = [];
   private readonly fileById = new Map<string, File>();
-  private readonly handles = new Map<string, UploadHandle>();
+  private readonly handles = new Map<string, { abort: () => void }>();
+  private readonly modelIdByItemId = new Map<string, string>();
   private readonly listeners = new Set<UploadQueueListener>();
+  /**
+   * Model ids left behind by a failed attempt (the row is still Pending).
+   * A retry starts a fresh create and deletes the stale row best-effort —
+   * an automatic retry of the same id would risk duplicating the record.
+   */
+  private readonly staleModelIds = new Map<string, string>();
   private readonly config: AppConfig;
   private readonly concurrency: number;
   private readonly onSettled?: (ok: boolean) => void;
   private readonly onSessionExpired?: () => void;
   private active = 0;
   private nextId = 1;
+  /**
+   * Cached hidden-id snapshot: useSyncExternalStore requires a stable
+   * reference between emissions, so it is recomputed on emit() only.
+   */
+  private hiddenIds: ReadonlySet<string> = new Set<string>();
 
   constructor(options: UploadQueueOptions) {
     this.config = options.config;
@@ -56,6 +81,16 @@ export class UploadQueue {
   /** A new array on every change (useSyncExternalStore snapshot). */
   getItems(): readonly UploadItem[] {
     return this.items;
+  }
+
+  /**
+   * The model ids this client still works on (created, not yet finalized).
+   * The library list hides these rows: the queue row is the only widget
+   * for them, and the list refetches after the upload settles. Stable
+   * reference between emissions (useSyncExternalStore snapshot).
+   */
+  getHiddenModelIds(): ReadonlySet<string> {
+    return this.hiddenIds;
   }
 
   subscribe(listener: UploadQueueListener): () => void {
@@ -101,11 +136,18 @@ export class UploadQueue {
     if (!item) {
       return;
     }
-    if (item.status.state === 'queued') {
+    const state = item.status.state;
+    if (state === 'queued' || state === 'preparing' || state === 'uploading' || state === 'checking') {
+      // queued: no request in flight; the other states: the client aborts
+      // (deleting the Pending row best-effort when it exists) and settles
+      // the row as canceled.
+      if (state !== 'queued') {
+        this.handles.get(id)?.abort();
+      }
+      this.modelIdByItemId.delete(id);
       this.setStatus(id, { state: 'canceled' });
       this.emit();
-    } else if (item.status.state === 'uploading') {
-      this.handles.get(id)?.abort(); // settled asynchronously as 'canceled'
+      this.onSettled?.(false);
     }
   }
 
@@ -135,16 +177,44 @@ export class UploadQueue {
     if (!file) {
       return;
     }
+    // A previous attempt left a Pending row behind: remove it before the
+    // fresh create (best effort; the server cleanup is the fallback).
+    const staleId = this.staleModelIds.get(id);
+    if (staleId !== undefined) {
+      this.staleModelIds.delete(id);
+      void deleteModel(staleId).catch(() => {
+        // Best effort: the background cleanup removes expired Pending rows.
+      });
+    }
     this.active += 1;
-    this.setStatus(id, { state: 'uploading', progress: 0 });
-    const handle = uploadFile(file, (progress: UploadProgress) => {
-      const item = this.items.find((i) => i.id === id);
-      if (item && item.status.state === 'uploading') {
-        this.setStatus(id, {
-          state: 'uploading',
-          progress: progress.total > 0 ? progress.loaded / progress.total : 0,
-        });
-      }
+    this.setStatus(id, { state: 'preparing' });
+    const handle = startPresignedUpload(file, {
+      onPhase: (phase) => {
+        const item = this.items.find((i) => i.id === id);
+        if (!item || item.status.state === 'canceled' || item.status.state === 'done' || item.status.state === 'error') {
+          return; // the row was settled already (e.g. canceled)
+        }
+        if (phase === 'prepare') {
+          this.setStatus(id, { state: 'preparing' });
+        } else if (phase === 'uploading') {
+          this.setStatus(id, { state: 'uploading', progress: 0 });
+        } else {
+          this.setStatus(id, { state: 'checking' });
+        }
+      },
+      onProgress: (progress) => {
+        const item = this.items.find((i) => i.id === id);
+        if (item && item.status.state === 'uploading') {
+          this.setStatus(id, {
+            state: 'uploading',
+            progress: progress.total > 0 ? progress.loaded / progress.total : 0,
+          });
+        }
+      },
+      onModelId: (modelId) => {
+        this.modelIdByItemId.set(id, modelId);
+        this.emit(); // the hidden-id set changed
+      },
     });
     this.handles.set(id, handle);
     void handle.done.then(
@@ -156,74 +226,105 @@ export class UploadQueue {
   private settle(id: string, ok: boolean, err?: unknown): void {
     this.active = Math.max(0, this.active - 1);
     this.handles.delete(id);
+    const wasHidden = this.modelIdByItemId.delete(id);
 
     if (ok) {
       this.setStatus(id, { state: 'done' });
       this.emit();
       this.onSettled?.(true);
-    } else if (err instanceof UploadError && err.kind === 'aborted') {
-      this.setStatus(id, { state: 'canceled' });
-      this.emit();
+    } else if (err instanceof PresignedUploadError && err.canceled) {
+      // cancel() already set the status; just refresh the hidden ids.
+      if (wasHidden) {
+        this.emit();
+      }
     } else {
       const message = toErrorMessage(err);
       this.setStatus(id, { state: 'error', message, retryable: isRetryable(err) });
       this.emit();
       this.onSettled?.(false);
-      if (err instanceof UploadError && err.status === 401) {
-        this.onSessionExpired?.();
+      if (err instanceof PresignedUploadError) {
+        if (err.status === 401) {
+          this.onSessionExpired?.();
+        }
+        if (err.modelId !== undefined) {
+          // The create step had succeeded: the row is Pending (or Failed
+          // after a 422) and a retry must not duplicate it. Remember it so
+          // the next attempt deletes it first. For a 422 the row is the
+          // visible Failed card, so keep it visible: do not remember.
+          if (err.status !== 422) {
+            this.staleModelIds.set(id, err.modelId);
+          }
+        }
       }
+    }
+    if (wasHidden) {
+      this.emit();
     }
     this.pump();
   }
 
   private setStatus(id: string, status: UploadStatus): void {
     this.items = this.items.map((i) => (i.id === id ? { ...i, status } : i));
+    this.emit();
   }
 
   private emit(): void {
+    this.hiddenIds = this.computeHiddenIds();
     this.listeners.forEach((listener) => listener());
+  }
+
+  private computeHiddenIds(): ReadonlySet<string> {
+    const ids = new Set<string>();
+    for (const item of this.items) {
+      const state = item.status.state;
+      if (state === 'preparing' || state === 'uploading' || state === 'checking') {
+        const modelId = this.modelIdByItemId.get(item.id);
+        if (modelId !== undefined) {
+          ids.add(modelId);
+        }
+      }
+    }
+    return ids;
   }
 }
 
-/** Maps a failed upload to the user-facing message (Russian). */
+/** Maps a failed presigned upload to the user-facing message (Russian). */
 function toErrorMessage(err: unknown): string {
-  if (err instanceof UploadError) {
-    if (err.kind === 'aborted') {
-      return 'Загрузка отменена.';
-    }
-    if (err.status === 400) {
-      return err.detail ?? 'Файл отклонён сервером.';
-    }
+  if (err instanceof PresignedUploadError) {
     if (err.status === 401) {
       return 'Сессия истекла — войдите снова.';
     }
-    if (err.status === 413) {
-      return 'Файл слишком большой: превышен лимит загрузки.';
+    if (err.expiredLink) {
+      return 'Ссылка для загрузки истекла или стала недействительной. Нажмите «Повторить», чтобы начать заново.';
     }
-    if (err.status === 429) {
-      return 'Слишком много запросов — подождите немного и повторите.';
+    if (err.status === 409) {
+      return 'Файл не найден на сервере. Нажмите «Повторить», чтобы загрузить заново.';
+    }
+    if (err.detail !== undefined) {
+      // Server wording (429 quota, 422 format/size, 400 validation).
+      return err.detail;
     }
     if (err.status !== undefined && err.status >= 500) {
       return 'Сервер временно недоступен. Попробуйте ещё раз.';
+    }
+    if (err.kind === 'network') {
+      return 'Нет соединения с сервером. Проверьте сеть и попробуйте ещё раз.';
     }
     if (err.status !== undefined) {
       return `Не удалось загрузить (код ${err.status}).`;
     }
   }
-  return 'Нет соединения с сервером. Проверьте сеть и попробуйте ещё раз.';
+  return 'Не удалось загрузить. Попробуйте ещё раз.';
 }
 
 /**
- * Retry policy (step 3c.4): 429 / 5xx / network — retry; content errors
- * (400), size (413) and session (401) — no, the file or the session is the
- * problem, not the transport.
+ * Retry policy (step 5.3): the client already marks transport failures
+ * (network, 5xx, 429 quota, 403 expired link, 409 missing object) and
+ * content errors (400/422) accordingly; the queue only honors the flag.
  */
 function isRetryable(err: unknown): boolean {
-  if (!(err instanceof UploadError)) {
-    return true;
+  if (err instanceof PresignedUploadError) {
+    return err.retryable;
   }
-  if (err.kind === 'aborted' || err.kind === 'network') {
-    return err.kind === 'network';
-  }
-  return err.status === 429 || (err.status !== undefined && err.status >= 500);
+  return true;
 }
