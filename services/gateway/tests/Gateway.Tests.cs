@@ -27,6 +27,7 @@ public sealed class GatewayTests : IDisposable
         // path.
         var request = new HttpRequestMessage(HttpMethod.Get, "/api/correlation-check");
         request.Headers.Host = "shop.example.com";
+        request.UseValidCookie(); // step 5.4: /api/** is protected
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -49,6 +50,7 @@ public sealed class GatewayTests : IDisposable
         // Monolith path (only /api/** is proxied to the monolith, 3d.2).
         var request = new HttpRequestMessage(HttpMethod.Get, "/api/forwarded-check");
         request.Headers.Host = "shop.example.com";
+        request.UseValidCookie(); // step 5.4: /api/** is protected
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -70,6 +72,7 @@ public sealed class GatewayTests : IDisposable
         // Monolith path (only /api/** is proxied to the monolith, 3d.2).
         var request = new HttpRequestMessage(HttpMethod.Get, "/api/correlation-check");
         request.Headers.Add(CorrelationIdMiddleware.HeaderName, "abc-123");
+        request.UseValidCookie(); // step 5.4: /api/** is protected
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -156,7 +159,9 @@ public sealed class GatewayTests : IDisposable
         using var factory = CreateFactory(_upstream.Url, frontend.Url);
         var client = factory.CreateClient();
 
-        using var response = await client.GetAsync("/api/files");
+        var filesRequest = new HttpRequestMessage(HttpMethod.Get, "/api/files");
+        filesRequest.UseValidCookie(); // step 5.4: /api/** is protected
+        using var response = await client.SendAsync(filesRequest);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("monolith-ok", await response.Content.ReadAsStringAsync());
@@ -337,6 +342,9 @@ public sealed class GatewayTests : IDisposable
                 // Required by the app (step 4.3b); unreachable unless a test
                 // points it at a stub.
                 builder.UseSetting("Upstream:Auth", authAddress ?? "http://127.0.0.1:1");
+                // Step 5.4: the Gateway validates JWTs; point it at the shared
+                // JWKS test server so tests can send a valid token.
+                builder.UseTestJwks();
             });
 
     [Fact]
@@ -349,7 +357,11 @@ public sealed class GatewayTests : IDisposable
 
         foreach (var path in new[] { "/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout", "/api/auth/anything/deeper" })
         {
-            using var response = await client.GetAsync(path);
+            // Step 5.4: /api/auth/anything/deeper is outside the public
+            // allowlist, so it needs a valid token; the public ones do not.
+            var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.UseValidCookie();
+            using var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("auth-ok", await response.Content.ReadAsStringAsync());
             Assert.Equal(path, auth.LastRequestPath);
@@ -366,7 +378,9 @@ public sealed class GatewayTests : IDisposable
         using var factory = CreateFactory(_upstream.Url, frontend.Url, auth.Url);
         var client = factory.CreateClient();
 
-        using var response = await client.GetAsync("/api/me");
+        var meRequest = new HttpRequestMessage(HttpMethod.Get, "/api/me");
+        meRequest.UseValidCookie(); // step 5.4: /api/** is protected
+        using var response = await client.SendAsync(meRequest);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("auth-ok", await response.Content.ReadAsStringAsync());
         Assert.Equal("/api/me", auth.LastRequestPath);
@@ -383,7 +397,9 @@ public sealed class GatewayTests : IDisposable
         using var factory = CreateFactory(_upstream.Url, frontend.Url, auth.Url);
         var client = factory.CreateClient();
 
-        using var response = await client.GetAsync("/api/meetings");
+        var meetingsRequest = new HttpRequestMessage(HttpMethod.Get, "/api/meetings");
+        meetingsRequest.UseValidCookie(); // step 5.4: /api/** is protected
+        using var response = await client.SendAsync(meetingsRequest);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("monolith-ok", await response.Content.ReadAsStringAsync());
         Assert.Equal("/api/meetings", _upstream.LastRequestPath);
@@ -449,6 +465,9 @@ public sealed class OriginCheckTests : IDisposable
             // auth routes keep the auth upstream unreachable. Tests that do
             // override it through the settings ("Upstream:Auth", stub.Url).
             builder.UseSetting("Upstream:Auth", "http://127.0.0.1:1");
+            // Step 5.4: the Gateway validates JWTs on protected /api routes;
+            // the shared JWKS test server lets tests send a valid token.
+            builder.UseTestJwks();
             foreach (var (key, value) in settings)
             {
                 builder.UseSetting(key, value);
@@ -459,9 +478,12 @@ public sealed class OriginCheckTests : IDisposable
     private static HttpRequestMessage Mutation(HttpMethod method, string path)
     {
         // StringContent sets Content-Type itself; the Origin/Referer headers are
-        // added per test.
+        // added per test. The valid token cookie (step 5.4) keeps the origin
+        // checks under test from being shadowed by a 401 — and a valid token
+        // must not bypass the origin check (the 403 tests send it too).
         var request = new HttpRequestMessage(method, path);
         request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+        request.UseValidCookie();
         return request;
     }
 
@@ -585,7 +607,9 @@ public sealed class OriginCheckTests : IDisposable
         using var factory = CreateFactory(_upstream.Url, ("PublicOrigin", PublicOrigin));
         var client = factory.CreateClient();
 
-        using var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), "/api/files"));
+        var request = new HttpRequestMessage(new HttpMethod(method), "/api/files");
+        request.UseValidCookie(); // step 5.4: /api/** is protected
+        using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("/api/files", _upstream.LastRequestPath);
@@ -767,6 +791,9 @@ public sealed class AuthRateLimitTests : IDisposable
             // succeed.
             builder.UseSetting("Upstream:Auth", upstreamAddress);
             builder.UseSetting("Upstream:Frontend", "http://127.0.0.1:1");
+            // Step 5.4: the Gateway validates JWTs on protected /api routes;
+            // the shared JWKS test server keeps the app bootable in tests.
+            builder.UseTestJwks();
             foreach (var (key, value) in settings)
             {
                 builder.UseSetting(key, value);
@@ -991,8 +1018,11 @@ public sealed class AuthRateLimitTests : IDisposable
         using var first = await client.SendAsync(AuthPost("/api/auth/login"));
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
-        // Other /api routes are not limited by the auth counter.
+        // Other /api routes are not limited by the auth counter. Step 5.4:
+        // /api/models is protected, so the request carries a valid token —
+        // the test is about the rate limit, not authentication.
         var other = AuthPost("/api/models");
+        other.UseValidCookie();
         using var second = await client.SendAsync(other);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         Assert.Equal("/api/models", _upstream.LastRequestPath);
