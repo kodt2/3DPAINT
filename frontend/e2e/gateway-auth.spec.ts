@@ -14,7 +14,7 @@ import {
 /**
  * Step 4.3b E2E: the full session lifecycle through the Gateway now that
  * /api/auth/** and /api/me are served by the Auth service (RS256, GUID sub)
- * and the rest of /api/** by the monolith.
+ * and the rest of /api/** by the Models service.
  */
 
 test.describe.configure({ timeout: 120_000 });
@@ -25,7 +25,7 @@ test('full cycle through the Gateway: register -> library -> upload -> view -> l
   const login = uniqueLogin('e2e_cycle');
 
   // Register through the Gateway (the route now lands on Auth, not the
-  // monolith); the SPA auto-logs in on success.
+  // Models service); the SPA auto-logs in on success.
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);
   await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
@@ -35,7 +35,7 @@ test('full cycle through the Gateway: register -> library -> upload -> view -> l
   expect(me.status()).toBe(200);
   expect(((await me.json()) as { login: string }).login).toBe(login);
 
-  // Upload + view: the monolith routes, still behind the same Gateway.
+  // Upload + view: the Models service routes, still behind the same Gateway.
   const model = await uploadGlbBuffer(page, 'cycle-cube.glb', buildCubeGlb({ withMaterial: true }));
   await openViewer(page, model.id);
   await waitForDrawn(page);

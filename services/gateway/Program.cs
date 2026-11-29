@@ -9,8 +9,8 @@ using Yarp.ReverseProxy.Forwarder;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var upstreamAddress = builder.Configuration["Upstream:Monolith"]
-    ?? throw new InvalidOperationException("Upstream:Monolith is not configured.");
+var upstreamAddress = builder.Configuration["Upstream:Models"]
+    ?? throw new InvalidOperationException("Upstream:Models is not configured.");
 var frontendAddress = builder.Configuration["Upstream:Frontend"]
     ?? throw new InvalidOperationException("Upstream:Frontend is not configured.");
 // The Auth Service (step 4.3b): /api/auth/** and /api/me are routed to it.
@@ -20,7 +20,7 @@ var maxUploadBytes = builder.Configuration.GetValue("MaxUploadBytes", 100 * 1024
 
 // Envelope headroom (ADR 0015): the body limit applies to the whole multipart
 // body (file bytes + boundary/headers), so a file exactly at the limit must
-// still pass the gateway; the monolith's app-level check (file size vs the
+// still pass the gateway; the Models service's app-level check (file size vs the
 // same limit) is authoritative.
 const long bodySlack = 1L * 1024L * 1024L;
 var maxRequestBody = maxUploadBytes + bodySlack;
@@ -73,19 +73,20 @@ builder.Services.AddHealthChecks()
     .AddCheck<UpstreamHealthCheck>(UpstreamHealthCheck.Name, tags: new[] { UpstreamHealthCheck.Tag });
 
 // Route scheme (ADR 0011, updated in steps 3d.2 and 4.3b). Only explicit
-// routes exist (no catch-all): the Razor UI was removed from the monolith,
-// so unknown paths are no longer proxied to it. The gateway returns 404 for
+// routes exist (no catch-all): the Razor UI was removed from the Models
+// service (the former monolith), so unknown paths are no longer proxied to it.
+// The gateway returns 404 for
 // anything that is not /api/**, /spa/** or /assets/** (MapFallback below).
 // Old Razor page routes (/Home/**, /Account/**) are 302-redirected to /spa/
 // by LegacyRazorRedirectMiddleware before routing.
 //   1. /api/auth/** -> auth (Auth Service, step 4.3b)
 //   2. /api/me      -> auth (Auth Service, step 4.3b)
-//   3. /api/**      -> monolith (JSON API, incl. /api/files/upload)
+//   3. /api/**      -> models (Models service: JSON API, incl. /api/files/upload)
 //   4. /assets/**   -> frontend (hashed build assets, immutable caching)
 //   5. /spa/**      -> frontend (SPA pages, prefix stripped)
-// The monolith still implements the same /api/auth/* and /api/me paths
-// (legacy AuthApiController); from this step they are unreachable from
-// outside and are removed in step 4.3c.
+// The Models service no longer implements /api/auth/* or /api/me (the legacy
+// AuthApiController was removed in step 4.3c); these routes are served by the
+// Auth service only.
 var apiAuthRoute = new RouteConfig
 {
     RouteId = "api-auth-to-auth",
@@ -104,8 +105,8 @@ var apiMeRoute = new RouteConfig
 };
 var apiRoute = new RouteConfig
 {
-    RouteId = "api-to-monolith",
-    ClusterId = "monolith",
+    RouteId = "api-to-models",
+    ClusterId = "models",
     Order = 1,
     MaxRequestBodySize = maxRequestBody,
     Match = new RouteMatch { Path = "/api/{**catch-all}" },
@@ -127,12 +128,12 @@ var spaRoute = new RouteConfig
     Match = new RouteMatch { Path = "/spa/{**catch-all}" },
     Transforms = SpaTransforms(),
 };
-var monolithCluster = new ClusterConfig
+var modelsCluster = new ClusterConfig
 {
-    ClusterId = "monolith",
+    ClusterId = "models",
     // Long uploads must not be aborted by the 100 s default activity timeout.
-    // The monolith listens on plain HTTP/1.1, so pin the protocol instead of the
-    // YARP default (HTTP/2 prior knowledge over h2c).
+    // The Models service listens on plain HTTP/1.1, so pin the protocol
+    // instead of the YARP default (HTTP/2 prior knowledge over h2c).
     HttpRequest = new ForwarderRequestConfig
     {
         ActivityTimeout = TimeSpan.FromMinutes(10),
@@ -148,7 +149,7 @@ var authCluster = new ClusterConfig
 {
     ClusterId = "auth",
     // The Auth Service listens on plain HTTP/1.1 (Kestrel default), same as
-    // the monolith.
+    // the Models service.
     HttpRequest = new ForwarderRequestConfig
     {
         Version = new Version(1, 1),
@@ -175,7 +176,7 @@ var frontendCluster = new ClusterConfig
 };
 builder.Services.AddReverseProxy().LoadFromMemory(
     new[] { apiAuthRoute, apiMeRoute, apiRoute, assetsRoute, spaRoute },
-    new[] { monolithCluster, authCluster, frontendCluster });
+    new[] { modelsCluster, authCluster, frontendCluster });
 
 // Per-client key for the auth rate limit (ADR 0011). By default no proxy is
 // trusted: the client key is the socket peer and X-Forwarded-For is ignored.
@@ -197,7 +198,7 @@ app.UseMiddleware<CorrelationIdMiddleware>();
 
 app.UseSerilogRequestLogging();
 
-// Auth rate limit (ADR 0011): before everything else that touches the monolith,
+// Auth rate limit (ADR 0011): before everything else that touches the Models
 // and before the origin check — a flood of bad-origin requests is still a flood.
 app.UseMiddleware<AuthRateLimitMiddleware>();
 
@@ -206,7 +207,7 @@ app.UseForwardedHeaders();
 
 // CSRF protection for state-changing /api/** requests: the Origin (or Referer)
 // must match the gateway's public origin (PUBLIC_ORIGIN, ADR 0011). Must run
-// before the reverse proxy so rejected requests never reach the monolith.
+// before the reverse proxy so rejected requests never reach the Models service.
 app.UseMiddleware<OriginCheckMiddleware>();
 
 // Site root -> SPA (3d.1): a relative 302 to /spa/ (no absolute URL, ADR 0016).
@@ -215,9 +216,9 @@ app.UseMiddleware<OriginCheckMiddleware>();
 app.UseMiddleware<RootRedirectMiddleware>();
 
 // Old Razor page routes (/Home/**, /Account/**) -> SPA (3d.2): the Razor UI
-// was removed from the monolith, so these page paths no longer exist. A
+// was removed from the Models service, so these page paths no longer exist. A
 // relative 302 to /spa/ for safe methods (GET/HEAD); other methods fall
-// through to the 404 (no monolith catch-all). Registered next to
+// through to the 404 (no catch-all). Registered next to
 // RootRedirectMiddleware, before routing.
 app.UseMiddleware<LegacyRazorRedirectMiddleware>();
 
@@ -229,8 +230,8 @@ app.MapHealthChecks(
 
 app.MapReverseProxy();
 
-// Unknown paths -> 404 from the gateway (3d.2). The monolith's catch-all was
-// removed with the Razor UI, and there is deliberately no catch-all to the
+// Unknown paths -> 404 from the gateway (3d.2). The Models service catch-all
+// was removed with the Razor UI, and there is deliberately no catch-all to the
 // frontend either: only /api/**, /spa/** and /assets/** are proxied. The
 // relative 302s for "/" and the old Razor routes are handled by the redirect
 // middlewares above, before routing.

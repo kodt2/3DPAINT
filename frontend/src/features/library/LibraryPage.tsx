@@ -9,7 +9,7 @@ import { UploadPanel } from '../upload/UploadPanel';
 /**
  * Library screen (step 3c.2): the current user's models with presigned
  * previews, pagination and delete-with-confirmation. Data comes from
- * GET /api/models (owner-scoped in the monolith, ADR 0013).
+ * GET /api/models (owner-scoped in the Models service, ADR 0013).
  */
 export function LibraryPage() {
   const { data: me } = useMe();

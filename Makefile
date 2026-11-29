@@ -15,17 +15,18 @@ COMPOSE_HTTPS := $(COMPOSE) -f infra/compose.https.yml --profile https
 # networks or volumes. Never part of the main/dev/prod stacks.
 COMPOSE_AUTH_TEST := docker compose -p 3dpaint-auth-test -f infra/compose.auth-test.yml
 AUTH_TEST_DOWN := $(COMPOSE_AUTH_TEST) down --volumes --remove-orphans
-# Monolith integration test stand (step 4.3a, ADR 0018): a throwaway
-# dedicated Postgres + SeaweedFS + the .NET 8 test suite (xUnit +
+# Models integration test stand (step 4.3a, ADR 0018): a throwaway
+# dedicated Postgres + SeaweedFS + the .NET test suite (xUnit +
 # WebApplicationFactory) on a private network. The JWKS endpoint is served
 # in-process by the suite itself, so the Auth service is not in the stand.
 # Removed after the run (volumes included), even when a test fails.
-COMPOSE_MONOLITH_TEST := docker compose -p 3dpaint-monolith-test -f infra/compose.monolith-test.yml
-MONOLITH_TEST_DOWN := $(COMPOSE_MONOLITH_TEST) down --volumes --remove-orphans
-MONOLITH_CSPROJ := legacy/monolith/LoginAndReg.csproj
-# The legacy monolith stays on .NET 8; new services use .NET 10 (ADR 0012).
-DOTNET_SDK_8_IMG := mcr.microsoft.com/dotnet/sdk:8.0
-DOTNET_SDK_10_IMG := mcr.microsoft.com/dotnet/sdk:10.0
+COMPOSE_MODELS_TEST := docker compose -p 3dpaint-models-test -f infra/compose.models-test.yml
+MODELS_TEST_DOWN := $(COMPOSE_MODELS_TEST) down --volumes --remove-orphans
+MODELS_CSPROJ := services/models/ThreePaint.Models.csproj
+# All .NET services target .NET 10 (LTS) — step 5.0 moved the Models service
+# (the former monolith) to .NET 10, so a single SDK image serves every
+# in-container build (ADR 0012, ADR 0019).
+DOTNET_SDK_IMG := mcr.microsoft.com/dotnet/sdk:10.0
 
 # E2E stand (step 3c.2): a throwaway stack in its own compose project, on
 # its own ports, with a raised auth rate limit (100/min). The main stack and
@@ -34,11 +35,11 @@ DOTNET_SDK_10_IMG := mcr.microsoft.com/dotnet/sdk:10.0
 E2E_PORT ?= 18090
 E2E_S3_PORT ?= 19000
 E2E_FILER_PORT ?= 18888
-# The monolith is exposed directly on this port (compose.e2e.yml) so the
+# The Models service is exposed directly on this port (compose.e2e.yml) so the
 # upload-limit test can verify it enforces MAX_UPLOAD_BYTES without the
 # Gateway. The stand runs with a small upload limit (32 MiB) so the
 # over-limit test files stay a few tens of MB.
-E2E_WEB_PORT ?= 18081
+E2E_MODELS_PORT ?= 18081
 E2E_MAX_UPLOAD_BYTES := 33554432
 # Environment variables are prepended to the compose command: they take
 # precedence over infra/.env and apply only to this stand. The S3 filer UI
@@ -53,7 +54,7 @@ COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
 E2E_DOWN := $(COMPOSE) -p 3dpaint-e2e down --volumes --remove-orphans
 
 # Short-token e2e stand (step 4.3b): the same throwaway stack, but Auth
-# issues 5-second access tokens (AUTH_JWT_EXPIRY_SECONDS=5) and the monolith
+# issues 5-second access tokens (AUTH_JWT_EXPIRY_SECONDS=5) and the Models
 # validates with a zero clock skew (JWT_CLOCK_SKEW_SECONDS=0), so the
 # SPA's refresh-on-401 flow is exercised for real. Own project and ports so
 # it can run alongside `make e2e`. Only the short-token spec runs there
@@ -61,14 +62,14 @@ E2E_DOWN := $(COMPOSE) -p 3dpaint-e2e down --volumes --remove-orphans
 E2E_SHORT_PORT ?= 18092
 E2E_SHORT_S3_PORT ?= 19002
 E2E_SHORT_FILER_PORT ?= 18890
-E2E_SHORT_WEB_PORT ?= 18084
+E2E_SHORT_MODELS_PORT ?= 18084
 COMPOSE_E2E_SHORT := WEB_PORT=$(E2E_SHORT_PORT) S3_PUBLIC_PORT=$(E2E_SHORT_S3_PORT) \
     S3_FILER_PORT=$(E2E_SHORT_FILER_PORT) \
     RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     APP_NETWORK_SUBNET=172.31.0.0/16 \
     WEB_DEV_PORT=18102 AUTH_DEV_PORT=18103 \
     AUTH_JWT_EXPIRY_SECONDS=5 JWT_CLOCK_SKEW_SECONDS=0 \
-    E2E_WEB_PORT=$(E2E_SHORT_WEB_PORT) \
+    E2E_MODELS_PORT=$(E2E_SHORT_MODELS_PORT) \
     $(COMPOSE) -p 3dpaint-e2e-short -f infra/compose.e2e.yml
 E2E_SHORT_DOWN := $(COMPOSE) -p 3dpaint-e2e-short down --volumes --remove-orphans
 
@@ -81,7 +82,7 @@ E2E_SHORT_DOWN := $(COMPOSE) -p 3dpaint-e2e-short down --volumes --remove-orphan
 # see E2E_CUSTOM_CA in frontend/playwright.config.ts).
 E2E_HTTPS_PORT ?= 18443
 E2E_S3_HTTPS_PORT ?= 19443
-E2E_HTTPS_WEB_PORT ?= 18083
+E2E_HTTPS_MODELS_PORT ?= 18083
 # Origins are localhost only (no 127.0.0.1): in lan mode Caddy's internal
 # cert covers the SNI host MAIN_HOST, so a browser on 127.0.0.1 would fail
 # the TLS handshake.
@@ -94,13 +95,13 @@ COMPOSE_E2E_HTTPS := \
     S3_CORS_ORIGINS=https://localhost:$(E2E_HTTPS_PORT) \
     WEB_PORT=18091 S3_PUBLIC_PORT=19001 S3_FILER_PORT=18899 \
     WEB_DEV_PORT=18100 AUTH_DEV_PORT=18101 \
-    E2E_WEB_PORT=$(E2E_HTTPS_WEB_PORT) \
+    E2E_MODELS_PORT=$(E2E_HTTPS_MODELS_PORT) \
     RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_CADDY_IP=172.30.0.10 \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-monolith-full test test-auth test-monolith e2e e2e-short e2e-https up-https down-https check-prod
+.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models e2e e2e-short e2e-https up-https down-https check-prod
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -121,26 +122,26 @@ logs: ## Tail stack logs
 build: ## Build stack images
 	$(COMPOSE) build
 
-# Explicit FULL-chain monolith migration (step 4.3c.2b, ADR 0018 §16):
-# a plain `make up` pins monolith-migrate to the migration BEFORE the
+# Explicit FULL-chain Models migration (step 4.3c.2b, ADR 0018 §16):
+# a plain `make up` pins models-migrate to the migration BEFORE the
 # irreversible Users/Persons drop (safety pin in infra/compose.yml), so this
 # target is the only way the drop gets applied. One-shot: it runs the
 # migration container and leaves the rest of the stack untouched.
-migrate-monolith-full: ## Apply the FULL monolith migration chain (explicit; irreversible after 4.3c.2b)
-	MONOLITH_MIGRATE_TARGET=full $(COMPOSE) run --rm monolith-migrate
-	@echo "Full monolith migration chain applied (MONOLITH_MIGRATE_TARGET=full)."
+migrate-models-full: ## Apply the FULL Models migration chain (explicit; irreversible after 4.3c.2b)
+	MODELS_MIGRATE_TARGET=full $(COMPOSE) run --rm models-migrate
+	@echo "Full Models migration chain applied (MODELS_MIGRATE_TARGET=full)."
 
-test: ## Build the monolith, run monolith + gateway tests (in containers; host SDK not required)
-	docker run --rm -v "$(CURDIR):/work" -w /work/legacy/monolith $(DOTNET_SDK_8_IMG) dotnet build
-	$(MAKE) test-monolith
-	docker run --rm -v "$(CURDIR):/work" -w /work/services/gateway/tests $(DOTNET_SDK_10_IMG) dotnet test
+test: ## Build the Models service, run Models + gateway tests (in containers; host SDK not required)
+	docker run --rm -v "$(CURDIR):/work" -w /work/services/models $(DOTNET_SDK_IMG) dotnet build
+	$(MAKE) test-models
+	docker run --rm -v "$(CURDIR):/work" -w /work/services/gateway/tests $(DOTNET_SDK_IMG) dotnet test
 
-test-monolith: ## Run the monolith integration tests (throwaway Postgres+S3 stand, ADR 0018)
-	-@$(MONOLITH_TEST_DOWN) >/dev/null 2>&1
-	@echo "Running the monolith integration tests (Postgres+S3 stand)..."
+test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, ADR 0018)
+	-@$(MODELS_TEST_DOWN) >/dev/null 2>&1
+	@echo "Running the Models integration tests (Postgres+S3 stand)..."
 	@status=0; \
-	$(COMPOSE_MONOLITH_TEST) up --abort-on-container-exit --exit-code-from monolith-test || status=$$?; \
-	$(MONOLITH_TEST_DOWN); \
+	$(COMPOSE_MODELS_TEST) up --abort-on-container-exit --exit-code-from models-test || status=$$?; \
+	$(MODELS_TEST_DOWN); \
 	exit $$status
 
 test-auth: ## Run the Auth service integration tests (throwaway Postgres stand, ADR 0018)
@@ -159,7 +160,7 @@ down-https: ## Stop the HTTPS stack (the profile must be on: caddy otherwise is 
 
 # Production profile validation (step 3d.0, smoke suite): resolves
 # infra/compose.yml + infra/compose.https.yml (profile https) and asserts that
-# only Caddy is published on the external address, the monolith publishes no
+# only Caddy is published on the external address, the Models service publishes no
 # ports, and no dev/localhost origins leak. Pass CHECK_PROD_ARGS to model a
 # specific deployment, e.g.
 #   make check-prod CHECK_PROD_ARGS="--bind 192.168.1.100 --origin https://3dpaint.example.com --s3-origin https://3dpaint.example.com --tls prod"
@@ -182,7 +183,7 @@ e2e: ## Run Playwright against a throwaway stack (own ports, raised rate limit)
 		exit 1; \
 	fi
 	@status=0; \
-	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MONOLITH_URL=http://127.0.0.1:$(E2E_WEB_PORT) npx playwright test) || status=$$?; \
+	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) npx playwright test) || status=$$?; \
 	$(E2E_DOWN); \
 	exit $$status
 
@@ -237,7 +238,7 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 	$(COMPOSE_E2E_HTTPS) cp caddy:/data/caddy/pki/authorities/local/intermediate.crt $$ca/caddy-intermediate.crt; \
 	status=0; \
 	(cd frontend && E2E_BASE_URL=https://localhost:$(E2E_HTTPS_PORT) \
-		E2E_MONOLITH_URL=http://127.0.0.1:$(E2E_HTTPS_WEB_PORT) \
+		E2E_MODELS_URL=http://127.0.0.1:$(E2E_HTTPS_MODELS_PORT) \
 		E2E_S3_HTTPS_URL=https://localhost:$(E2E_S3_HTTPS_PORT) \
 		E2E_CUSTOM_CA=$$ca/caddy-root.crt,$$ca/caddy-intermediate.crt \
 		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test) || status=$$?; \

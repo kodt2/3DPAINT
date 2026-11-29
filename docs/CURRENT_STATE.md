@@ -207,7 +207,7 @@
 - [ ] (с шага 3b.0) Razor-формы работают как раньше (логин/регистрация через `/Account/Auth`), т.к. Origin-проверка не трогает не-`/api` пути.
 - [ ] (с шага 3c.4) `GET /api/config` без cookie → 200 `{maxUploadBytes, allowedUploadExtensions}`.
 - [ ] (с шага 3c.4) `POST /api/files/upload` с битым `.glb` (не magic `glTF`) → `400 ProblemDetails`, записи в БД и объекта в S3 нет.
-- [ ] (с шага 3c.4) файл > `MAX_UPLOAD_BYTES` → `413` как через Gateway, так и в монолит напрямую (E2E: `e2e/library.spec.ts`, `E2E_MONOLITH_URL`).
+- [ ] (с шага 3c.4) файл > `MAX_UPLOAD_BYTES` → `413` как через Gateway, так и в монолит напрямую (E2E: `e2e/library.spec.ts`, `E2E_MODELS_URL`).
 - [ ] (с шага 3c.4) SPA: `/spa/library` — панель загрузки (кнопка + drag&drop), очередь, прогресс, отмена/повтор; `.stl`/пустой/больший лимит файл отклоняется **до** отправки; отмена загрузки не оставляет модели в библиотеке (`e2e/upload.spec.ts`).
 - [ ] (с шага 3c.1a) `POST /api/auth/login` 11 раз подряд от одного клиента → первые 10 доходят до монолита, 11-й → **429** `application/problem+json` + заголовок `Retry-After` (rate limit Gateway, ADR 0011 §6.2).
 - [ ] (с шага 3c.2) `GET /api/models` (JWT) → только свои модели, `pageSize=1000` → **400**; без cookie → **401**.
@@ -311,7 +311,7 @@ make test               # Gateway-тесты (dotnet test, .NET 10)
 | 5 | Библиотека: список только своих моделей, пагинация, пустое состояние | E2E `e2e/library.spec.ts` |
 | 6 | Удаление модели: своя → 200 (исчезает из S3 и БД); чужая → 404 | E2E `e2e/library.spec.ts` (IDOR, идемпотентность) |
 | 7 | Загрузка: валидный `.glb` появляется в списке; чужое расширение → 400 | E2E `e2e/upload.spec.ts` |
-| 8 | Загрузка сверх `MAX_UPLOAD_BYTES` → 413 | E2E `e2e/upload.spec.ts` (через `E2E_MONOLITH_URL`) |
+| 8 | Загрузка сверх `MAX_UPLOAD_BYTES` → 413 | E2E `e2e/upload.spec.ts` (через `E2E_MODELS_URL`) |
 | 9 | 3D-вьюер: GLB рендерится, панель с вершинами/треугольниками | E2E `e2e/viewer.spec.ts` |
 | 10 | Сжатые GLB (Draco/Meshopt) декодируются локальными декодерами, без CDN | E2E `e2e/compressed-glb.spec.ts` |
 | 11 | Сжатый GLB + presigned через **HTTPS/Caddy**; декодеры с origin-сайта `/assets/decoders/**` | E2E `e2e/https-viewer.spec.ts` (`make e2e-https`) |
@@ -805,3 +805,65 @@ restore-проверка — OK (таблицы и числа строк сов�
 `MONOLITH_MIGRATE_TARGET` разблокирован только если монолит ещё жив (на
 момент завершения 4.3c.2b пин оставлен: `make up` — no-op и после drop,
 EF не откатывает).
+
+## 23. Models Service = бывший монолит, .NET 10 (шаг 5.0, 2026-11-28, ADR 0019)
+
+### 23.1 Что сделано
+
+- **Каталог:** `legacy/monolith/` → `services/models/` (`git mv`, история
+  сохранена; коммит `2b9c9af`). Каталог `legacy/` закрыт.
+- **Проект/сборка:** `LoginAndReg` → `ThreePaint.Models` (csproj, sln,
+  namespaces, Dockerfile). Тесты — `ThreePaint.Models.Tests`
+  (`ModelsAppFactory`).
+- **.NET 10 (LTS)** для Models (коммит `0f3e620`): TFM `net10.0`,
+  `TreatWarningsAsErrors`, `Nullable enable`. Все .NET-сервисы (Models,
+  Auth, Gateway) теперь на одной версии — один SDK-образ в Makefile
+  (`DOTNET_SDK_IMG = mcr.microsoft.com/dotnet/sdk:10.0`), корневой
+  `global.json` = `10.0.404`, `services/gateway/global.json` удалён
+  (различий не осталось; в Docker pin — тег `sdk:10.0`).
+- **Compose:** сервис `web` → `models`, `monolith-migrate` →
+  `models-migrate`; стенд тестов `infra/compose.models-test.yml`
+  (бывш. `compose.monolith-test.yml`), БД/бакеты стенда `models_test` /
+  `models_mig_test`.
+- **Env (координированное переименование, коммит `06cc1c8`):**
+  `MONOLITH_JWKS_URL`/`MONOLITH_JWKS_REQUIRE_HTTPS`/
+  `MONOLITH_JWKS_REFRESH_THROTTLE_SECONDS` → `MODELS_JWKS_*`;
+  `MONOLITH_MIGRATE_TARGET` → `MODELS_MIGRATE_TARGET` (safety-pin — тот
+  же: `20261127001848_UserFilesUserIdToText`); Gateway: ключ конфига
+  `Upstream:Monolith` → `Upstream:Models` (YARP cluster/route `monolith`
+  → `models`); E2E: `E2E_WEB_PORT` → `E2E_MODELS_PORT`
+  (`E2E_SHORT_MODELS_PORT`, `E2E_HTTPS_MODELS_PORT`),
+  `E2E_MONOLITH_URL` → `E2E_MODELS_URL`.
+- **Пакеты (стабильные 10.x):** JwtBearer 10.0.15, EF Core 10.0.15
+  (Design/Tools), Npgsql.EntityFrameworkCore.PostgreSQL 10.0.4,
+  System.IdentityModel.Tokens.Jwt 8.23.0, Minio 7.0.0 (не меняется),
+  Swashbuckle.AspNetCore 7.2.0 (не меняется). Тесты: Mvc.Testing
+  10.0.15, Test.Sdk 18.12.0, Npgsql 10.0.4.
+- **Migrations не тронуты** (та же сборка, те же имена);
+  `has-pending-model-changes` — чисто.
+
+### 23.2 Документация и терминология
+
+Живая документация (README, CURRENT_STATE, TECH_DEBT, комментарии кода)
+говорит «сервис Models» / «Models Service»; исторические записи (шаги
+до 5.0, ADR 0001–0018) не переписаны. Rollback 5.0 — тег
+`pre-models-rename`.
+
+### 23.3 Валидация (2026-11-29)
+
+- `make test` — Models 15/15 (net10.0), Gateway 72/72 (net10.0).
+- `make test-auth` — 32/32 (net10.0).
+- `make e2e` — 34/34; `make e2e-short` — 1/1; `make e2e-https` — 36/36.
+- `make check-prod` — PASS.
+- Live smoke через Gateway: регистрация → `/api/me` → `/api/models` →
+  `/api/config` — 200/201; `/swagger/**` через Gateway — 404 (по дизайну),
+  напрямую на dev-портах — 200; редиректы `/` и `/Home/**` → `/spa/`;
+  неизвестный путь — 404.
+- `dotnet ef migrations has-pending-model-changes` — «No changes have been
+  made to the model since the last migration» (миграции не тронуты).
+- Frontend: `npm run gen:api:check` (схема без изменений — изменились только
+  title/description OpenAPI-документа), lint, 127/127 unit-тестов, сборка.
+- Чистая сборка образа (`--no-cache`), до/после:
+  - до (тег `pre-models-rename`, .NET 8): 64.2 с; образ 340 МБ / 96.4 МБ gzip.
+  - после (.NET 10): 56.2 с; образ 359 МБ / 96.6 МБ gzip
+    (+19 МБ без сжатия — runtime .NET 10; gzip почти не меняется).

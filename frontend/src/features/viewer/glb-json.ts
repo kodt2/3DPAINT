@@ -6,7 +6,7 @@ import { GlbLoadError } from './glb-errors';
  * Reads ONLY the JSON chunk of the GLB so the viewer can decide which
  * decoders to install (and whether the file is even supported) before
  * handing the buffer to GLTFLoader. The same container rules as the
- * monolith's server-side check (ADR 0015), client-side.
+ * Models service's server-side check (ADR 0015), client-side.
  */
 
 const GLB_MAGIC = 0x46546c67; // 'glTF'

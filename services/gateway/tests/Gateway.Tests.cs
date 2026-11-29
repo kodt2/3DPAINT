@@ -332,7 +332,7 @@ public sealed class GatewayTests : IDisposable
         => new TestAppFactory()
             .WithWebHostBuilder(builder =>
             {
-                builder.UseSetting("Upstream:Monolith", upstreamAddress);
+                builder.UseSetting("Upstream:Models", upstreamAddress);
                 builder.UseSetting("Upstream:Frontend", frontendAddress);
                 // Required by the app (step 4.3b); unreachable unless a test
                 // points it at a stub.
@@ -443,7 +443,7 @@ public sealed class OriginCheckTests : IDisposable
             // The default public origin derives from WEB_PORT; pin it so tests
             // do not depend on the host environment.
             builder.UseSetting("WEB_PORT", "8080");
-            builder.UseSetting("Upstream:Monolith", upstreamAddress);
+            builder.UseSetting("Upstream:Models", upstreamAddress);
             builder.UseSetting("Upstream:Frontend", "http://127.0.0.1:1");
             // Required by the app (step 4.3b); tests that do not exercise the
             // auth routes keep the auth upstream unreachable. Tests that do
@@ -761,7 +761,7 @@ public sealed class AuthRateLimitTests : IDisposable
         {
             builder.UseSetting("WEB_PORT", "8080");
             builder.UseSetting("PublicOrigin", PublicOrigin);
-            builder.UseSetting("Upstream:Monolith", upstreamAddress);
+            builder.UseSetting("Upstream:Models", upstreamAddress);
             // Step 4.3b: /api/auth/** is routed to the auth cluster; point it
             // at the same stub so the OK assertions (before the limit kicks in)
             // succeed.

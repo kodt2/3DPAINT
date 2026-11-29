@@ -172,7 +172,7 @@ test('a non-GLB (.stl) upload is rejected by the server', async ({ page }) => {
   await expect(page).toHaveURL(/\/spa\/library/);
 
   // Step 4.0: the upload whitelist is config-driven (.glb by default) and the
-  // monolith rejects other extensions with 400 before anything is stored, so a
+  // Models service rejects other extensions with 400 before anything is stored, so a
   // non-GLB model can no longer reach the viewer through an upload. (The
   // viewer's "preview unavailable" notice is still unit-tested in
   // ViewerPage.test.tsx for models that are not .glb.)

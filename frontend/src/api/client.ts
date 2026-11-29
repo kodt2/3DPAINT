@@ -3,11 +3,12 @@ import type { paths } from './schema';
 import { sessionFetch } from './session';
 
 /**
- * Typed API client generated from the merged OpenAPI document (monolith +
- * Auth service, step 4.3a; regenerate with `npm run gen:api`, CI check with
- * `npm run gen:api:check`). The client talks to the same origin:
- * in production the Gateway routes /api/** to the monolith, in dev the Vite
- * server proxies /api/** to the Gateway — no CORS, cookies work as-is.
+ * Typed API client generated from the merged OpenAPI document (Models
+ * service + Auth service, step 4.3a; regenerate with `npm run gen:api`, CI
+ * check with `npm run gen:api:check`). The client talks to the same origin:
+ * in production the Gateway routes /api/** to the backend services (Models
+ * / Auth), in dev the Vite server proxies /api/** to the Gateway — no CORS,
+ * cookies work as-is.
  *
  * The `fetch` option (openapi-fetch 0.17) is the single-flight 401 handler
  * (step 4.2): concurrent 401s share one /api/auth/refresh, the original

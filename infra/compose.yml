@@ -2,7 +2,7 @@
 # Environment variables are read from infra/.env
 # (Docker Compose v5 reads .env from the compose file directory).
 # Public ports: gateway only (127.0.0.1:${WEB_PORT:-8080}) and S3 (127.0.0.1);
-# the monolith is internal. Network (LAN) access goes through the Caddy TLS
+# the Models service is internal. Network (LAN) access goes through the Caddy TLS
 # edge instead of publishing the gateway: infra/compose.https.yml + the
 # `https` profile (step H, ADR 0016, BIND_ADDR).
 services:
@@ -15,12 +15,12 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
-      - Upstream__Monolith=http://web:8080
+      - Upstream__Models=http://models:8080
       # nginx build by default; the `dev` profile (make up-dev) switches it
       # to the Vite dev server for HMR.
       - Upstream__Frontend=${FRONTEND_UPSTREAM:-http://frontend:80}
       # The Auth Service (step 4.3b): /api/auth/** and /api/me are routed here
-      # (own cluster); every other /api/** path stays on the monolith.
+      # (own cluster); every other /api/** path stays on the Models service.
       - Upstream__Auth=http://auth:8080
       - MaxUploadBytes=${MAX_UPLOAD_BYTES:-104857600}
       # The host port the gateway is published on: the default allowed Origin
@@ -45,56 +45,56 @@ services:
       - KNOWN_PROXIES=${KNOWN_PROXIES:-}
       - KNOWN_NETWORKS=${KNOWN_NETWORKS:-}
     depends_on:
-      - web
+      - models
       - frontend
       - auth
     restart: unless-stopped
     networks:
       - app-network
 
-  # One-shot monolith DB migration (step 4.3a, AGENTS.md §5): applies the EF
-  # migrations BEFORE the web process starts; the web container itself never
-  # migrates anymore. Carries only the connection string (the `migrate`
+  # One-shot Models DB migration (step 4.3a, AGENTS.md §5): applies the EF
+  # migrations BEFORE the Models process starts; the Models container itself
+  # never migrates anymore. Carries only the connection string (the `migrate`
   # command is handled before the JWT/JWKS/Minio validation in Program.cs).
-  monolith-migrate:
+  models-migrate:
     build:
-      context: ../legacy/monolith
+      context: ../services/models
     restart: "no"
     depends_on:
-      # One-shot: it must not race a fresh Postgres (the web container used to
-      # retry via restart; a one-shot with restart:"no" would just die).
+      # One-shot: it must not race a fresh Postgres (the Models container used
+      # to retry via restart; a one-shot with restart:"no" would just die).
       db:
         condition: service_healthy
     environment:
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}
       # Step 4.3c.2b safety pin (ADR 0018 §16): a plain `make up` applies
-      # monolith migrations only up to the migration BEFORE the irreversible
+      # Models migrations only up to the migration BEFORE the irreversible
       # Users/Persons drop, so a routine rebuild can never drop those tables
       # on its own. The full chain (including the drop) is applied only via
-      # the explicit command: make migrate-monolith-full (i.e.
-      # MONOLITH_MIGRATE_TARGET=full). Unpinned to `full` once the drop has
+      # the explicit command: make migrate-models-full (i.e.
+      # MODELS_MIGRATE_TARGET=full). Unpinned to `full` once the drop has
       # been applied to the dev database (end of 4.3c.2b).
-      MONOLITH_MIGRATE_TARGET: ${MONOLITH_MIGRATE_TARGET:-20261127001848_UserFilesUserIdToText}
-    # The image ENTRYPOINT is [dotnet, LoginAndReg.dll]: the command is
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261127001848_UserFilesUserIdToText}
+    # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]
     networks:
       - app-network
 
-  web:
+  models:
     build:
-      context: ../legacy/monolith
-    # Migrations run in monolith-migrate (see above); restart until
+      context: ../services/models
+    # Migrations run in models-migrate (see above); restart until
     # PostgreSQL is ready.
     restart: unless-stopped
     # No published ports: reachable only inside app-network (via gateway).
     environment:
-      # The monolith environment is overridable via infra/.env: local dev runs
+      # The Models environment is overridable via infra/.env: local dev runs
       # it in Development so the SPA API client can pull the OpenAPI document
       # (npm run gen:api); production-like stacks keep the Production default.
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - ConnectionStrings__DefaultConnection=Host=db;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}
-      # The monolith issues no tokens anymore (step 4.3c.1): the only JWT
+      # The Models service issues no tokens anymore (step 4.3c.1): the only JWT
       # setting left is the clock skew for lifetime validation of the Auth
       # RS256 tokens.
       - Jwt__ClockSkewSeconds=${JWT_CLOCK_SKEW_SECONDS:-30}
@@ -103,11 +103,11 @@ services:
       # values so the signing and validating sides can never drift apart.
       # JWKS is fetched lazily — a down Auth service does not block startup
       # or /api/health.
-      - AuthJwks__Url=${MONOLITH_JWKS_URL:-http://auth:8080/.well-known/jwks.json}
+      - AuthJwks__Url=${MODELS_JWKS_URL:-http://auth:8080/.well-known/jwks.json}
       - AuthJwks__Issuer=${AUTH_JWT_ISSUER:-3dpaint.auth}
       - AuthJwks__Audience=${AUTH_JWT_AUDIENCE:-3dpaint}
-      - AuthJwks__RequireHttps=${MONOLITH_JWKS_REQUIRE_HTTPS:-false}
-      - AuthJwks__RefreshThrottleSeconds=${MONOLITH_JWKS_REFRESH_THROTTLE_SECONDS:-30}
+      - AuthJwks__RequireHttps=${MODELS_JWKS_REQUIRE_HTTPS:-false}
+      - AuthJwks__RefreshThrottleSeconds=${MODELS_JWKS_REFRESH_THROTTLE_SECONDS:-30}
       - Minio__Endpoint=storage:9000
       - Minio__AccessKey=${MINIO_ROOT_USER}
       - Minio__SecretKey=${MINIO_ROOT_PASSWORD}
@@ -128,8 +128,8 @@ services:
         condition: service_started
       storage:
         condition: service_started
-      # Migrations must have finished before the web process starts (step 4.3a).
-      monolith-migrate:
+      # Migrations must have finished before the Models process starts (4.3a).
+      models-migrate:
         condition: service_completed_successfully
     networks:
       - app-network
@@ -184,7 +184,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    # Same pattern as auth-db: lets the one-shot monolith-migrate wait for a
+    # Same pattern as auth-db: lets the one-shot models-migrate wait for a
     # ready server on a cold start (fresh volumes).
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]

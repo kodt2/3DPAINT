@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <!-- New services target .NET 10 LTS (decision 2026-11-22); the legacy
-         monolith stays on net8.0 until it is retired. -->
+    <!-- All .NET services target .NET 10 LTS (decision 2026-11-22, ADR 0012);
+         the Models service (the former monolith) moved to net10.0 in step 5.0
+         (ADR 0019). -->
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

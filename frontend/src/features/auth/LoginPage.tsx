@@ -5,11 +5,12 @@ import { ApiError, login, meQueryKey, useMe } from '../../api/auth';
 
 /**
  * Login screen (step 3c.1). Talks to POST /api/auth/login; on success the
- * monolith sets the "jwt" cookie and we switch the /api/me cache so the
+ * Auth service sets the "jwt" cookie and we switch the /api/me cache so the
  * protected routes open immediately.
  *
- * Errors come from the monolith as ProblemDetails (RFC 7807): 401 — wrong
- * credentials, 400 — validation. The message is shown verbatim from `detail`.
+ * Errors come from the Auth service as ProblemDetails (RFC 7807): 401 —
+ * wrong credentials, 400 — validation. The message is shown verbatim from
+ * `detail`.
  */
 export function LoginPage() {
   const navigate = useNavigate();

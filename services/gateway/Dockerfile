@@ -1,6 +1,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY ["global.json", "./"]
+# No per-service global.json (step 5.0): the sdk:10.0 image tag is the pin
+# for the Docker build; host builds are pinned by the repo-root global.json.
 COPY ["Gateway.csproj", "./"]
 RUN dotnet restore
 COPY . .

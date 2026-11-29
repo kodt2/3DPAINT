@@ -225,12 +225,12 @@ public sealed class AuthApiTests
         Assert.Equal("Test User", dto.fullName);
         Assert.Equal(new DateOnly(1990, 1, 1), dto.birthDate);
 
-        // The RS256 access token is in the http-only "jwt" cookie (monolith flags).
+        // The RS256 access token is in the http-only "jwt" cookie (same flags as the Models service).
         var jwtValue = GetSetCookieValue(response, "jwt")!;
         AssertCookieAttributes(GetSetCookieHeader(response, "jwt")!, "jwt", "SameSite=Lax", "/");
 
-        // The token's sub is the same id, so the SPA and the monolith agree on
-        // the owner string (the monolith stores file owners as strings).
+        // The token's sub is the same id, so the SPA and the Models service agree
+        // on the owner string (the Models service stores file owners as strings).
         var payload = DecodeJwtPayload(jwtValue);
         Assert.Equal(dto.id, payload.GetProperty("sub").GetString());
 

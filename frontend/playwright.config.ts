@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 
 /**
  * E2E runs against the Gateway — the same entry point a real browser uses —
- * never straight to the monolith or Vite. The host is "localhost" (not
+ * never straight to the Models service or Vite. The host is "localhost" (not
  * 127.0.0.1) on purpose: the browser sends it in the Origin header, and the
  * Gateway only accepts http://localhost:{WEB_PORT} by default (CSRF check).
  *
@@ -18,12 +18,12 @@ export const E2E_BASE_URL =
   (process.env.WEB_PORT ? `http://localhost:${process.env.WEB_PORT}` : 'http://localhost:8080');
 
 /**
- * The monolith's direct port (compose.e2e.yml, Makefile `e2e` / `e2e-https`).
- * Used only by the upload-limit test that must verify the monolith enforces
+ * The Models service's direct port (compose.e2e.yml, Makefile `e2e` / `e2e-https`).
+ * Used only by the upload-limit test that must verify the Models service enforces
  * MAX_UPLOAD_BYTES without the Gateway. This is a node-side request (not a
  * browser), so 127.0.0.1 is fine — the CSRF/Origin rules do not apply.
  */
-export const E2E_MONOLITH_URL = process.env.E2E_MONOLITH_URL ?? 'http://127.0.0.1:18081';
+export const E2E_MODELS_URL = process.env.E2E_MODELS_URL ?? 'http://127.0.0.1:18081';
 
 /**
  * The https e2e stand (Makefile `e2e-https`, step H) serves the site and S3
