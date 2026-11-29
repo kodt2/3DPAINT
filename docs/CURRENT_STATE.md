@@ -967,7 +967,8 @@ Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
   параллельные complete дают один результат (тест: 8 вызовов).
 - Cleanup: `PendingModelCleanupService`/`PendingModelCleanupWorker`
   (hosted, часовой цикл, батчи 100): Pending старше
-  `PresignedUpload:PendingExpiryHours` (дефолт 24 ч) — сначала объект,
+  `PresignedUpload:PendingExpiryHours` (дефолт 6 ч, замечание к 5.2) —
+  сначала объект,
   потом строка; устойчив к ошибкам S3.
 - Oграничение размера — **вариант (c)** ADR 0021: presigned PUT SeaweedFS
   не ограничивает размер (a/b live-отклонены), поэтому — проверка на
@@ -977,7 +978,7 @@ Safety-pin `MODELS_MIGRATE_TARGET` (compose + `.env.example`):
   флоу сам создаёт бакет (SeaweedFS auto-create из presigned PUT требует
   Admin-ключ — не настраиваем).
 - Конфиг: `MODELS_UPLOAD_URL_EXPIRY_MINUTES=15`,
-  `MODELS_PENDING_QUOTA=20`, `MODELS_PENDING_EXPIRY_HOURS=24` (в
+  `MODELS_PENDING_QUOTA=20`, `MODELS_PENDING_EXPIRY_HOURS=6` (в
   `.env.example`); лимит размера — существующий `MAX_UPLOAD_BYTES`.
 - v1-multipart-эндпоинт **не тронут** (удаление — 5.3); SPA ещё не
   переведён (5.3).

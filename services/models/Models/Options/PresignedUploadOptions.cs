@@ -33,5 +33,5 @@ public class PresignedUploadOptions
     /// record. This is also the backstop for over-limit objects that were
     /// never completed (ADR 0021 §3/§7).
     /// </summary>
-    public int PendingExpiryHours { get; set; } = 24;
+    public int PendingExpiryHours { get; set; } = 6;
 }

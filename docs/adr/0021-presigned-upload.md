@@ -85,7 +85,8 @@ Presigned PUT принимает объект любого размера (см.
    на create и на **фактический** — на complete.
 2. **Фоновый cleanup** (`PendingModelCleanupService` + hosted worker,
    часовой цикл, батчи по 100): модели `Pending` старше
-   `PresignedUpload:PendingExpiryHours` (дефолт 24 ч) удаляются —
+   `PresignedUpload:PendingExpiryHours` (дефолт 6 ч, изменено с 24 в
+   замечании к 5.2) удаляются —
    сначала объект (если есть), потом строка. Устойчив к ошибкам S3
    (ошибка не роняет батч, строка переживёт до следующего цикла).
 3. S3 Lifecycle-правила **не используются**: у Pending-объектов нет
@@ -149,7 +150,7 @@ SQL-UPDATE (`WHERE status = 'Pending'`); параллельные `complete`
 |---|---|---|
 | `MODELS_UPLOAD_URL_EXPIRY_MINUTES` | `PresignedUpload:UrlExpiryMinutes` | 15 |
 | `MODELS_PENDING_QUOTA` | `PresignedUpload:PendingQuota` | 20 |
-| `MODELS_PENDING_EXPIRY_HOURS` | `PresignedUpload:PendingExpiryHours` | 24 |
+| `MODELS_PENDING_EXPIRY_HOURS` | `PresignedUpload:PendingExpiryHours` | 6 |
 
 Лимит размера переиспользует существующий `MAX_UPLOAD_BYTES`
 (теперь: максимум **заявленного** размера на create).
