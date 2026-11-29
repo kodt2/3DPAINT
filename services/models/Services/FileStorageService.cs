@@ -92,10 +92,11 @@ public class FileStorageService : IFileStorageService
             _logger.LogDebug("Thumbnail uploaded to: {ThumbnailPath}", thumbnailPath);
             uploadedThumbnailPath = thumbnailPath;
 
-            // The multipart upload (kept until the presigned flow, steps
-            // 5.2/5.3) is atomic: the bytes are already final in storage,
-            // so the record is created directly in the finished state
-            // (v1 is GLB-only, there is no processing pipeline yet).
+            // TEMP (until Phase 6): v1 uploads are created directly as
+            // Ready without any processing pipeline — no events, no
+            // Uploaded/Processing states (ADR 0021, §5). The multipart
+            // upload (kept until the presigned flow, steps 5.2/5.3) is
+            // atomic: the bytes are already final in storage.
             var now = DateTime.UtcNow;
             var model = new Model
             {

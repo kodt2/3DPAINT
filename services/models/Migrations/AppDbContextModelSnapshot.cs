@@ -101,8 +101,7 @@ namespace ThreePaint.Models.Migrations
                     b.HasIndex("owner_id", "created_at")
                         .IsDescending(false, true);
 
-                    b.HasIndex("owner_id", "original_file_name")
-                        .IsUnique();
+                    b.HasIndex("owner_id", "original_file_name");
 
                     b.ToTable("Models");
                 });

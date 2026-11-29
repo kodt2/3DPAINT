@@ -68,11 +68,13 @@ services:
     environment:
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=${DB_NAME};Username=${DB_USER};Password=${DB_PASSWORD}
       # Step 5.1 pin (ADR 0020): a plain `make up` applies Models migrations
-      # up to the 5.1 head (the UserFiles → Models adaptation). The service
-      # code only works with the 5.1 schema, so a fresh database must receive
-      # the whole chain (including the 4.3c.2b Users/Persons drop) to be
-      # usable. Pre-5.1 history of the earlier safety pin: CURRENT_STATE 22.3.
-      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261129005535_ModelsTargetEntity}
+      # up to the 5.2 head (non-unique (owner_id, original_file_name) index).
+      # The service code only works with the 5.2 schema, so a fresh database
+      # must receive the whole chain (including the 4.3c.2b Users/Persons
+      # drop) to be usable. The pin is raised with every new migration
+      # (ADR 0021, §2). Pre-5.1 history of the earlier safety pin:
+      # CURRENT_STATE 22.3.
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261129044554_ModelsFileNameIndexNonUnique}
     # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]
