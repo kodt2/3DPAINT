@@ -11,7 +11,9 @@ namespace ThreePaint.Models.Tests;
 /// existing numeric owners as strings (5 → '5') so legacy files keep
 /// belonging to their owners after the switchover. This test replays the
 /// upgrade on a scratch database: the old schema with a legacy row, then the
-/// full migration chain.
+/// full migration chain. Note (5.1, ADR 0020): the chain now ends with the
+/// UserFiles → Models adaptation, so the final assertion reads the renamed
+/// table and its <c>owner_id</c> column.
 /// </summary>
 public sealed class MigrationPreservationTests
 {
@@ -66,15 +68,16 @@ public sealed class MigrationPreservationTests
                 await context.Database.MigrateAsync();
             }
 
-            // 4. The column is text now and the value survived as '5'.
+            // 4. The owner column is text now and the value survived as '5'.
+            //    (Post-5.1: the table is Models and the column is owner_id.)
             await using var checkConnection = new NpgsqlConnection(scratchConnection);
             await checkConnection.OpenAsync();
             await using var check = new NpgsqlCommand(
-                "SELECT uf.user_id::text, format_type(a.atttypid, a.atttypmod) " +
-                "FROM \"UserFiles\" uf " +
+                "SELECT uf.owner_id::text, format_type(a.atttypid, a.atttypmod) " +
+                "FROM \"Models\" uf " +
                 "JOIN pg_attribute a " +
-                "  ON a.attrelid = '\"UserFiles\"'::regclass AND a.attname = 'user_id' " +
-                "WHERE uf.file_name = 'legacy.glb'",
+                "  ON a.attrelid = '\"Models\"'::regclass AND a.attname = 'owner_id' " +
+                "WHERE uf.original_file_name = 'legacy.glb'",
                 checkConnection);
             using var reader = (Npgsql.NpgsqlDataReader)await check.ExecuteReaderAsync();
             Assert.True(await reader.ReadAsync());

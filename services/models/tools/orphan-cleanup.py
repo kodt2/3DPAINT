@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Step 4.3c.2b tool: delete orphaned UserFiles rows (non-GUID owners) and their
+"""Step 4.3c.2b tool: delete orphaned Models rows (non-GUID owners) and their
 S3 objects, with a verified local S3 backup first.
+
+Note (step 5.1, ADR 0020): the legacy UserFiles table was adapted in place
+to the Models table (renamed columns), so the SQL below targets the
+post-5.1 schema. Against a pre-5.1 database the old names apply.
 
 Form choice (step 4.3c.2a item 3): a standalone script instead of a service
 command, because (a) the monolith was then expected to be removed (it became
@@ -10,9 +14,9 @@ in 4.3c.2a (psql via `docker exec` + boto3);
 (c) it is a disposable one-shot ops tool.
 
 Scopes (--scope):
-- `orphans` (default): UserFiles rows whose owner is NOT a GUID (legacy
+- `orphans` (default): Models rows whose owner is NOT a GUID (legacy
   numeric owners orphaned by the 4.3b auth switch) + their S3 objects.
-- `unreferenced`: S3 objects NOT referenced by ANY UserFiles row (test
+- `unreferenced`: S3 objects NOT referenced by ANY Models row (test
   leftovers like 30check/*.bin). The database is only READ (the referenced
   keys are selected); no DB row is ever touched. Separate from `orphans`
   on purpose: the human decision for each scope is separate (4.3c.2b).
@@ -21,9 +25,9 @@ Safety model (both scopes):
 - READ-ONLY by default: `--mode dry-run` (the default) changes nothing.
 - `--mode apply` requires the explicit flag; it is idempotent (a re-run with
   nothing left to clean is a no-op exit 0).
-- In `orphans` scope only rows whose user_id is NOT a GUID (case-insensitive)
-  are ever touched; GUID rows are excluded both by the SELECT and by a
-  second guard in the DELETE statement.
+- In `orphans` scope only rows whose owner_id is NOT a GUID
+  (case-insensitive) are ever touched; GUID rows are excluded both by the
+  SELECT and by a second guard in the DELETE statement.
 - Before any deletion, every affected S3 object is copied into
   <backup-dir>/<scope>-objects/<key> and size-verified. If any copy fails,
   NOTHING is deleted and the exit code is non-zero.
@@ -105,23 +109,24 @@ def data_rows(sql_out: str) -> list[str]:
 
 
 def fetch_orphans(db_container: str, db_user: str, db_name: str) -> list[tuple[str, str, str, str, str]]:
-    """Return [(id, user_id, file_name, storage_path, thumbnail_or_empty)] for
-    rows whose owner is NOT a GUID. GUID rows can never appear here."""
+    """Return [(id, owner_id, original_file_name, original_object_key, preview_or_empty)]
+    for rows whose owner is NOT a GUID. GUID rows can never appear here."""
     sql = (
-        "select id, user_id, file_name, storage_path, coalesce(thumbnail_path, '') "
-        f"from \"UserFiles\" where user_id !~* '{GUID_RE}' order by user_id, file_name"
+        "select id, owner_id, original_file_name, original_object_key, "
+        "coalesce(preview_object_key, '') "
+        f"from \"Models\" where owner_id !~* '{GUID_RE}' order by owner_id, original_file_name"
     )
     out = psql_query(db_container, db_user, db_name, sql)
     return [tuple(l.split("\t")) for l in data_rows(out)]
 
 
 def fetch_referenced_keys(db_container: str, db_user: str, db_name: str) -> set[str]:
-    """All S3 keys referenced by any UserFiles row (storage + thumbnails).
+    """All S3 keys referenced by any Models row (original + preview).
     Read-only: used by the `unreferenced` scope to compute what is NOT
     referenced."""
     sql = (
-        'select storage_path from "UserFiles" '
-        'union select thumbnail_path from "UserFiles" where thumbnail_path is not null'
+        'select original_object_key from "Models" '
+        'union select preview_object_key from "Models" where preview_object_key is not null'
     )
     out = psql_query(db_container, db_user, db_name, sql)
     return {l for l in data_rows(out) if l}
@@ -182,8 +187,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mode", choices=("dry-run", "apply"), default="dry-run")
     ap.add_argument("--scope", choices=("orphans", "unreferenced"), default="orphans",
-                    help="orphans: non-GUID-owner UserFiles rows + their S3 objects (default); "
-                         "unreferenced: S3 objects not referenced by any UserFiles row "
+                    help="orphans: non-GUID-owner Models rows + their S3 objects (default); "
+                         "unreferenced: S3 objects not referenced by any Models row "
                          "(database is only read, never modified)")
     ap.add_argument("--env-file", default=str(REPO_ROOT / "infra" / ".env"))
     ap.add_argument("--db-container", default=None,
@@ -282,8 +287,8 @@ def main() -> int:
     # --- 6. apply: delete DB rows in one transaction, double-guarded ---------
     ids = ",".join(f"'{r[0]}'" for r in orphans)
     del_sql = (
-        f"delete from \"UserFiles\" where id in ({ids}) "
-        f"and user_id !~* '{GUID_RE}' returning id, user_id, file_name"
+        f"delete from \"Models\" where id in ({ids}) "
+        f"and owner_id !~* '{GUID_RE}' returning id, owner_id, original_file_name"
     )
     try:
         out = psql_query(db_container, db_user, db_name, del_sql)
@@ -309,7 +314,7 @@ def main() -> int:
 def run_unreferenced(args, db_container: str, db_user: str, db_name: str,
                      s3_endpoint: str, bucket: str, s3_key: str, s3_secret: str,
                      backup_dir: Path, log_file: Path) -> int:
-    """`unreferenced` scope: S3 objects not referenced by any UserFiles row.
+    """`unreferenced` scope: S3 objects not referenced by any Models row.
     The database is only read (referenced-key selection); no DB write, ever."""
     referenced = fetch_referenced_keys(db_container, db_user, db_name)
     log(f"referenced S3 keys in DB: {len(referenced)}")

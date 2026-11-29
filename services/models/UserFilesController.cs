@@ -33,21 +33,21 @@ public class UserFilesController : ControllerBase
         var files = await _fileStorageService.GetUserFilesAsync(owner, cancellationToken);
         var response = new List<object>(files.Count);
 
-        foreach (var file in files)
+        foreach (var model in files)
         {
-            var fileUrl = await _fileStorageService.GetFileUrlAsync(file.storage_path, cancellationToken);
+            var fileUrl = await _fileStorageService.GetFileUrlAsync(model.original_object_key, cancellationToken);
             string? thumbnailUrl = null;
-            if (!string.IsNullOrWhiteSpace(file.thumbnail_path))
+            if (!string.IsNullOrWhiteSpace(model.preview_object_key))
             {
-                thumbnailUrl = await _fileStorageService.GetFileUrlAsync(file.thumbnail_path, cancellationToken);
+                thumbnailUrl = await _fileStorageService.GetFileUrlAsync(model.preview_object_key, cancellationToken);
             }
 
             response.Add(new
             {
-                id = file.id,
-                fileName = file.file_name,
-                fileSize = file.file_size,
-                createdAt = file.created_at,
+                id = model.id,
+                fileName = model.name,
+                fileSize = model.size_bytes,
+                createdAt = model.created_at,
                 previewUrl = fileUrl,
                 thumbnailUrl
             });
@@ -76,16 +76,16 @@ public class UserFilesController : ControllerBase
         try
         {
             var saved = await _fileStorageService.UploadFileAsync(owner, file, cancellationToken);
-            var fileUrl = await _fileStorageService.GetFileUrlAsync(saved.storage_path, cancellationToken);
-            var thumbnailUrl = saved.thumbnail_path is null
+            var fileUrl = await _fileStorageService.GetFileUrlAsync(saved.original_object_key, cancellationToken);
+            var thumbnailUrl = saved.preview_object_key is null
                 ? null
-                : await _fileStorageService.GetFileUrlAsync(saved.thumbnail_path, cancellationToken);
+                : await _fileStorageService.GetFileUrlAsync(saved.preview_object_key, cancellationToken);
 
             return Ok(new
             {
                 id = saved.id,
-                fileName = saved.file_name,
-                fileSize = saved.file_size,
+                fileName = saved.name,
+                fileSize = saved.size_bytes,
                 createdAt = saved.created_at,
                 previewUrl = fileUrl,
                 thumbnailUrl

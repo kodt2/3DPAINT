@@ -15,7 +15,7 @@ namespace ThreePaint.Models.Controllers
     /// (ADR 0013).
     ///
     /// Ownership (IDOR): the user filter is part of the same SQL WHERE
-    /// clause as the id filter (WHERE id = @id AND user_id = @userId) — a
+    /// clause as the id filter (WHERE id = @id AND owner_id = @userId) — a
     /// foreign id is indistinguishable from a missing one: 404, never 403,
     /// so the API does not leak the existence of other users' models.
     /// </summary>
@@ -68,8 +68,8 @@ namespace ThreePaint.Models.Controllers
                 return Unauthorized();
             }
 
-            var query = _context.UserFiles
-                .Where(f => f.user_id == owner)
+            var query = _context.Models
+                .Where(f => f.owner_id == owner)
                 .OrderByDescending(f => f.created_at)
                 .ThenByDescending(f => f.id);
 
@@ -105,11 +105,11 @@ namespace ThreePaint.Models.Controllers
                 return Unauthorized();
             }
 
-            var file = await _context.UserFiles
-                .Where(f => f.id == id && f.user_id == owner)
+            var model = await _context.Models
+                .Where(f => f.id == id && f.owner_id == owner)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(cancellationToken);
-            if (file is null)
+            if (model is null)
             {
                 return Problem(
                     statusCode: StatusCodes.Status404NotFound,
@@ -118,12 +118,15 @@ namespace ThreePaint.Models.Controllers
             }
 
             return Ok(new ModelDetailDto(
-                file.id,
-                file.file_name,
-                file.file_size,
-                file.created_at,
-                await PresignAsync(file.thumbnail_path, cancellationToken),
-                await _fileStorage.GetFileUrlAsync(file.storage_path, cancellationToken)));
+                model.id,
+                model.name,
+                model.size_bytes,
+                model.created_at,
+                model.status.ToString(),
+                model.has_uv,
+                model.failure_reason,
+                await PresignAsync(model.preview_object_key, cancellationToken),
+                await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken)));
         }
 
         /// <summary>
@@ -147,10 +150,10 @@ namespace ThreePaint.Models.Controllers
             }
 
             // Owner check is part of the query itself: a foreign id is a 404.
-            var file = await _context.UserFiles
-                .Where(f => f.id == id && f.user_id == owner)
+            var model = await _context.Models
+                .Where(f => f.id == id && f.owner_id == owner)
                 .FirstOrDefaultAsync(cancellationToken);
-            if (file is null)
+            if (model is null)
             {
                 return Problem(
                     statusCode: StatusCodes.Status404NotFound,
@@ -163,7 +166,7 @@ namespace ThreePaint.Models.Controllers
                 // S3 first (both deletes are no-ops when the object is
                 // already gone), then the DB record — a storage failure
                 // leaves the record in place, so the client can retry.
-                await _fileStorage.DeleteFileAsync(file, cancellationToken);
+                await _fileStorage.DeleteFileAsync(model, cancellationToken);
             }
             catch (Exception ex)
             {
@@ -177,24 +180,27 @@ namespace ThreePaint.Models.Controllers
                     detail: "Не удалось удалить файлы в хранилище, попробуйте ещё раз.");
             }
 
-            _context.UserFiles.Remove(file);
+            _context.Models.Remove(model);
             await _context.SaveChangesAsync(cancellationToken);
             return NoContent();
         }
 
         private async Task<IReadOnlyList<ModelDto>> ToModelDtosAsync(
-            IReadOnlyList<UserFile> files,
+            IReadOnlyList<Model> models,
             CancellationToken cancellationToken)
         {
-            var result = new List<ModelDto>(files.Count);
-            foreach (var file in files)
+            var result = new List<ModelDto>(models.Count);
+            foreach (var model in models)
             {
                 result.Add(new ModelDto(
-                    file.id,
-                    file.file_name,
-                    file.file_size,
-                    file.created_at,
-                    await PresignAsync(file.thumbnail_path, cancellationToken)));
+                    model.id,
+                    model.name,
+                    model.size_bytes,
+                    model.created_at,
+                    model.status.ToString(),
+                    model.has_uv,
+                    model.failure_reason,
+                    await PresignAsync(model.preview_object_key, cancellationToken)));
             }
 
             return result;

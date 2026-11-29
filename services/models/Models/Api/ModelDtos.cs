@@ -5,12 +5,20 @@ namespace ThreePaint.Models.Api;
 /// intentionally narrow: no storage paths (internal S3 object keys), no
 /// internal endpoints (e.g. storage:9000) and no owner fields — the SPA
 /// needs only enough to render a card and delete the model.
+///
+/// Step 5.1 added <c>status</c>, <c>hasUv</c> and <c>failureReason</c>
+/// (ARCHITECTURE.md §4.2); existing fields and their names are unchanged.
+/// Legacy rows and v1 uploads report <c>status = "Ready"</c> and
+/// <c>failureReason = null</c>.
 /// </summary>
 public sealed record ModelDto(
     Guid Id,
     string Name,
     long SizeBytes,
     DateTime CreatedAt,
+    string Status,
+    bool? HasUv,
+    string? FailureReason,
     string? ThumbnailUrl);
 
 /// <summary>
@@ -22,6 +30,9 @@ public sealed record ModelDetailDto(
     string Name,
     long SizeBytes,
     DateTime CreatedAt,
+    string Status,
+    bool? HasUv,
+    string? FailureReason,
     string? ThumbnailUrl,
     string DownloadUrl);
 

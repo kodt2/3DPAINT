@@ -8,7 +8,7 @@ namespace ThreePaint.Models.Tests;
 /// <summary>
 /// File ownership with a string owner (steps 4.3a / 4.3c.1): the owner is
 /// the <c>sub</c> claim of the Auth RS256 token (an Auth user id as a
-/// string) and must be enforced in SQL as <c>WHERE user_id = @owner</c> —
+/// string) and must be enforced in SQL as <c>WHERE owner_id = @owner</c> —
 /// this is the IDOR guard. Legacy numeric owners ('5'-shaped strings from
 /// the pre-4.3b monolith accounts) are never matched by a GUID sub.
 /// </summary>
@@ -52,7 +52,7 @@ public sealed class OwnerResolutionTests : IAsyncLifetime
         var ownerToken = TestTokens.MakeRs256(_key, Kid, sub: ownerSub, login: "owner");
         var otherToken = TestTokens.MakeRs256(_key, Kid, sub: otherSub, login: "other");
 
-        // Upload as the owner: the row must be stored with user_id = sub.
+        // Upload as the owner: the row must be stored with owner_id = sub.
         var uploaded = await ApiHelpers.Send(_factory, HttpMethod.Post, "/api/files/upload",
             multipart: ApiHelpers.GlbUpload($"file-{ownerSub}.glb"), jwtToken: ownerToken);
         Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
@@ -89,7 +89,7 @@ public sealed class OwnerResolutionTests : IAsyncLifetime
     {
         // A legacy file stored with the numeric owner '4' must be invisible
         // to every Auth RS256 user: no canonical lower-case GUID string
-        // equals '4', so WHERE user_id = <guid> can never match it.
+        // equals '4', so WHERE owner_id = <guid> can never match it.
         var legacyFileId = await DbQuery.SeedFileAsync("4", "legacy-owner-4.glb");
         try
         {
@@ -121,7 +121,7 @@ public sealed class OwnerResolutionTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Reads the stored user_id for the file id directly from the database.
+    /// Reads the stored owner_id for the file id directly from the database.
     /// Returns the stored value; asserts it equals <paramref name="expected"/>
     /// when one is given.
     /// </summary>
