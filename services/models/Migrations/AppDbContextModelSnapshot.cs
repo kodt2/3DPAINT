@@ -16,49 +16,95 @@ namespace ThreePaint.Models.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.4")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("ThreePaint.Models.Entities.UserFile", b =>
+            modelBuilder.Entity("ThreePaint.Models.Entities.Model", b =>
                 {
                     b.Property<Guid>("id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("bounding_box")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("content_type")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<DateTime>("created_at")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string>("file_name")
+                    b.Property<string>("description")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("face_count")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("failure_code")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("failure_reason")
+                        .HasColumnType("text");
+
+                    b.Property<string>("glb_object_key")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<bool?>("has_uv")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("name")
                         .IsRequired()
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
-                    b.Property<long>("file_size")
-                        .HasColumnType("bigint");
+                    b.Property<string>("original_file_name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
 
-                    b.Property<string>("storage_path")
+                    b.Property<string>("original_object_key")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
-                    b.Property<string>("thumbnail_path")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
-
-                    b.Property<string>("user_id")
+                    b.Property<string>("owner_id")
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("preview_object_key")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<long>("size_bytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("updated_at")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("vertex_count")
+                        .HasColumnType("integer");
+
                     b.HasKey("id");
 
-                    b.HasIndex("user_id");
+                    b.HasIndex("status");
 
-                    b.HasIndex("user_id", "file_name")
+                    b.HasIndex("owner_id", "created_at")
+                        .IsDescending(false, true);
+
+                    b.HasIndex("owner_id", "original_file_name")
                         .IsUnique();
 
-                    b.ToTable("UserFiles");
+                    b.ToTable("Models");
                 });
 #pragma warning restore 612, 618
         }
