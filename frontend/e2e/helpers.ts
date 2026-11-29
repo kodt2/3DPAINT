@@ -77,9 +77,10 @@ export async function uploadModel(
 /**
  * The smallest GLB the backend accepts: 12-byte header + one JSON chunk
  * (an empty asset), no BIN chunk. The backend only checks extension and
- * size (thumbnails are generated on the server side).
+ * size (thumbnails are generated on the server side). Exported for the
+ * presigned-upload spec (step 5.2), which uploads it to the presigned URL.
  */
-function minimalGlb(): Buffer {
+export function minimalGlb(): Buffer {
   const json = Buffer.from(JSON.stringify({ asset: { version: '2.0' } }), 'utf8');
   const jsonPadded = Math.ceil(json.length / 4) * 4;
   const total = 12 + 8 + jsonPadded;
