@@ -2,9 +2,9 @@ import { expect, test } from '@playwright/test';
 import { apiHeaders, baseUrl, minimalGlb, registerViaUi, uniqueLogin } from './helpers';
 
 /**
- * Step 5.2 (ADR 0021): the new direct-to-S3 upload flow, end to end through
- * the Gateway. The SPA still uses the legacy multipart endpoint until step
- * 5.3, so this spec drives the API the way the future SPA will:
+ * Step 5.2 (ADR 0021): the direct-to-S3 upload flow, end to end through
+ * the Gateway. The SPA drives this same flow (step 5.3); this spec keeps
+ * exercising the API contract directly, in particular the CORS requirement
  *
  *   1. POST /api/models            -> 201 {id, uploadUrl, expiresAt}
  *   2. PUT  <uploadUrl> (browser)  -> the presigned URL must be usable from

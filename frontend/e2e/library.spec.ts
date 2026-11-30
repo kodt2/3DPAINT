@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { E2E_MODELS_URL } from '../playwright.config';
-import { buildExactSizeGlb, buildLargeGlb } from '../src/test/glbfactory';
 import { apiHeaders, baseUrl, registerViaUi, uniqueLogin, uploadModel } from './helpers';
 
 /**
@@ -201,40 +200,47 @@ test('pageSize beyond 100 is rejected with 400', async ({ page }) => {
   expect(response.status()).toBe(400);
 });
 
-test('the Models service rejects an over-limit file directly (413, without the gateway)', async ({
+test('the Models service rejects an over-limit size directly (400, without the gateway)', async ({
   page,
 }) => {
   // Straight to the Models service (compose.e2e.yml exposes it on E2E_MODELS_PORT),
   // bypassing the Gateway. A valid session is required on purpose: without
-  // the cookie the request dies with 401 before the body is even read, and
-  // the body-level limits never run. The file is ~33.9 MB: above the e2e
-  // stand limit (32 MiB), but below the body-level limit (limit + 1 MiB
-  // multipart headroom), so it reaches the app-level check and is rejected
-  // with a readable 413 ProblemDetails by the Models service itself.
+  // the cookie the request dies with 401 before the body is read. The
+  // presigned create is a small JSON request — the file bytes never cross
+  // the service (the browser PUTs them straight to S3), so the app-level
+  // check on sizeBytes is the size gate: a size above the e2e stand limit
+  // (32 MiB) is rejected with a readable 400 ProblemDetails.
   const login = uniqueLogin('e2e_limit');
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);
 
-  const glb = buildLargeGlb({ vertexCount: 1_570_000, triangleCount: 1_256_000 });
-  const response = await page.request.post(`${E2E_MODELS_URL}/api/files/upload`, {
+  const config = (await (
+    await page.request.get(`${E2E_MODELS_URL}/api/config`)
+  ).json()) as { maxUploadBytes: number };
+  const response = await page.request.post(`${E2E_MODELS_URL}/api/models`, {
     headers: await apiHeaders(page),
-    multipart: {
-      file: { name: 'big.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(glb) },
+    data: {
+      name: 'big.glb',
+      fileName: 'big.glb',
+      sizeBytes: config.maxUploadBytes + 1,
+      contentType: 'model/gltf-binary',
     },
   });
-  expect(response.status()).toBe(413);
-  const body = (await response.json().catch(() => null)) as { title?: string } | null;
-  expect(body?.title).toBe('File too large');
+  expect(response.status()).toBe(400);
+  const body = (await response.json().catch(() => null)) as { title?: string; detail?: string } | null;
+  expect(body?.title).toBe('Bad Request');
+  expect(body?.detail).toContain('превышает лимит');
 });
 
-test('a file exactly at the limit passes the gateway (envelope slack, ADR 0015)', async ({
+test('a create request exactly at the size limit passes the gateway', async ({
   page,
 }) => {
-  // The body-level limit applies to the whole multipart body (file bytes +
-  // boundary/headers), so a file of exactly MAX_UPLOAD_BYTES must still pass
-  // the Gateway: both edges use the limit + 1 MiB envelope slack and the
-  // Models service's app-level check (file size vs the limit) is authoritative.
-  // Without the slack this request would die with a bare 413 in the Gateway.
+  // The body-level limit (1 MiB since 5.5, no multipart envelope) applies
+  // to the small JSON create request; the file size limit is an app-level
+  // check on sizeBytes. A create declaring exactly maxUploadBytes must be
+  // accepted (201) and yield a presigned PUT URL. The object is not
+  // uploaded — the throwaway user's Pending row is cleaned up with the
+  // stand.
   const login = uniqueLogin('e2e_exact');
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);
@@ -242,17 +248,18 @@ test('a file exactly at the limit passes the gateway (envelope slack, ADR 0015)'
   const config = (await (
     await page.request.get(`${baseUrl}/api/config`)
   ).json()) as { maxUploadBytes: number };
-  const glb = buildExactSizeGlb(config.maxUploadBytes);
-  expect(new Uint8Array(glb).length).toBe(config.maxUploadBytes);
 
-  const response = await page.request.post(`${baseUrl}/api/files/upload`, {
+  const response = await page.request.post(`${baseUrl}/api/models`, {
     headers: await apiHeaders(page),
-    multipart: {
-      file: { name: 'exact-limit.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(glb) },
+    data: {
+      name: 'exact-limit.glb',
+      fileName: 'exact-limit.glb',
+      sizeBytes: config.maxUploadBytes,
+      contentType: 'model/gltf-binary',
     },
   });
-  expect(response.status()).toBe(200);
-  const body = (await response.json()) as { fileName: string; fileSize: number };
-  expect(body.fileName).toBe('exact-limit.glb');
-  expect(body.fileSize).toBe(config.maxUploadBytes);
+  expect(response.status()).toBe(201);
+  const body = (await response.json()) as { id: string; uploadUrl: string };
+  expect(body.id).toBeTruthy();
+  expect(body.uploadUrl).toBeTruthy();
 });
