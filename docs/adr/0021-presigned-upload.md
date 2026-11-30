@@ -238,10 +238,14 @@ presigned-контракт (зелёный сьют при живом legacy-э�
 
 Лимиты после 5.5:
 
-* **Body-лимит API** — фиксированные 1 MiB в Gateway (Kestrel + YARP)
-  и Models (Kestrel, `UploadOptions.ApiBodyLimitBytes`): API-запросы —
-  маленький JSON, файл через API не ходит, multipart-envelope не
-  существует.
+* **Body-лимит API** — фиксированные 1 MiB в Gateway и Models (Kestrel,
+  `UploadOptions.ApiBodyLimitBytes`): API-запросы — маленький JSON, файл
+  через API не ходит, multipart-envelope не существует. В Gateway лимит
+  дублируется **pre-check на Content-Length** (`ApiBodyLimitMiddleware`,
+  до YARP): Kestrel отвечает 413 в потоке тела и обрывает соединение, что
+  прямой клиент видит как 413, а edge-прокси перед гейтвеем (Caddy) — как
+  502; pre-check отдаёт готовый 413, который Caddy проходит. Лимит
+  Kestrel остаётся backstop для тел без Content-Length (chunked).
 * **Лимит размера файла** — `MAX_UPLOAD_BYTES` остаётся **app-level**
   проверкой `sizeBytes` на create (читаемый `400 ProblemDetails`);
   фактическое расхождение — `complete` (раздел 3, 422). `GET

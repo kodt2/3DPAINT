@@ -1201,10 +1201,15 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
 
 ### 28.2 Лимиты (с 5.5)
 
-- **Body-лимит API** — фиксированные **1 MiB** в Gateway (Kestrel + YARP
-  `MaxRequestBodySize`) и Models (Kestrel `MaxRequestBodySize` =
-  `UploadOptions.ApiBodyLimitBytes`); API-запросы — маленький JSON,
-  файл через API не ходит.
+- **Body-лимит API** — фиксированные **1 MiB** в Gateway и Models
+  (Kestrel `MaxRequestBodySize` = `UploadOptions.ApiBodyLimitBytes`);
+  API-запросы — маленький JSON, файл через API не ходит. В Gateway к
+  Kestrel-лимит добавлен **pre-check на Content-Length**
+  (`ApiBodyLimitMiddleware`, до YARP, только `/api/**`): 413 Kestrel
+  приходит в потоке тела и обрывает соединение — прямой клиент видит 413,
+  а edge-прокси (Caddy) перед гейтвеем превращает обрыв в 502; pre-check
+  возвращает полный 413 до проксирования. Kestrel-лимит — backstop для
+  тел без Content-Length (chunked).
 - **Лимит размера файла** — `MAX_UPLOAD_BYTES` (дефолт 100 MiB) остался
   **app-level** проверкой: `POST /api/models` (create) валидирует
   `sizeBytes` против него и отвечает читаемым `400 ProblemDetails`
@@ -1223,8 +1228,13 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
   теперь и `OwnerResolutionTests` (IDOR-покрытие сохранено), и
   `ApiHelpers` без multipart-хелперов; `JwksBearerColdCacheTests`
   (TD-36) не тронуты.
-- Gateway: body-лимит 1 MiB; роутинг- и JWT-тесты перебраны на
-  `/api/models` (маршруты `/api/files*` из перебора удалены).
+- Gateway: `ApiBodyLimitTests` (over-limit POST `/api/models` → 413
+  ProblemDetails и upstream не видит запрос; exactly-at-limit → 200;
+  over-limit публичный POST `/api/auth/login` → 413 без токена);
+  роутинг- и JWT-тесты перебраны на `/api/models` (маршруты
+  `/api/files*` из перебора удалены).
+- E2E `presigned-upload.spec.ts`: over-limit JSON create → 413 через
+  Gateway (http и https-станд) и over-limit login → 413 (без сессии).
 
 ### 28.4 Валидация (2026-11-30)
 
