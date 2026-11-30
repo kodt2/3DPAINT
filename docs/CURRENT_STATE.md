@@ -1201,15 +1201,20 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
 
 ### 28.2 Лимиты (с 5.5)
 
-- **Body-лимит API** — фиксированные **1 MiB** в Gateway и Models
-  (Kestrel `MaxRequestBodySize` = `UploadOptions.ApiBodyLimitBytes`);
-  API-запросы — маленький JSON, файл через API не ходит. В Gateway к
-  Kestrel-лимит добавлен **pre-check на Content-Length**
-  (`ApiBodyLimitMiddleware`, до YARP, только `/api/**`): 413 Kestrel
-  приходит в потоке тела и обрывает соединение — прямой клиент видит 413,
-  а edge-прокси (Caddy) перед гейтвеем превращает обрыв в 502; pre-check
-  возвращает полный 413 до проксирования. Kestrel-лимит — backstop для
-  тел без Content-Length (chunked).
+- **Body-лимит API** — фиксированные **1 MiB** в Gateway и Models;
+  API-запросы — маленький JSON, файл через API не ходит. В Gateway лимит
+  держит `ApiBodyLimitMiddleware` (до YARP, только `/api/**`): pre-check
+  на Content-Length **и drain** — middleware сначала читает и выбрасывает
+  тело (до дрейн-капа 8 MiB), затем отвечает полный 413. Зачем drain:
+  413 Kestrel приходит в потоке тела и обрывает соединение — прямой клиент
+  видит 413, а edge-прокси (Caddy) превращает обрыв в 502; кроме того,
+  оборванное соединение отравляет keep-alive-пул клиента — *следующий*
+  запрос на том же соединении падает в 502 (воспроизведено: undici, два
+  последовательных oversized-POST — второй стабильно 502, после drain
+  20/20 чистых 413). Кestrel-лимит в Gateway = дрейн-кап (8 MiB), а не
+  1 MiB: 1 MiB — уровень middleware, Kestrel — backstop для тел без
+  Content-Length (chunked) и потолок дрейна. В Models — Kestrel
+  `MaxRequestBodySize` = `UploadOptions.ApiBodyLimitBytes` (1 MiB).
 - **Лимит размера файла** — `MAX_UPLOAD_BYTES` (дефолт 100 MiB) остался
   **app-level** проверкой: `POST /api/models` (create) валидирует
   `sizeBytes` против него и отвечает читаемым `400 ProblemDetails`
@@ -1230,7 +1235,8 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
   (TD-36) не тронуты.
 - Gateway: `ApiBodyLimitTests` (over-limit POST `/api/models` → 413
   ProblemDetails и upstream не видит запрос; exactly-at-limit → 200;
-  over-limit публичный POST `/api/auth/login` → 413 без токена);
+  over-limit публичный POST `/api/auth/login` → 413 без токена; 2 MiB
+  тело — дрейн и 413; ~2 MiB + 12345 — дрейн и 413);
   роутинг- и JWT-тесты перебраны на `/api/models` (маршруты
   `/api/files*` из перебора удалены).
 - E2E `presigned-upload.spec.ts`: over-limit JSON create → 413 через
@@ -1238,17 +1244,22 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
 
 ### 28.4 Валидация (2026-11-30)
 
-- `make test` — Models 78/78, Gateway 108/108 (+3 `ApiBodyLimitTests`).
+- `make test` — Models 78/78, Gateway 110/110 (+5 `ApiBodyLimitTests`:
+  3 pre-check + 2 drain).
 - `make test-auth` — Auth 32/32.
 - `make e2e` — 43 passed, 2 skipped (2 skipped — как в 5.4; +2 новых 413);
   `make e2e-short` — 1 passed; `make e2e-https` — 45/45 (413 проходит
-  и через Caddy); `make check-prod` — PASS.
+  и через Caddy, включая повторные запросы на том же соединении);
+  `make check-prod` — PASS.
 - Frontend: lint/test/build (146 тестов, −1 файл v1-клиента),
   `gen:api` — `schema.ts` пересобран (−33 строки: `/api/files`,
   `/api/files/upload`).
 - Swagger Models (live, dev-стэк): путей `/api/files*` нет.
 
-  Промежуточная итерация: 413 через Caddy первоначально падал в 502
-  (Kestrel отвечает 413 в потоке тела и обрывает соединение); исправлено
-  `ApiBodyLimitMiddleware` (pre-check на Content-Length, до YARP) —
-  см. §28.2 и ADR 0021 §11.
+  Промежуточные итерации: (1) 413 через Caddy первоначально падал в 502
+  (Kestrel отвечает 413 в потоке тела и обрывает соединение) — исправлено
+  pre-check на Content-Length в `ApiBodyLimitMiddleware`; (2) после
+  pre-check 502 всё равно появлялся на *следующем* запросе pooled-
+  соединения (Caddy/undici переиспользуют соединение, которое гейтвей уже
+  обронил) — исправлено drain тела до 413 (см. §28.2 и ADR 0021 §11);
+  воспроизведение: 20/20 последовательных oversized-пар 413 без 502.

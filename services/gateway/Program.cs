@@ -27,6 +27,13 @@ var authAddress = builder.Configuration["Upstream:Auth"]
 // service and no longer a body limit. Same constant in Models (UploadOptions
 // .ApiBodyLimitBytes).
 const long apiBodyLimitBytes = 1L * 1024L * 1024L;
+// How much of an oversized body the gateway is willing to read and discard
+// before answering 413 (ApiBodyLimitMiddleware). The Kestrel request-body
+// limit is set to this cap, NOT to the 1 MiB guard: the guard is enforced by
+// the middleware, while Kestrel's job is to let the middleware drain the
+// body so the connection survives the 413 (an edge proxy like Caddy turns a
+// mid-body connection abort into 502 and poisons keep-alive pools).
+const long apiBodyDrainCapBytes = 8L * 1024L * 1024L;
 
 // Shared request transforms for proxied routes.
 static List<IReadOnlyDictionary<string, string>> StandardTransforms()
@@ -57,10 +64,12 @@ Log.Logger = new LoggerConfiguration()
     .CreateLogger();
 builder.Host.UseSerilog();
 
-// The gateway must not cut small JSON API requests (1 MiB body guard).
+// Kestrel body cap = the drain budget (the 1 MiB API guard itself is
+// enforced by ApiBodyLimitMiddleware, which reads the oversized body away
+// before answering 413 so the connection stays healthy for edge proxies).
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Limits.MaxRequestBodySize = apiBodyLimitBytes;
+    options.Limits.MaxRequestBodySize = apiBodyDrainCapBytes;
     // Never abort a slow but active upload: 10 bytes per second is enough for liveness.
     options.Limits.MinRequestBodyDataRate = new MinDataRate(10, TimeSpan.FromSeconds(5));
 });
@@ -355,7 +364,7 @@ app.UseMiddleware<OriginCheckMiddleware>();
 // 1 MiB limit by Content-Length before any proxying. Kestrel's MaxRequestBodySize
 // answers 413 mid-body, which an edge proxy in front of the gateway (Caddy)
 // turns into a 502; the pre-check hands the edge a complete 413 instead.
-app.UseMiddleware<ApiBodyLimitMiddleware>(apiBodyLimitBytes);
+app.UseMiddleware<ApiBodyLimitMiddleware>(apiBodyLimitBytes, apiBodyDrainCapBytes);
 
 // JWT authn for protected /api/** routes (step 5.4): after the origin check
 // (a bad Origin is a 403 even without a token) and before any proxying.
