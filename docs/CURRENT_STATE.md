@@ -1238,11 +1238,17 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
 
 ### 28.4 Валидация (2026-11-30)
 
-- `make test` — Models 78/78, Gateway 105/105 (−2: удалённые
-  `/api/files*` InlineData).
-- `make e2e` — 41 passed, 2 skipped (как в 5.4); `make e2e-https` —
-  43/43; `make check-prod` — PASS.
+- `make test` — Models 78/78, Gateway 108/108 (+3 `ApiBodyLimitTests`).
+- `make test-auth` — Auth 32/32.
+- `make e2e` — 43 passed, 2 skipped (2 skipped — как в 5.4; +2 новых 413);
+  `make e2e-short` — 1 passed; `make e2e-https` — 45/45 (413 проходит
+  и через Caddy); `make check-prod` — PASS.
 - Frontend: lint/test/build (146 тестов, −1 файл v1-клиента),
   `gen:api` — `schema.ts` пересобран (−33 строки: `/api/files`,
   `/api/files/upload`).
 - Swagger Models (live, dev-стэк): путей `/api/files*` нет.
+
+  Промежуточная итерация: 413 через Caddy первоначально падал в 502
+  (Kestrel отвечает 413 в потоке тела и обрывает соединение); исправлено
+  `ApiBodyLimitMiddleware` (pre-check на Content-Length, до YARP) —
+  см. §28.2 и ADR 0021 §11.
