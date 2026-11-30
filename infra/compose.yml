@@ -44,6 +44,18 @@ services:
       # default: the client key is always the direct socket peer.
       - KNOWN_PROXIES=${KNOWN_PROXIES:-}
       - KNOWN_NETWORKS=${KNOWN_NETWORKS:-}
+      # JWT validation (step 5.4, TD-31): a protected /api/** request needs a
+      # valid Auth-service RS256 token (cookie `jwt` or Bearer) BEFORE it
+      # reaches Models or Auth. Issuer/audience reuse the Auth values so the
+      # signing and validating sides can never drift apart. JWKS is fetched
+      # lazily — a down Auth service does not block startup or /health; such
+      # requests are a 401 (never a 500).
+      - Jwt__ClockSkewSeconds=${JWT_CLOCK_SKEW_SECONDS:-30}
+      - AuthJwks__Url=${GATEWAY_JWKS_URL:-http://auth:8080/.well-known/jwks.json}
+      - AuthJwks__Issuer=${AUTH_JWT_ISSUER:-3dpaint.auth}
+      - AuthJwks__Audience=${AUTH_JWT_AUDIENCE:-3dpaint}
+      - AuthJwks__RequireHttps=${GATEWAY_JWKS_REQUIRE_HTTPS:-false}
+      - AuthJwks__RefreshThrottleSeconds=${GATEWAY_JWKS_REFRESH_THROTTLE_SECONDS:-30}
     depends_on:
       - models
       - frontend

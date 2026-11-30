@@ -1072,3 +1072,92 @@ SPA переведена с multipart на presigned-флоу (ADR 0021 §10). M
   unit-тестов (было 131), сборка.
 - Миграции и API-контракт шагом не менялись (только клиент + E2E +
   дефолт `MODELS_PENDING_EXPIRY_HOURS`).
+
+## 27. Gateway валидирует JWT (шаг 5.4, 2026-11-29, ADR 0011 §7, ADR 0018 §18; TD-31 закрыт)
+
+Gateway теперь проверяет access-токен до проксирования — это крайний
+рубеж, сервисы (Models/Auth) продолжают валидировать токен сами
+(defense in depth). Полный контракт — ADR 0011 §7; здесь только фактическое
+состояние кода.
+
+### 27.1 Код Gateway (`services/gateway/`)
+
+- `Security/JwksKeyProvider.cs`, `Security/JwtTokenHeader.cs`,
+  `Options/AuthJwksOptions.cs`, `Options/JwtOptions.cs` — копии
+  реализации Models (без кросс-ссылки проектов): ленивая загрузка JWKS,
+  кэш по `kid`, троттлинг неизвестного `kid` (30 с), сбой JWKS — кэш не
+  сбрасывается, результат — 401, а не 500.
+- `Middleware/ProtectedApiMiddleware.cs` — явный allowlist публичных
+  `/api/**`-путей (default-protected): `/api/auth/login`,
+  `/api/auth/register`, `/api/auth/refresh`, `/api/auth/logout`,
+  `/api/config`, `/api/health`; остальное `/api/**` —
+  `AuthenticateAsync`/`ChallengeAsync` по схеме JwtBearer. Non-`/api`
+  маршруты — мимо middleware. На всех `/api/**` удаляются клиентские
+  `X-User-*` и `X-Forwarded-User`.
+- `Program.cs` — `AddJwtBearer`: cookie `jwt` (приоритет) **или**
+  `Authorization: Bearer` (явный Bearer-fallback в `OnMessageReceived` +
+  prefetch JWKS до валидации); RS256 единственный алгоритм, `kid`
+  обязателен, issuer/audience/expiry, `ClockSkew` из
+  `JWT_CLOCK_SKEW_SECONDS`. `OnChallenge` — `401` `application/problem+json`
+  (title `Unauthorized`, detail `Not authenticated`) +
+  `WWW-Authenticate: Bearer` — неотличим от сервисного 401. Отсутствие
+  `AuthJwks:Url`/issuer/audience — fail-fast при старте; недоступный
+  Auth не блокирует старт (health отвечает).
+- Порядок middleware: correlation → Serilog → rate limit →
+  `UseForwardedHeaders` → origin (CSRF) → **authn** → root-redirect →
+  Razor-редиректы → health → YARP.
+- Зависимость: `Microsoft.AspNetCore.Authentication.JwtBearer 10.0.15`
+  (тесты: `System.IdentityModel.Tokens.Jwt 8.23.0`).
+
+### 27.2 Конфигурация
+
+- `infra/compose.yml` (gateway): `AuthJwks__Url` из
+  `GATEWAY_JWKS_URL` (дефолт `http://auth:8080/.well-known/jwks.json`),
+  `AuthJwks__RequireHttps` из `GATEWAY_JWKS_REQUIRE_HTTPS` (дефолт
+  false), `AuthJwks__RefreshThrottleSeconds` из
+  `GATEWAY_JWKS_REFRESH_THROTTLE_SECONDS` (дефолт 30); issuer/audience —
+  существующие `AUTH_JWT_ISSUER`/`AUTH_JWT_AUDIENCE`, clock skew —
+  `JWT_CLOCK_SKEW_SECONDS`.
+- `infra/env/.env.example` — раздел «Gateway JWT validation (step 5.4, TD-31)».
+
+### 27.3 Тесты Gateway
+
+- `tests/JwtAuthTests.cs` (34 теста): полный перебор защищённых
+  маршрутов (включая неопубликованный `/api/auth/anything/deeper`),
+  публичные пути без токена (с Auth-заглушкой), cookie vs Bearer
+  (приоритет, «invalid cookie не падает в Bearer»), чужой ключ, `alg=none`,
+  HS256-подмена, неверные issuer/audience, истёкший токен, токен без
+  `kid`, троттлинг неизвестного `kid` (1 fetch за окно), JWKS-сбой → 401
+  (не 500) + старт без Auth, strip `X-User-*`/`X-Forwarded-User` (в т.ч.
+  на публичных путях), порядок origin→authn (чужой Origin → 403 до 401),
+  форма 401 + `WWW-Authenticate: Bearer`.
+- Существующие тесты Gateway обновлены: фабрики — `TestAuth.UseTestJwks()`
+  (`tests/TestAuth.cs`, `tests/JwksTestServer.cs`, `tests/TestTokens.cs` —
+  копии Models-хелперов), protected-маршруты в роутинг-тестах — с
+  валидным cookie (`UseValidCookie()`), мутации — с валидным Origin.
+
+### 27.4 Сопутствующие находки
+
+- **TD-36**: latent-баг Models — Bearer принимается только после
+  прогрева JWKS-кэша cookie-запросом (live-проба: `bearer-fresh=401`,
+  `cookie=200`, `bearer-after-cookie=200`). Gateway реализован с
+  Bearer-fallback; Models — поправить отдельно.
+- **TD-37**: мёртвый ключ `Upstream:Monolith` в
+  `services/gateway/appsettings.json` (после 5.0 upstream — `Models`).
+
+### 27.5 Валидация (2026-11-29)
+
+- `make test` — Models 78/78, Gateway 107/107 (было 72; +34
+  `JwtAuthTests`, обновлённые существующие).
+- `make test-auth` — 32/32 (sanity).
+- `make e2e` — 41/41; `make e2e-short` — 1/1 (5-секундные токены:
+  refresh через Gateway работает); `make e2e-https` — 43/43.
+- `make check-prod` — PASS.
+- Frontend: `gen:api:check` (схема без изменений) — OK.
+- Live-смоук через dev-Gateway (после `make up`): protected-маршрут без
+  токена — 401 problem+json + `WWW-Authenticate: Bearer`; публичные
+  `/api/config`/`/api/health`/login/register — без токена; мутация без
+  Origin — 403 (origin до authn); cookie и Bearer (включая холодный
+  JWKS-кэш — Bearer-fallback работает) — 200; garbage-токен — 401;
+  create/delete без токена — 401.
+- Migrations, OpenAPI-схемы и API-контракт шагом не менялись.
