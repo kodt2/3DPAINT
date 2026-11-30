@@ -351,6 +351,12 @@ app.UseForwardedHeaders();
 // before the reverse proxy so rejected requests never reach the Models service.
 app.UseMiddleware<OriginCheckMiddleware>();
 
+// API body guard (step 5.5, ADR 0021 §11): reject /api/** bodies over the
+// 1 MiB limit by Content-Length before any proxying. Kestrel's MaxRequestBodySize
+// answers 413 mid-body, which an edge proxy in front of the gateway (Caddy)
+// turns into a 502; the pre-check hands the edge a complete 413 instead.
+app.UseMiddleware<ApiBodyLimitMiddleware>(apiBodyLimitBytes);
+
 // JWT authn for protected /api/** routes (step 5.4): after the origin check
 // (a bad Origin is a 403 even without a token) and before any proxying.
 // No UseAuthentication() in the pipeline: the middleware authenticates
