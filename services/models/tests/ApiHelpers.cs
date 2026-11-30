@@ -8,9 +8,9 @@ namespace ThreePaint.Models.Tests;
 
 /// <summary>
 /// Request helpers mirroring the Auth test suite: a plain in-memory handler
-/// (no cookie container) so cookies are passed explicitly via the Cookie
-/// header — the Models service reads the JWT from the "jwt" cookie, not the
-/// Authorization header.
+/// (no cookie container) so the JWT is passed explicitly — via the "jwt"
+/// cookie header by default (the SPA path), or via "Authorization: Bearer"
+/// with useBearer: true (TD-36 regression tests).
 /// </summary>
 public static class ApiHelpers
 {
@@ -24,7 +24,8 @@ public static class ApiHelpers
         string url,
         object? body = null,
         string? jwtToken = null,
-        MultipartFormDataContent? multipart = null)
+        MultipartFormDataContent? multipart = null,
+        bool useBearer = false)
         where TEntryPoint : class
     {
         using var client = new HttpClient(factory.Server.CreateHandler())
@@ -45,7 +46,14 @@ public static class ApiHelpers
 
         if (jwtToken is not null)
         {
-            request.Headers.TryAddWithoutValidation("Cookie", $"jwt={jwtToken}");
+            if (useBearer)
+            {
+                request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {jwtToken}");
+            }
+            else
+            {
+                request.Headers.TryAddWithoutValidation("Cookie", $"jwt={jwtToken}");
+            }
         }
 
         return await client.SendAsync(request);

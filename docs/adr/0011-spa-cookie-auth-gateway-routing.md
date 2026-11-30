@@ -271,7 +271,8 @@ Lax покрывает большинство сценариев (кросс-с�
   `Authorization: Bearer`. Оба читаются явно в `OnMessageReceived` (в т.ч.
   Bearer-fallback): так JWKS подгружается до начала валидации — синхронный
   `IssuerSigningKeyResolver` сам JWKS не fetchит. (В Models Bearer-fallback
-  отсутствует — latent-баг, TD-36.)
+  изначально отсутствовал — latent-баг, TD-36; исправлен 2026-11-30 тем же
+  паттерном.)
 - **Параметры валидации** — те же, что у Models (ADR 0018): RS256
   единственный алгоритм, `kid` обязателен, issuer/audience/expiry,
   `ClockSkew` = `JWT_CLOCK_SKEW_SECONDS`. Ключ — по `kid` из JWKS Auth.
