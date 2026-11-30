@@ -1263,3 +1263,43 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
   соединения (Caddy/undici переиспользуют соединение, которое гейтвей уже
   обронил) — исправлено drain тела до 413 (см. §28.2 и ADR 0021 §11);
   воспроизведение: 20/20 последовательных oversized-пар 413 без 502.
+
+## 29. Дизайн-система «тёмное стекло» (шаг 3c.6, 2026-11-30, ADR 0022)
+
+Только внешний вид SPA: поведение, API, роутинг и логика не менялись.
+Полный контракт — ADR 0022; здесь фактическое состояние кода.
+
+### 29.1 Код фронтенда (`frontend/src/`)
+
+- `styles/tokens.css` — новый: единый источник дизайн-токенов (цвета
+  тёмной темы, стеклянные поверхности, текст, акцент, семантика,
+  типографика Inter/Montserrat, радиусы, тени, blur, focus-кольцо,
+  минимальный размер нажатия). Каждый текстовый цвет с задокументированным
+  контрастом ≥ 4.5:1 к фону (WCAG AA).
+- `index.css` — переписан на токены: тёмный фон, glassmorphism
+  (`backdrop-filter: blur + saturate`), hex-паттерн на `body::before`
+  (SVG data-URI, `position: fixed`, `z-index: -1`, `pointer-events: none`),
+  радиальные свечения, видимое `:focus-visible`, `prefers-reduced-motion`,
+  `min-height: 44px` при `pointer: coarse`. Инлайновые цвета в компонентах
+  не используются (исключение — ширина прогресс-бара, не цвет).
+- `main.tsx` — импорты self-hosted шрифтов `@fontsource` (Inter 400/500/600,
+  Montserrat 600/700; подмножества `latin` + `cyrillic`, `font-display:
+  swap`) и `styles/tokens.css`. Никаких внешних доменов шрифтов.
+- `index.html` — `<meta name="theme-color" content="#0b0d14">`.
+
+### 29.2 Проверки и артефакты
+
+- `e2e/design-a11y.spec.ts` — axe-core (WCAG 2.0/2.1 A+AA): ноль
+  serious/critical на login, register, library-empty, library-with-models,
+  viewer; Tab-ордер login-формы (Логин → Пароль → Войти →
+  Зарегистрироваться) и upload-панели (Выбрать файлы → file-input → Выйти);
+  проверка видимого focus-кольца.
+- `e2e/design-screenshots.spec.ts` — регенерирует 13 PNG в
+  `docs/screenshots/3c6-*.png` (1280×800 и 390×844): login, register,
+  login-error, library-empty, library-with-models, delete-confirm,
+  upload-error, viewer, register-filled (desktop+mobile по состоянию).
+- three.js/WebGL не подключаются вне вьюера: в собранном `index`-чанке
+  `grep WebGL`/`grep THREE` = 0; в `ViewerPage`-чанке — есть (ленивая
+  загрузка).
+- Бюджет размера: JS-чанки не выросли (328.08 kB / 1,012.11 kB); CSS
+  gzip 1.59 → 3.40 kB; шрифты woff2 суммарно 160 КБ (бюджет ≤ ~400 КБ).

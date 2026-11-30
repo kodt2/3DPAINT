@@ -97,6 +97,20 @@ Razor-интерфейс удалён (шаг 3d.2): корень `/` и ста�
 `/Account/**` редиректят на `/spa/` (302); неизвестные пути — 404 от
 Gateway (catch-all на Models убран).
 
+**Дизайн-система (с шага 3c.6, ADR 0022).** Тёмная тема с glassmorphism,
+self-hosted шрифты Inter/Montserrat (`@fontsource`, подмножества `latin` +
+`cyrillic`, без внешних доменов), hex-паттерн фона на `body::before`, видимый
+`:focus-visible`, тач-мишени ≥ 44 px на `pointer: coarse`. Единственный
+источник значений — **`frontend/src/styles/tokens.css`** (CSS-переменные:
+цвета, типографика, радиусы, тени, focus-кольцо); `frontend/src/index.css`
+собирает тему из этих токенов, а в компонентах цвета не пишутся.
+Чтобы поменять палитру/типографику — правьте `tokens.css` (контраст текстов
+задокументирован в комментариях, требование — ≥ 4.5:1, WCAG AA). E2E-аудит
+доступности — `frontend/e2e/design-a11y.spec.ts` (axe, WCAG 2.0/2.1 A+AA,
+Tab-ордер, focus-кольцо); референсные скриншоты темы —
+`docs/screenshots/3c6-*.png` (генерируются
+`frontend/e2e/design-screenshots.spec.ts`).
+
 **Библиотека (с шага 3c.2, ADR 0013).** SPA ходит в новый JSON-эндпоинт
 сервиса Models `/api/models` (`GET` список с `page`/`pageSize` 1..100, `GET`/{id}
 деталь с presigned-ссылками, `DELETE`/{id} — запись + S3-объекты, повторный
