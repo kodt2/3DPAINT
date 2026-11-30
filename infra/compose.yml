@@ -128,7 +128,7 @@ services:
       # background cleanup of abandoned Pending uploads.
       - PresignedUpload__UrlExpiryMinutes=${MODELS_UPLOAD_URL_EXPIRY_MINUTES:-15}
       - PresignedUpload__PendingQuota=${MODELS_PENDING_QUOTA:-20}
-      - PresignedUpload__PendingExpiryHours=${MODELS_PENDING_EXPIRY_HOURS:-24}
+      - PresignedUpload__PendingExpiryHours=${MODELS_PENDING_EXPIRY_HOURS:-6}
     depends_on:
       db:
         condition: service_started

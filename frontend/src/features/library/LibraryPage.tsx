@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { logout, meQueryKey, useMe } from '../../api/auth';
 import { deleteModel, modelsListKey, useModels, type Model } from '../../api/models';
 import { formatDate, formatSize } from '../../lib/format';
+import { hiddenModelIds } from '../upload/hidden-model-ids';
 import { modelStatusLabel } from './model-status';
 import { UploadPanel } from '../upload/UploadPanel';
 
@@ -17,6 +18,18 @@ export function LibraryPage() {
   const [page, setPage] = useState(1);
   const models = useModels(page);
   const queryClient = useQueryClient();
+
+  // Step 5.3: models the upload queue is still working on are hidden from
+  // the list — the queue row is the only widget for them (no second,
+  // flickering «Ожидание загрузки» card). The set is empty before the
+  // create step answers and again once the upload settles.
+  const hidden = useSyncExternalStore(
+    (cb) => hiddenModelIds.subscribe(cb),
+    () => hiddenModelIds.current,
+  );
+  const visibleModels = (models.data?.items ?? []).filter(
+    (model) => model.id !== undefined && !hidden.has(model.id),
+  );
 
   // Presigned URLs live for 30 minutes. An expired URL is healed by ONE
   // list refetch per page (fresh signatures); a second failure on the same
@@ -65,11 +78,13 @@ export function LibraryPage() {
         </p>
       )}
 
-      {models.data && models.data.items?.length === 0 && <p>У вас пока нет моделей.</p>}
+      {models.data && visibleModels.length === 0 && hidden.size === 0 && (
+        <p>У вас пока нет моделей.</p>
+      )}
 
-      {models.data && (models.data.items?.length ?? 0) > 0 && (
+      {visibleModels.length > 0 && (
         <ul className="library-grid">
-          {models.data.items!.map((model) => (
+          {visibleModels.map((model) => (
             <ModelCard
               key={model.id}
               model={model}

@@ -465,7 +465,7 @@ public sealed class PresignedUploadTests : IAsyncLifetime
         var key = await DbQuery.StoredObjectKeyAsync(id);
         Assert.NotNull(key);
 
-        // Upload the object, then backdate the model past the 24 h deadline
+        // Upload the object, then backdate the model past the 6 h deadline
         // (the tests substitute the deadline instead of waiting).
         Assert.Equal(HttpStatusCode.OK, await PutToS3Async(uploadUrl, GlbBytes(12)));
         await DbQuery.BackdateModelAsync(id, DateTime.UtcNow.AddHours(-25));

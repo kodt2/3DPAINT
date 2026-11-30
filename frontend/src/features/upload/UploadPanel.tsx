@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { appConfigQueryKey, getAppConfig } from '../../api/config';
 import { modelsListKey } from '../../api/models';
 import { formatSize } from '../../lib/format';
+import { hiddenModelIds } from './hidden-model-ids';
 import { UploadQueue, type UploadItem } from './upload-queue';
 
 const NO_ITEMS: readonly UploadItem[] = [];
@@ -30,11 +31,12 @@ export function UploadPanel() {
     return new UploadQueue({
       config: configQuery.data,
       concurrency: 2,
-      onSettled: (ok) => {
-        if (ok) {
-          // A new model appeared: refresh the library list.
-          void queryClient.invalidateQueries({ queryKey: modelsListKey });
-        }
+      onSettled: () => {
+        // A settled upload changes the library either way: a success adds
+        // a Ready model, a 422 leaves a Failed row, a cancel/delete removes
+        // the hidden Pending row. (Canceled rows keep the list as is, but
+        // a refetch is harmless and covers the delete edge.)
+        void queryClient.invalidateQueries({ queryKey: modelsListKey });
       },
       onSessionExpired: () => {
         // The cookie is gone: a full reload to the login screen is the
@@ -48,6 +50,16 @@ export function UploadPanel() {
     queue ? (cb) => queue.subscribe(cb) : noopSubscribe,
     () => (queue ? queue.getItems() : NO_ITEMS),
   );
+
+  // Publish the set of models the queue still works on; the library list
+  // hides those rows (the queue row is the only widget for them).
+  const hiddenIds = useSyncExternalStore(
+    queue ? (cb) => queue.subscribe(cb) : noopSubscribe,
+    () => (queue ? queue.getHiddenModelIds() : hiddenModelIds.EMPTY),
+  );
+  useEffect(() => {
+    hiddenModelIds.set(hiddenIds);
+  }, [hiddenIds]);
 
   function addFiles(files: FileList | File[]) {
     const list = Array.from(files);
@@ -141,6 +153,14 @@ function UploadItemControl({ item, queue }: { item: UploadItem; queue: UploadQue
           </button>
         </>
       )}
+      {status.state === 'preparing' && (
+        <>
+          <span className="upload-item-status">Подготовка…</span>
+          <button type="button" onClick={() => queue.cancel(item.id)}>
+            Отменить
+          </button>
+        </>
+      )}
       {status.state === 'uploading' && (
         <>
           <span className="upload-item-status">
@@ -156,6 +176,14 @@ function UploadItemControl({ item, queue }: { item: UploadItem; queue: UploadQue
           >
             <span className="upload-progress-fill" style={{ width: `${status.progress * 100}%` }} />
           </span>
+          <button type="button" onClick={() => queue.cancel(item.id)}>
+            Отменить
+          </button>
+        </>
+      )}
+      {status.state === 'checking' && (
+        <>
+          <span className="upload-item-status">Проверка…</span>
           <button type="button" onClick={() => queue.cancel(item.id)}>
             Отменить
           </button>

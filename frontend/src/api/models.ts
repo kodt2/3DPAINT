@@ -6,6 +6,9 @@ import { ApiError, problemFrom } from './auth';
 export type Model = components['schemas']['ModelDto'];
 export type ModelDetail = components['schemas']['ModelDetailDto'];
 export type ModelsPage = components['schemas']['ModelsPageDto'];
+export type CreateModelRequest = components['schemas']['CreateModelRequest'];
+export type CreateModelResponse = components['schemas']['CreateModelResponse'];
+export type CompleteModelResponse = components['schemas']['CompleteModelResponse'];
 
 /**
  * Default page size for the library; must match
@@ -38,6 +41,36 @@ export function useModels(page: number, pageSize = DEFAULT_PAGE_SIZE) {
  */
 export async function getModel(id: string): Promise<ModelDetail> {
   const { data, error, response } = await api.GET('/api/models/{id}', {
+    params: { path: { id } },
+  });
+  if (!response.ok || data === undefined) {
+    throw new ApiError(response.status, problemFrom(error));
+  }
+  return data;
+}
+
+/**
+ * POST /api/models — start a presigned upload (step 5.2, ADR 0021): the
+ * server creates the Pending model row and returns the presigned S3 PUT URL.
+ * Errors: 400 (validation), 401, 429 (pending quota exceeded).
+ */
+export async function createModel(request: CreateModelRequest): Promise<CreateModelResponse> {
+  const { data, error, response } = await api.POST('/api/models', { body: request });
+  if (!response.ok || data === undefined) {
+    throw new ApiError(response.status, problemFrom(error));
+  }
+  return data;
+}
+
+/**
+ * POST /api/models/{id}/complete — finish a presigned upload (step 5.2,
+ * ADR 0021): the server validates the S3 object (size, GLB header) and
+ * finalizes the model (TEMP: directly to Ready until step 6).
+ * Errors: 404 (unknown/foreign model), 409 (object missing — retryable),
+ * 422 (object rejected: format/size — not retryable).
+ */
+export async function completeModel(id: string): Promise<CompleteModelResponse> {
+  const { data, error, response } = await api.POST('/api/models/{id}/complete', {
     params: { path: { id } },
   });
   if (!response.ok || data === undefined) {

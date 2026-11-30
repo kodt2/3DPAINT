@@ -76,7 +76,7 @@ public sealed class ModelsAppFactory : WebApplicationFactory<Program>
                 // created_at instead of shrinking the 24 h deadline.
                 ["PresignedUpload:UrlExpiryMinutes"] = "15",
                 ["PresignedUpload:PendingQuota"] = "3",
-                ["PresignedUpload:PendingExpiryHours"] = "24",
+                ["PresignedUpload:PendingExpiryHours"] = "6",
             };
 
             if (ExtraConfig is not null)

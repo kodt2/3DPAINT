@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb, buildCorruptGlb, buildLargeGlb } from '../src/test/glbfactory';
-import { registerViaUi, uniqueLogin } from './helpers';
+import {
+  apiHeaders,
+  baseUrl,
+  minimalGlb,
+  registerViaUi,
+  uniqueLogin,
+  waitForDrawn,
+} from './helpers';
 
 // Uploading a ~22 MB file under CDP throttling is the slow part.
 test.describe.configure({ timeout: 90_000 });
@@ -16,47 +23,82 @@ async function pickFile(page: Page, name: string, buffer: Buffer) {
   });
 }
 
-/** Upload requests issued by the browser (XHR shows up as 'xhr' resource type). */
-function trackUploadRequests(page: Page): string[] {
+/**
+ * Create requests issued by the SPA (POST /api/models). The presigned flow
+ * replaces the old multipart /api/files/upload; nothing else in the app
+ * creates models.
+ */
+function trackCreateRequests(page: Page): string[] {
   const urls: string[] = [];
   page.on('request', (req) => {
-    if (req.url().includes('/api/files/upload')) {
-      urls.push(req.url());
+    const url = req.url();
+    if (req.method() === 'POST' && url.includes('/api/models') && !url.includes('/complete')) {
+      urls.push(url);
     }
   });
   return urls;
 }
 
-test.describe('SPA upload panel (step 3c.4)', () => {
-  test('uploads a valid GLB and the library shows the new model', async ({ page }) => {
+/** Creates N Pending models via the API without uploading the object. */
+async function createPendingModels(page: Page, count: number) {
+  const ids: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const create = await page.request.post(`${baseUrl}/api/models`, {
+      headers: await apiHeaders(page),
+      data: {
+        name: `pending-${i}.glb`,
+        fileName: `pending-${i}.glb`,
+        sizeBytes: minimalGlb().byteLength,
+        contentType: 'model/gltf-binary',
+      },
+    });
+    expect(create.status()).toBe(201);
+    ids.push(((await create.json()) as { id: string }).id);
+  }
+  return ids;
+}
+
+test.describe('SPA presigned upload panel (step 5.3)', () => {
+  test('uploads a valid GLB, the library shows it, and the viewer opens', async ({ page }) => {
     await registerViaUi(page, uniqueLogin('e2e_up_ok'));
     await expect(page).toHaveURL(/\/spa\/library/);
+    // The queue row also shows the file name; the library card is the
+    // ul.library-grid scope.
+    const grid = page.locator('ul.library-grid');
 
     await pickFile(page, 'upload-ok.glb', Buffer.from(buildCubeGlb()));
 
     await expect(page.getByText('Готово').first()).toBeVisible();
     // The panel invalidates the models query: the card appears without a reload.
-    await expect(page.getByText('upload-ok.glb').first()).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Открыть 3D' })).toBeVisible();
+    await expect(grid.getByText('upload-ok.glb')).toBeVisible();
+    await expect(grid.getByRole('link', { name: 'Открыть 3D' })).toBeVisible();
+
+    // The uploaded model opens in the viewer (step 5.3 acceptance flow).
+    await page.getByRole('link', { name: 'Открыть 3D' }).click();
+    await expect(page).toHaveURL(/\/spa\/models\//);
+    await waitForDrawn(page);
   });
 
   test('uploads two files and shows both in the library', async ({ page }) => {
     await registerViaUi(page, uniqueLogin('e2e_up_two'));
     await expect(page).toHaveURL(/\/spa\/library/);
+    const grid = page.locator('ul.library-grid');
 
     await pickFile(page, 'two-a.glb', Buffer.from(buildCubeGlb()));
     await pickFile(page, 'two-b.glb', Buffer.from(buildCubeGlb()));
 
-    await expect(page.getByText('two-a.glb').first()).toBeVisible();
-    await expect(page.getByText('two-b.glb').first()).toBeVisible();
+    // Both cards appear only after both models are finalized: by that time
+    // every queue row says «Готово».
+    await expect(grid.getByText('two-a.glb')).toBeVisible();
+    await expect(grid.getByText('two-b.glb')).toBeVisible();
     expect(await page.getByText('Готово').count()).toBe(2);
   });
 
-  test('rejects an oversized file locally and never sends it', async ({ page }) => {
+  test('rejects an oversized file locally and never creates a model', async ({ page }) => {
     await registerViaUi(page, uniqueLogin('e2e_up_big'));
     await expect(page).toHaveURL(/\/spa\/library/);
 
-    const requests = trackUploadRequests(page);
+    const requests = trackCreateRequests(page);
     // The e2e stand limit is 32 MiB; 40 MiB must be stopped by the client.
     const oversized = Buffer.alloc(40 * 1024 * 1024, 1);
     await pickFile(page, 'too-big.glb', oversized);
@@ -70,26 +112,45 @@ test.describe('SPA upload panel (step 3c.4)', () => {
     await registerViaUi(page, uniqueLogin('e2e_up_stl'));
     await expect(page).toHaveURL(/\/spa\/library/);
 
-    const requests = trackUploadRequests(page);
+    const requests = trackCreateRequests(page);
     await pickFile(page, 'model.stl', Buffer.from('solid e2e\nendsolid e2e\n'));
 
     await expect(page.getByText('Допускается только формат .glb.').first()).toBeVisible();
     expect(requests).toHaveLength(0);
   });
 
-  test('a corrupt GLB gets the server 400 message and no retry offer', async ({ page }) => {
+  test('a corrupt GLB gets the 422 message, no retry, and a Failed card', async ({ page }) => {
     await registerViaUi(page, uniqueLogin('e2e_up_corrupt'));
     await expect(page).toHaveURL(/\/spa\/library/);
 
     await pickFile(page, 'corrupt-upload.glb', Buffer.from(buildCorruptGlb()));
 
-    // The server's ProblemDetails detail, mapped by the panel.
+    // The server's ProblemDetails detail (422 from complete), mapped by the panel.
     await expect(
       page.getByText('Файл не является GLB: заголовок не соответствует контейнеру glTF.').first(),
     ).toBeVisible();
-    // 400 is a content error: no retry button, the library stays empty.
+    // 422 is a content error: no retry button.
     expect(await page.getByRole('button', { name: 'Повторить' }).count()).toBe(0);
-    await expect(page.getByText(LIBRARY_EMPTY)).toBeVisible();
+    // The model is Failed on the server: the card is visible with the badge.
+    const grid = page.locator('ul.library-grid');
+    await expect(grid.getByText('corrupt-upload.glb')).toBeVisible();
+    await expect(grid.getByText('Ошибка обработки')).toBeVisible();
+  });
+
+  test('the pending quota 429 shows the server limit and offers a retry', async ({ page }) => {
+    await registerViaUi(page, uniqueLogin('e2e_up_quota'));
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    // The e2e stand runs with MODELS_PENDING_QUOTA=3.
+    await createPendingModels(page, 3);
+
+    await pickFile(page, 'quota-me.glb', Buffer.from(buildCubeGlb()));
+
+    await expect(
+      page.getByText(/Слишком много незавершённых загрузок.*лимит 3/).first(),
+    ).toBeVisible();
+    // The quota is transient (delete the pendings or wait): the panel offers a retry.
+    await expect(page.getByRole('button', { name: 'Повторить' })).toBeVisible();
   });
 
   test('cancels a mid-upload and the model never appears', async ({ page }) => {
@@ -111,7 +172,13 @@ test.describe('SPA upload panel (step 3c.4)', () => {
       const big = buildLargeGlb({ vertexCount: 1_000_000, triangleCount: 800_000 });
       await pickFile(page, 'cancel-me.glb', Buffer.from(big));
 
+      // While the PUT runs, the Pending row is hidden from the library
+      // (the queue row is the only widget for it; the grid scope excludes
+      // the queue row, which also shows the file name).
+      const grid = page.locator('ul.library-grid');
       await expect(page.getByText(/Загрузка…/)).toBeVisible();
+      await expect(grid.getByText('cancel-me.glb', { exact: true })).toHaveCount(0);
+
       await page.getByRole('button', { name: 'Отменить' }).first().click();
       await expect(page.getByText('Отменено').first()).toBeVisible();
     } finally {
@@ -123,8 +190,8 @@ test.describe('SPA upload panel (step 3c.4)', () => {
       });
     }
 
-    // No trace of the cancelled upload: the library stays empty (the server
-    // never finished receiving the body, so no S3 object and no DB record).
+    // The cancel deleted the Pending row (best-effort DELETE /api/models/{id}):
+    // after a reload the library stays empty.
     await page.reload();
     await expect(page.getByText(LIBRARY_EMPTY)).toBeVisible();
     expect(await page.getByText('cancel-me.glb').count()).toBe(0);
@@ -137,7 +204,8 @@ test.describe('SPA upload panel (step 3c.4)', () => {
     await page.context().clearCookies();
     await pickFile(page, 'after-expiry.glb', Buffer.from(buildCubeGlb()));
 
-    // The 401 on the XHR redirects the whole app to /spa/login.
+    // The 401 on the create request (after the refresh fails) redirects the
+    // whole app to /spa/login.
     await expect(page).toHaveURL(/\/spa\/login/, { timeout: 15_000 });
   });
 });
