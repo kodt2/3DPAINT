@@ -366,3 +366,14 @@ docker compose -f infra/compose.yml -f infra/compose.override.yml \
 Проверяет, в частности: Draco-модель открывается по HTTPS, декодеры идут с
 origin сайта, presigned S3 — только `https://`, mixed-content/CORS-ошибок нет,
 HSTS в lan-режиме отсутствует. Plain `make e2e` (HTTP) не меняется.
+
+Внимание (TD-38): rate-limit-счётчики Gateway — in-memory (TD-25), повторный
+прогон **на том же стенде** (без `make e2e-https` заново, то есть без
+перезапуска Gateway) может попасть на 429 — перезапускайте Gateway
+(`make e2e-https` поднимает свежий стенд сама). На https-стенде лимиты
+подняты до 1000/мин, а expect-таймаут Playwright — 15 c
+(`E2E_EXPECT_TIMEOUT_MS`), чтобы редирект-цепочки через Caddy/TLS не
+упирались в дефолтные 5 c под нагрузкой хоста. Если сразу после
+`make e2e-https` повторный запуск падает с `Pool overlaps ... address
+space` — это Docker-демон ещё держит IPAM-пул удалённой сети: подождите
+несколько минут и повторите (перезапуск демона не нужен).

@@ -55,12 +55,20 @@ const chromiumArgs = caddyCaArg() ? [caddyCaArg()!] : [];
 
 const baseURL = E2E_BASE_URL;
 
+/**
+ * Expectation timeout. The default is Playwright's 5 s; the e2e-https stand
+ * (Makefile `e2e-https`, TD-38) raises it to 15 s via E2E_EXPECT_TIMEOUT_MS:
+ * the redirect chains behind Caddy/TLS can exceed 5 s under host load.
+ */
+const expectTimeoutMs = Number(process.env.E2E_EXPECT_TIMEOUT_MS ?? 5_000);
+
 export default defineConfig({
   testDir: './e2e',
   // The short-token spec needs its own stand (5-second access tokens, see
   // playwright.short.config.ts / Makefile `e2e-short`) and is excluded here.
   testIgnore: ['**/short-token.spec.ts'],
   timeout: 30_000,
+  expect: { timeout: expectTimeoutMs },
   retries: 0,
   reporter: 'list',
   use: {
