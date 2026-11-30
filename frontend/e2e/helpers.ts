@@ -111,6 +111,61 @@ export async function uploadModel(
 }
 
 /**
+ * Presigned upload whose complete is expected to fail (422, e.g. a corrupt
+ * GLB): returns the id of the model left in the Failed state.
+ */
+export async function uploadExpectingFailed(
+  page: Page,
+  fileName: string,
+  glb: ArrayBuffer | Buffer,
+): Promise<{ id: string; name: string }> {
+  const create = await page.request.post(`${baseUrl}/api/models`, {
+    headers: await apiHeaders(page),
+    data: {
+      name: fileName,
+      fileName,
+      sizeBytes: Buffer.from(glb).byteLength,
+      contentType: 'model/gltf-binary',
+    },
+  });
+  if (create.status() !== 201) {
+    throw new Error(`presigned create failed: ${create.status()} ${await create.text()}`);
+  }
+  const created = (await create.json()) as {
+    id: string;
+    uploadUrl: string;
+    headers?: Record<string, string> | null;
+  };
+  const put = await page.request.put(created.uploadUrl, {
+    data: Buffer.from(glb),
+    headers: created.headers ?? {},
+  });
+  if (put.status() !== 200) {
+    throw new Error(`presigned PUT failed: ${put.status()} ${await put.text()}`);
+  }
+  const complete = await page.request.post(`${baseUrl}/api/models/${created.id}/complete`, {
+    headers: await apiHeaders(page),
+  });
+  if (complete.status() !== 422) {
+    throw new Error(
+      `presigned complete: expected 422, got ${complete.status()} ${await complete.text()}`,
+    );
+  }
+  return { id: created.id, name: fileName };
+}
+
+/**
+ * A minimal GLB with a broken magic: the server rejects it on complete
+ * (422, the model stays Failed) and the viewer shows its parse-error
+ * state (step 3c.6 screenshots).
+ */
+export function corruptGlb(): Buffer {
+  const buf = minimalGlb();
+  buf.writeUInt32LE(0x00112233, 0);
+  return buf;
+}
+
+/**
  * The smallest GLB the backend accepts: 12-byte header + one JSON chunk
  * (an empty asset), no BIN chunk. The backend only checks extension and
  * size (thumbnails are generated on the server side). Exported for the

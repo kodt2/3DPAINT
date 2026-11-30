@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb } from '../src/test/glbfactory';
-import { minimalGlb, openViewer, registerViaUi, uniqueLogin, uploadGlbBuffer, uploadModel, waitForDrawn } from './helpers';
+import { corruptGlb, minimalGlb, openViewer, registerViaUi, uniqueLogin, uploadExpectingFailed, uploadGlbBuffer, uploadModel, waitForDrawn } from './helpers';
 
 /**
  * Design-system screenshots (step 3c.6, ADR 0022).
@@ -8,6 +8,13 @@ import { minimalGlb, openViewer, registerViaUi, uniqueLogin, uploadGlbBuffer, up
  * Regenerates the committed reference shots in docs/screenshots/ (the same
  * files a designer compares against when the theme changes). Two viewports:
  *   desktop 1280x800, mobile 390x844.
+ *
+ * Covered screens/states: login (+ error), register (+ filled), library
+ * (empty / with models / with a Failed card), upload queue (in-progress /
+ * error), viewer (ready / loading / parse error / context loss),
+ * "Модель не найдена", SPA 404. Transient states are made deterministic by
+ * holding the S3 response with a Playwright route (loading overlay, upload
+ * progress) or forced through the public WebGL lose-context API.
  *
  * The shots are deterministic for a fixed Chromium build: background,
  * glass blur and fonts are all local; the only dynamic content is user data
@@ -127,5 +134,123 @@ test.describe('design screenshots', () => {
     await openViewer(page, cube.id);
     await waitForDrawn(page);
     await shot(page, 'viewer-mobile');
+  });
+
+  test('spa 404 (desktop + mobile)', async ({ page }) => {
+    await page.setViewportSize(DESKTOP);
+    await page.goto('/spa/definitely-missing');
+    await expect(page.getByRole('heading', { name: 'Страница не найдена' })).toBeVisible();
+    await shot(page, 'spa-404-desktop');
+
+    await page.setViewportSize(MOBILE);
+    await expect(page.getByRole('heading', { name: 'Страница не найдена' })).toBeVisible();
+    await shot(page, 'spa-404-mobile');
+  });
+
+  test('model not found (viewer, unknown id)', async ({ page }) => {
+    await page.setViewportSize(DESKTOP);
+
+    const login = uniqueLogin('shot');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    await page.goto('/spa/models/00000000-0000-4000-8000-000000000000');
+    await expect(page.getByRole('heading', { name: 'Модель не найдена' })).toBeVisible();
+    await shot(page, 'model-not-found-desktop');
+  });
+
+  test('library with a Failed card + viewer parse error', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(DESKTOP);
+
+    const login = uniqueLogin('shot');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    const { name } = await uploadModel(page, 'shot-ready.glb');
+    const failed = await uploadExpectingFailed(page, 'shot-corrupt.glb', corruptGlb());
+
+    await page.reload();
+    await expect(page.getByRole('heading', { name: name })).toBeVisible();
+    await expect(page.getByText('shot-corrupt.glb')).toBeVisible();
+    await expect(page.getByText('Ошибка обработки')).toBeVisible();
+    await shot(page, 'library-failed-desktop');
+
+    await openViewer(page, failed.id);
+    await expect(page.locator('.viewer-error')).toBeVisible();
+    await shot(page, 'viewer-error-desktop');
+  });
+
+  test('viewer loading overlay (S3 response held)', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(DESKTOP);
+
+    const login = uniqueLogin('shot');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    const cube = await uploadGlbBuffer(page, 'shot-loading.glb', buildCubeGlb({ withMaterial: true }));
+
+    // Hold the S3 object response so the loading overlay stays up and the
+    // shot is deterministic.
+    await page.route('**/userdata/**', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      await route.continue();
+    });
+    await openViewer(page, cube.id);
+    await expect(page.locator('.viewer-loading')).toBeVisible();
+    await shot(page, 'viewer-loading-desktop');
+    await page.unroute('**/userdata/**');
+    await waitForDrawn(page);
+  });
+
+  test('webgl context loss overlay', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(DESKTOP);
+
+    const login = uniqueLogin('shot');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    const cube = await uploadGlbBuffer(page, 'shot-ctxloss.glb', buildCubeGlb({ withMaterial: true }));
+    await openViewer(page, cube.id);
+    await waitForDrawn(page);
+
+    // Force the loss through the standard lose-context extension; the
+    // viewer's webglcontextlost handler must show the overlay.
+    await page.evaluate(() => {
+      const canvas = document.querySelector('.viewer-canvas-wrap canvas');
+      const gl = (canvas?.getContext('webgl2') ?? canvas?.getContext('webgl')) as unknown as
+        | { getExtension: (name: string) => { loseContext: () => void } | null }
+        | null;
+      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    });
+    await expect(page.getByText('Контекст WebGL потерян.')).toBeVisible();
+    await shot(page, 'viewer-context-lost-desktop');
+  });
+
+  test('upload queue: in-progress item (PUT held)', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(DESKTOP);
+
+    const login = uniqueLogin('shot');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    // Hold the presigned PUT so the item stays in the uploading state.
+    await page.route('**/userdata/**', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      await route.continue();
+    });
+    await page.setInputFiles('input.upload-input', {
+      name: 'shot-progress.glb',
+      mimeType: 'model/gltf-binary',
+      buffer: minimalGlb(),
+    });
+    await expect(page.locator('.upload-item')).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await shot(page, 'upload-progress-desktop');
+    await page.unroute('**/userdata/**');
+    await expect(page.getByText('Готово', { exact: true })).toBeVisible();
   });
 });

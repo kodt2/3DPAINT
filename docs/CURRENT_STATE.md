@@ -1271,21 +1271,33 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
 
 ### 29.1 Код фронтенда (`frontend/src/`)
 
-- `styles/tokens.css` — новый: единый источник дизайн-токенов (цвета
-  тёмной темы, стеклянные поверхности, текст, акцент, семантика,
-  типографика Inter/Montserrat, радиусы, тени, blur, focus-кольцо,
-  минимальный размер нажатия). Каждый текстовый цвет с задокументированным
-  контрастом ≥ 4.5:1 к фону (WCAG AA).
-- `index.css` — переписан на токены: тёмный фон, glassmorphism
-  (`backdrop-filter: blur + saturate`), hex-паттерн на `body::before`
-  (SVG data-URI, `position: fixed`, `z-index: -1`, `pointer-events: none`),
-  радиальные свечения, видимое `:focus-visible`, `prefers-reduced-motion`,
-  `min-height: 44px` при `pointer: coarse`. Инлайновые цвета в компонентах
-  не используются (исключение — ширина прогресс-бара, не цвет).
+- `styles/tokens.css` — новый: единый источник дизайн-токенов. Палитра
+  (решение человека 2026-11-30): фон `--bg: #0D0D12`, primary
+  `--accent: #8A2BE2`, secondary `--accent-text: #00F0FF`; стеклянные
+  поверхности `--glass: rgba(23, 23, 31, 0.55)` + `blur(24px) saturate(1.25)`.
+  Семантические токены: `--success: #34D399` (Ready/успех),
+  `--warning: #FBBF24` (Pending/Processing), `--danger: #FB7185`
+  (Failed/ошибки). Контрасты всех текстовых цветов задокументированы в
+  комментариях и в ADR 0022 (все ≥ 4.5:1; `--accent` — только
+  крупный текст/не-текст, 3.25:1).
+- `index.css` — переписан на токены: тёмный фон, glassmorphism, hex-паттерн
+  на `body::before` (SVG data-URI, `position: fixed`, `z-index: -1`,
+  `pointer-events: none`) + два радиальных свечения (фиолетовое/голубое),
+  видимое `:focus-visible` (2 px cyan outline + glow),
+  `prefers-reduced-motion`, `min-height: 44px` (`--touch-target`) при
+  `pointer: coarse` (инлайновые текстовые ссылки — inline-исключение
+  WCAG 2.5.8). Инлайновые цвета в компонентах не используются
+  (исключение — ширина прогресс-бара, не цвет).
 - `main.tsx` — импорты self-hosted шрифтов `@fontsource` (Inter 400/500/600,
   Montserrat 600/700; подмножества `latin` + `cyrillic`, `font-display:
   swap`) и `styles/tokens.css`. Никаких внешних доменов шрифтов.
-- `index.html` — `<meta name="theme-color" content="#0b0d14">`.
+- `index.html` — `<meta name="theme-color" content="#0d0d12">`.
+- `App.tsx` — catch-all роут `*` рендерит `NotFoundPage` (раньше —
+  редирект на index); `features/notfound/NotFoundPage.tsx` — новый
+  экран «Страница не найдена» (гласс-карточка, код 404 Montserrat,
+  ссылка «На главную» → index redirect). Голый `/` — без изменений.
+- `features/viewer/ModelScene.tsx` — `BACKGROUND` `#15151d` → `#0d0d12`
+  (= `--bg`): full-bleed canvas сливается со страницей.
 
 ### 29.2 Проверки и артефакты
 
@@ -1293,13 +1305,31 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
   serious/critical на login, register, library-empty, library-with-models,
   viewer; Tab-ордер login-формы (Логин → Пароль → Войти →
   Зарегистрироваться) и upload-панели (Выбрать файлы → file-input → Выйти);
-  проверка видимого focus-кольца.
-- `e2e/design-screenshots.spec.ts` — регенерирует 13 PNG в
-  `docs/screenshots/3c6-*.png` (1280×800 и 390×844): login, register,
-  login-error, library-empty, library-with-models, delete-confirm,
-  upload-error, viewer, register-filled (desktop+mobile по состоянию).
+  видимое focus-кольцо; мобильный 390×844 (`isMobile`, coarse pointer):
+  нет горизонтального оверфлоу на login и library, все block-контролы
+  (кнопки, поля) ≥ 44 px.
+- `e2e/design-screenshots.spec.ts` — регенерирует 21 PNG в
+  `docs/screenshots/3c6-*.png` (1280×800 и 390×844): login (+ошибка),
+  register (+заполненная, mobile), library (empty / with models / with
+  Failed card), upload-очередь (ошибка с «Повторить» / в процессе — PUT
+  удержан Playwright-route), viewer (ready / loading — S3-ответ удержан /
+  parse error — битый GLB / context loss — `WEBGL_lose_context`),
+  «Модель не найдена» (неизвестный id), SPA 404 (desktop + mobile).
+  Pixel-to-pixel сравнение тестами не ведётся — референсы для человека
+  (решение человека).
 - three.js/WebGL не подключаются вне вьюера: в собранном `index`-чанке
   `grep WebGL`/`grep THREE` = 0; в `ViewerPage`-чанке — есть (ленивая
   загрузка).
-- Бюджет размера: JS-чанки не выросли (328.08 kB / 1,012.11 kB); CSS
-  gzip 1.59 → 3.40 kB; шрифты woff2 суммарно 160 КБ (бюджет ≤ ~400 КБ).
+
+### 29.3 Размер (база — tip шага 5.5, 3ba563f)
+
+| Ассет | Было | Стало | Δ |
+|---|---|---|---|
+| `index` JS | 328.08 kB / gzip 102.97 | 328.55 kB / gzip 103.13 | +0.47 kB / **+0.16 kB gzip** |
+| `ViewerPage` JS | 1,012.11 kB / gzip 272.41 | 1,012.11 kB / gzip 272.41 | 0 |
+| `glb-decoders` JS | 94.95 kB / gzip 34.87 | 94.95 kB / gzip 34.88 | ≈0 |
+| `index` CSS | 5.45 kB / gzip 1.59 | 14.18 kB / gzip 3.52 | +8.73 kB / +1.93 kB gzip |
+| Шрифты woff2 | — | 155.7 kB (10 файлов, Inter+Montserrat, latin+cyrillic) | новый ассет |
+
+Главный JS-чанк +0.16 kB gzip (без шрифтов) — в бюджете ≤ ~25 kB; шрифты
+в пределах бюджета ≤ ~400 КБ (woff2 155.7; + woff-fallback ≈ 190).

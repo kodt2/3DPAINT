@@ -5,6 +5,7 @@ import { LoginPage } from './features/auth/LoginPage';
 import { ProtectedRoute } from './features/auth/ProtectedRoute';
 import { RegisterPage } from './features/auth/RegisterPage';
 import { LibraryPage } from './features/library/LibraryPage';
+import { NotFoundPage } from './features/notfound/NotFoundPage';
 
 /**
  * Lazy chunk (step 3c.3): three.js is only bundled into this route, so the
@@ -46,8 +47,8 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      {/* Unknown SPA paths go through the index redirect. */}
-      <Route path="*" element={<Navigate to="/" replace />} />
+      {/* Unknown SPA paths: a proper 404 screen (step 3c.6, ADR 0022). */}
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
 }

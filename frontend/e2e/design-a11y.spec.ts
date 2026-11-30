@@ -157,3 +157,56 @@ test.describe('keyboard Tab order', () => {
     expect(ring?.shadow).not.toBe('none');
   });
 });
+
+/**
+ * Mobile: 390 px is the mandatory minimum width (step 3c.6). isMobile makes
+ * Playwright emulate a coarse pointer, so the `@media (pointer: coarse)`
+ * rules in index.css (min-height: var(--touch-target) = 44 px, WCAG 2.5.8)
+ * are active. Only block-level form controls (buttons, inputs) are asserted:
+ * inline text links ("Зарегистрироваться" on the login screen) fall under
+ * the WCAG 2.5.8 "inline" exception.
+ */
+test.describe('mobile 390px: no overflow, touch targets >= 44px', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  async function blockTargets(page: Page): Promise<{ label: string; height: number }[]> {
+    return page.evaluate(() =>
+      (Array.from(document.querySelectorAll('button, input')) as HTMLElement[])
+        .map((el) => {
+          const rect = el.getBoundingClientRect();
+          const label =
+            (el.getAttribute('aria-label') ?? el.textContent ?? (el as HTMLInputElement).name ?? el.tagName).trim().slice(0, 40);
+          return { label, height: rect.height, width: rect.width };
+        })
+        // Visually-hidden inputs (1px boxes behind their label-button, e.g.
+        // the file input) have no pointer target of their own; the visible
+        // labeled control is what WCAG 2.5.8 measures.
+        .filter((t) => t.width >= 2 && t.height >= 2),
+    );
+  }
+
+  async function expectTouchTargets(page: Page, label: string) {
+    const targets = await blockTargets(page);
+    expect(targets.length, `${label}: no visible form controls found`).toBeGreaterThan(0);
+    const tooSmall = targets.filter((t) => t.height < 43.5);
+    expect(tooSmall.map((t) => `${t.label}: ${t.height.toFixed(1)}px`), `${label}: targets under 44px`).toEqual([]);
+  }
+
+  test('login screen: fits 390px, controls are 44px+', async ({ page }) => {
+    await page.goto('/spa/login');
+    await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(overflow, 'horizontal overflow at 390px').toBeLessThanOrEqual(390);
+    await expectTouchTargets(page, 'login');
+  });
+
+  test('library: upload panel fits 390px, controls are 44px+', async ({ page }) => {
+    const login = uniqueLogin('a11y');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+    await expect(page.getByRole('button', { name: 'Выбрать файлы (GLB)' })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(overflow, 'horizontal overflow at 390px').toBeLessThanOrEqual(390);
+    await expectTouchTargets(page, 'library');
+  });
+});
