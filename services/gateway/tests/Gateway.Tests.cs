@@ -159,13 +159,13 @@ public sealed class GatewayTests : IDisposable
         using var factory = CreateFactory(_upstream.Url, frontend.Url);
         var client = factory.CreateClient();
 
-        var filesRequest = new HttpRequestMessage(HttpMethod.Get, "/api/files");
-        filesRequest.UseValidCookie(); // step 5.4: /api/** is protected
-        using var response = await client.SendAsync(filesRequest);
+        var apiRequest = new HttpRequestMessage(HttpMethod.Get, "/api/models");
+        apiRequest.UseValidCookie(); // step 5.4: /api/** is protected
+        using var response = await client.SendAsync(apiRequest);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("monolith-ok", await response.Content.ReadAsStringAsync());
-        Assert.Equal("/api/files", _upstream.LastRequestPath);
+        Assert.Equal("/api/models", _upstream.LastRequestPath);
         Assert.Null(frontend.LastRequestPath);
     }
 
@@ -607,12 +607,12 @@ public sealed class OriginCheckTests : IDisposable
         using var factory = CreateFactory(_upstream.Url, ("PublicOrigin", PublicOrigin));
         var client = factory.CreateClient();
 
-        var request = new HttpRequestMessage(new HttpMethod(method), "/api/files");
+        var request = new HttpRequestMessage(new HttpMethod(method), "/api/models");
         request.UseValidCookie(); // step 5.4: /api/** is protected
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("/api/files", _upstream.LastRequestPath);
+        Assert.Equal("/api/models", _upstream.LastRequestPath);
     }
 
     [Fact]

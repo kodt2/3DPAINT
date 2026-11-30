@@ -52,15 +52,15 @@ public sealed class OwnerResolutionTests : IAsyncLifetime
         var ownerToken = TestTokens.MakeRs256(_key, Kid, sub: ownerSub, login: "owner");
         var otherToken = TestTokens.MakeRs256(_key, Kid, sub: otherSub, login: "other");
 
-        // Upload as the owner: the row must be stored with owner_id = sub.
-        var uploaded = await ApiHelpers.Send(_factory, HttpMethod.Post, "/api/files/upload",
-            multipart: ApiHelpers.GlbUpload($"file-{ownerSub}.glb"), jwtToken: ownerToken);
-        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        // Upload as the owner (presigned flow — the only path since 5.5):
+        // the row must be stored with owner_id = sub.
+        var uploadedId = await ApiHelpers.PresignedUploadAsync(_factory, ownerToken,
+            ApiHelpers.GlbBytes(), fileName: $"file-{ownerSub}.glb");
 
         // The owner sees the file in /api/models.
         var ownerList = await ApiHelpers.Send(_factory, HttpMethod.Get, "/api/models", jwtToken: ownerToken);
         Assert.Equal(HttpStatusCode.OK, ownerList.StatusCode);
-        var uploadedId = (await ReadPagedItemsAsync(ownerList)).Single();
+        Assert.Equal(uploadedId, (await ReadPagedItemsAsync(ownerList)).Single());
         Assert.Equal(ownerSub, await AssertStoredOwnerAsync(uploadedId, ownerSub));
 
         // A different sub sees an empty list...

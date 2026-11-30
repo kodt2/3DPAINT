@@ -21,14 +21,12 @@ var frontendAddress = builder.Configuration["Upstream:Frontend"]
 // The Auth Service (step 4.3b): /api/auth/** and /api/me are routed to it.
 var authAddress = builder.Configuration["Upstream:Auth"]
     ?? throw new InvalidOperationException("Upstream:Auth is not configured.");
-var maxUploadBytes = builder.Configuration.GetValue("MaxUploadBytes", 100 * 1024 * 1024);
-
-// Envelope headroom (ADR 0015): the body limit applies to the whole multipart
-// body (file bytes + boundary/headers), so a file exactly at the limit must
-// still pass the gateway; the Models service's app-level check (file size vs the
-// same limit) is authoritative.
-const long bodySlack = 1L * 1024L * 1024L;
-var maxRequestBody = maxUploadBytes + bodySlack;
+// Body-level limit for /api/** (1 MiB, step 5.5, ADR 0021 §11): since the
+// upload went direct browser-to-S3 (ADR 0021) the API requests are small JSON;
+// the file size limit (MAX_UPLOAD_BYTES) is an app-level check in the Models
+// service and no longer a body limit. Same constant in Models (UploadOptions
+// .ApiBodyLimitBytes).
+const long apiBodyLimitBytes = 1L * 1024L * 1024L;
 
 // Shared request transforms for proxied routes.
 static List<IReadOnlyDictionary<string, string>> StandardTransforms()
@@ -59,10 +57,10 @@ Log.Logger = new LoggerConfiguration()
     .CreateLogger();
 builder.Host.UseSerilog();
 
-// The gateway must not cut uploads up to the configured limit (default 100 MiB).
+// The gateway must not cut small JSON API requests (1 MiB body guard).
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Limits.MaxRequestBodySize = maxRequestBody;
+    options.Limits.MaxRequestBodySize = apiBodyLimitBytes;
     // Never abort a slow but active upload: 10 bytes per second is enough for liveness.
     options.Limits.MinRequestBodyDataRate = new MinDataRate(10, TimeSpan.FromSeconds(5));
 });
@@ -86,7 +84,7 @@ builder.Services.AddHealthChecks()
 // by LegacyRazorRedirectMiddleware before routing.
 //   1. /api/auth/** -> auth (Auth Service, step 4.3b)
 //   2. /api/me      -> auth (Auth Service, step 4.3b)
-//   3. /api/**      -> models (Models service: JSON API, incl. /api/files/upload)
+//   3. /api/**      -> models (Models service: JSON API)
 //   4. /assets/**   -> frontend (hashed build assets, immutable caching)
 //   5. /spa/**      -> frontend (SPA pages, prefix stripped)
 // The Models service no longer implements /api/auth/* or /api/me (the legacy
@@ -113,7 +111,7 @@ var apiRoute = new RouteConfig
     RouteId = "api-to-models",
     ClusterId = "models",
     Order = 1,
-    MaxRequestBodySize = maxRequestBody,
+    MaxRequestBodySize = apiBodyLimitBytes,
     Match = new RouteMatch { Path = "/api/{**catch-all}" },
     Transforms = StandardTransforms(),
 };

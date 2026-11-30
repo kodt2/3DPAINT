@@ -2,10 +2,10 @@ namespace ThreePaint.Models.Options;
 
 /// <summary>
 /// Upload limits and the accepted extensions. Single source of truth: the
-/// compose variables (ADR 0015) — the Gateway reads the same limit, and both
-/// the server-side validation (FileStorageService) and the public /api/config
-/// read the same extension list from here, so the SPA and the server can
-/// never disagree.
+/// compose variables (ADR 0015) — the file size limit is validated in the
+/// presigned create (POST /api/models, ADR 0021), and both the create
+/// validation and the public /api/config read the same extension list from
+/// here, so the SPA and the server can never disagree.
 /// </summary>
 public class UploadOptions
 {
@@ -16,11 +16,13 @@ public class UploadOptions
     public const long DefaultMaxBytes = 100L * 1024L * 1024L;
 
     /// <summary>
-    /// Multipart envelope headroom (boundary, headers, form fields) so a
-    /// file exactly at the limit passes the body-level checks and is
-    /// rejected by the app-level check with a human-readable 413.
+    /// Body-level limit for the API surface (1 MiB). Since 5.5 the file
+    /// bytes no longer cross the service (direct browser-to-S3 PUT, ADR 0021),
+    /// so the API requests are small JSON and the body guard is a fixed
+    /// constant, the same value the Gateway uses. The file size limit
+    /// (MAX_UPLOAD_BYTES) is an app-level check on sizeBytes, not a body limit.
     /// </summary>
-    public const long BodySlack = 1L * 1024L * 1024L;
+    public const long ApiBodyLimitBytes = 1L * 1024L * 1024L;
 
     /// <summary>
     /// Default accepted extensions when ALLOWED_UPLOAD_EXTENSIONS is not set.

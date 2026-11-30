@@ -4,8 +4,6 @@ namespace ThreePaint.Models.Services;
 
 public interface IFileStorageService
 {
-    Task<Model> UploadFileAsync(string userId, IFormFile file, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<Model>> GetUserFilesAsync(string userId, CancellationToken cancellationToken = default);
     Task<string> GetFileUrlAsync(string objectPath, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -40,9 +38,8 @@ public interface IFileStorageService
     Task<byte[]> ReadObjectHeadAsync(string objectKey, int count, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Creates the model's preview object (placeholder SVG — the same
-    /// mechanism as the v1 upload; TEMP until Phase 6, ADR 0021 §5) and
-    /// returns its key.
+    /// Creates the model's preview object (placeholder SVG; TEMP until
+    /// Phase 6, ADR 0021 §5) and returns its key.
     /// </summary>
     Task<string> CreatePreviewForModelAsync(Model model, CancellationToken cancellationToken = default);
 
