@@ -193,21 +193,21 @@
 - [ ] Регистрация нового логина → 200; дубликат → 409.
 - [ ] Логин с верным паролем → 200 + cookie `jwt`; неверный → 401.
 - [ ] `GET /Home/Index` с cookie → 200; без → 401.
-- [ ] `POST /api/files/upload` (GLB) → 200; строка в `UserFiles`; объект в объектном хранилище.
-- [ ] `POST /api/files/upload` (плохое расширение) → 400.
-- [ ] `GET /api/files` → только свои файлы, валидные ссылки на файлы.
+- [ ] (с 5.5) Presigned-флоу: `POST /api/models` (create) → `201 {id, uploadUrl}`; `PUT uploadUrl`; `POST /api/models/{id}/complete` → `200`; строка в `Models` (`Uploaded`/`Active`), объект в объектном хранилище.
+- [ ] (с 5.5) `POST /api/models` (create) с плохим расширением → `400 ProblemDetails`; строки в БД и объекта нет.
+- [ ] `GET /api/models` → только свои модели, валидные presigned-ссылки (`thumbnailUrl`).
 - [ ] Presigned URL открывается **из браузера** (проверять с хоста, не из docker-сети!).
 - [ ] Статика (js/css) отдаётся, `.glb` — с content-type `model/gltf-binary`.
 - [ ] (по мере фаз) health-эндпоинты сервисов → 200.
 - [ ] (с шага 3a) `GET /spa/` → SPA (title `3DPAINT`); deep-link `GET /spa/любой/путь` → 200 (SPA-fallback).
 - [ ] (с шага 3a) `GET /api/health` → 200 JSON; `GET /api/me` без cookie → 401 **JSON**; с cookie → 200.
 - [ ] (с шага 3b.0) `POST /api/**` с `Origin` чужого сайта / без `Origin` → **403** `application/problem+json` (проверка на Gateway, до монолита).
-- [ ] (с шага 3b.0) `POST /api/**` с телом и `Content-Type: text/plain` (при правильном `Origin`) → **415**; `POST /api/files/upload` multipart — не 415.
+- [ ] (с шага 3b.0) `POST /api/**` с телом и `Content-Type: text/plain` (при правильном `Origin`) → **415** (с 5.5 исключений на form-эндпоинты нет — multipart удалён).
 - [ ] (с шага 3b.0) `GET /swagger/v1/swagger.json` в dev-стэке → 200; в Production-подобном → 404.
 - [ ] (с шага 3b.0) Razor-формы работают как раньше (логин/регистрация через `/Account/Auth`), т.к. Origin-проверка не трогает не-`/api` пути.
 - [ ] (с шага 3c.4) `GET /api/config` без cookie → 200 `{maxUploadBytes, allowedUploadExtensions}`.
-- [ ] (с шага 3c.4) `POST /api/files/upload` с битым `.glb` (не magic `glTF`) → `400 ProblemDetails`, записи в БД и объекта в S3 нет.
-- [ ] (с шага 3c.4) файл > `MAX_UPLOAD_BYTES` → `413` как через Gateway, так и в монолит напрямую (E2E: `e2e/library.spec.ts`, `E2E_MODELS_URL`).
+- [ ] (с 5.2) `complete` с не-GLB (не magic `glTF`) → `422 ProblemDetails`, модель `Failed` (`not_glb`), объект удалён.
+- [ ] (с 5.5) `POST /api/models` (create) с `sizeBytes` > `MAX_UPLOAD_BYTES` → `400 ProblemDetails` (`превышает лимит`) как через Gateway, так и в Models напрямую (E2E: `e2e/library.spec.ts`, `E2E_MODELS_URL`).
 - [ ] (с шага 3c.4) SPA: `/spa/library` — панель загрузки (кнопка + drag&drop), очередь, прогресс, отмена/повтор; `.stl`/пустой/больший лимит файл отклоняется **до** отправки; отмена загрузки не оставляет модели в библиотеке (`e2e/upload.spec.ts`).
 - [ ] (с шага 3c.1a) `POST /api/auth/login` 11 раз подряд от одного клиента → первые 10 доходят до монолита, 11-й → **429** `application/problem+json` + заголовок `Retry-After` (rate limit Gateway, ADR 0011 §6.2).
 - [ ] (с шага 3c.2) `GET /api/models` (JWT) → только свои модели, `pageSize=1000` → **400**; без cookie → **401**.
@@ -1161,3 +1161,105 @@ Gateway теперь проверяет access-токен до проксиро�
   JWKS-кэш — Bearer-fallback работает) — 200; garbage-токен — 401;
   create/delete без токена — 401.
 - Migrations, OpenAPI-схемы и API-контракт шагом не менялись.
+
+## 28. Удаление multipart-загрузки (шаг 5.5, 2026-11-30, ADR 0021 §11; TD-13/22/28/32 закрыты)
+
+Presigned-флоу (5.2–5.3) стал единственным путём загрузки; v1-multipart
+удалён целиком. Контракт и решения — ADR 0021 §11; здесь фактическое
+состояние кода.
+
+### 28.1 Удалено
+
+- `POST /api/files/upload` и `GET /api/files` (`UserFilesController`
+  удалён) — SPA и тесты на них не ссылались (проверено grep-аудитом до
+  удаления; E2E-спеки upload-limit перенесены на presigned, коммит 1
+  5.5).
+- `IFileStorageService.UploadFileAsync` / `GetUserFilesAsync` и
+  реализация `FileStorageService.UploadFileAsync` + `ValidateFile` /
+  `ValidateGlbFile` / `GetUniqueFileNameAsync` (GLB-magic-проверка при
+  загрузке больше не нужна: не-GLB ловится на `complete`, 422 +
+  `Failed` + удаление объекта).
+- `FormOptions`-конфигурация в Models `Program.cs` (`ValueLengthLimit`,
+  `MultipartBodyLengthLimit`, `MemoryBufferThreshold` — вместе с ней
+  закрыта TD-13: памятиной буферизации файлов больше нет по
+  построению).
+- `DocInclusionPredicate` в Models `Program.cs` — он скрывал только
+  `UserFiles.Upload` из OpenAPI (TD-22 закрыта).
+- `UploadOptions.BodySlack` (+1 MiB multipart-envelope).
+- `MaxUploadBytes` из конфига Gateway (env и `appsettings.json`).
+- Фронтенд: `upload-client.ts` + `upload-client.test.ts` (v1 multipart),
+  `buildExactSizeGlb` из `glbfactory.ts` (её смысл был в
+  multipart-envelope).
+- `services/models/tools/orphan-cleanup.py` + harness
+  `test-orphan-cleanup.sh` / `test-stand-override.yml` — одноразовый
+  legacy-инструмент 4.3c.2b (orphan-строки БД + неосновные S3-объекты
+  multipart-эры); задача выполнена и задокументирована (ADR 0018 §16),
+  сироты presigned-эры чистит `PendingModelCleanupService`.
+- E2E: `trackUploadRequests()` (multipart-специфичный request-tracking)
+  удалён, хелперы `uploadModel()`/`uploadViaUi()` — presigned-флоу
+  (create → PUT uploadUrl → complete).
+
+### 28.2 Лимиты (с 5.5)
+
+- **Body-лимит API** — фиксированные **1 MiB** в Gateway и Models;
+  API-запросы — маленький JSON, файл через API не ходит. В Gateway лимит
+  держит `ApiBodyLimitMiddleware` (до YARP, только `/api/**`): pre-check
+  на Content-Length **и drain** — middleware сначала читает и выбрасывает
+  тело (до дрейн-капа 8 MiB), затем отвечает полный 413. Зачем drain:
+  413 Kestrel приходит в потоке тела и обрывает соединение — прямой клиент
+  видит 413, а edge-прокси (Caddy) превращает обрыв в 502; кроме того,
+  оборванное соединение отравляет keep-alive-пул клиента — *следующий*
+  запрос на том же соединении падает в 502 (воспроизведено: undici, два
+  последовательных oversized-POST — второй стабильно 502, после drain
+  20/20 чистых 413). Кestrel-лимит в Gateway = дрейн-кап (8 MiB), а не
+  1 MiB: 1 MiB — уровень middleware, Kestrel — backstop для тел без
+  Content-Length (chunked) и потолок дрейна. В Models — Kestrel
+  `MaxRequestBodySize` = `UploadOptions.ApiBodyLimitBytes` (1 MiB).
+- **Лимит размера файла** — `MAX_UPLOAD_BYTES` (дефолт 100 MiB) остался
+  **app-level** проверкой: `POST /api/models` (create) валидирует
+  `sizeBytes` против него и отвечает читаемым `400 ProblemDetails`
+  (`превышает лимит`). Расхождение фактического размера с заявленным
+  ловится на `complete` (422, ADR 0021 §3).
+- `GET /api/config` продолжает отдавать `{maxUploadBytes,
+  allowedUploadExtensions}` из того же источника.
+
+### 28.3 Тесты
+
+- E2E `library.spec.ts`: over-limit — `create` с `sizeBytes =
+  maxUploadBytes + 1` → `400` (`превышает лимит`) напрямую в Models
+  (`E2E_MODELS_URL`); exactly-at-limit — `create` с `sizeBytes =
+  maxUploadBytes` через Gateway → `201` (`id` + `uploadUrl`).
+- Models: `ApiHelpers.PresignedUploadAsync` (create → PUT → complete) —
+  теперь и `OwnerResolutionTests` (IDOR-покрытие сохранено), и
+  `ApiHelpers` без multipart-хелперов; `JwksBearerColdCacheTests`
+  (TD-36) не тронуты.
+- Gateway: `ApiBodyLimitTests` (over-limit POST `/api/models` → 413
+  ProblemDetails и upstream не видит запрос; exactly-at-limit → 200;
+  over-limit публичный POST `/api/auth/login` → 413 без токена; 2 MiB
+  тело — дрейн и 413; ~2 MiB + 12345 — дрейн и 413);
+  роутинг- и JWT-тесты перебраны на `/api/models` (маршруты
+  `/api/files*` из перебора удалены).
+- E2E `presigned-upload.spec.ts`: over-limit JSON create → 413 через
+  Gateway (http и https-станд) и over-limit login → 413 (без сессии).
+
+### 28.4 Валидация (2026-11-30)
+
+- `make test` — Models 78/78, Gateway 110/110 (+5 `ApiBodyLimitTests`:
+  3 pre-check + 2 drain).
+- `make test-auth` — Auth 32/32.
+- `make e2e` — 43 passed, 2 skipped (2 skipped — как в 5.4; +2 новых 413);
+  `make e2e-short` — 1 passed; `make e2e-https` — 45/45 (413 проходит
+  и через Caddy, включая повторные запросы на том же соединении);
+  `make check-prod` — PASS.
+- Frontend: lint/test/build (146 тестов, −1 файл v1-клиента),
+  `gen:api` — `schema.ts` пересобран (−33 строки: `/api/files`,
+  `/api/files/upload`).
+- Swagger Models (live, dev-стэк): путей `/api/files*` нет.
+
+  Промежуточные итерации: (1) 413 через Caddy первоначально падал в 502
+  (Kestrel отвечает 413 в потоке тела и обрывает соединение) — исправлено
+  pre-check на Content-Length в `ApiBodyLimitMiddleware`; (2) после
+  pre-check 502 всё равно появлялся на *следующем* запросе pooled-
+  соединения (Caddy/undici переиспользуют соединение, которое гейтвей уже
+  обронил) — исправлено drain тела до 413 (см. §28.2 и ADR 0021 §11);
+  воспроизведение: 20/20 последовательных oversized-пар 413 без 502.

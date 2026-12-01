@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -18,8 +17,6 @@ public class FileStorageService : IFileStorageService
     private readonly IMinioClient _minioClient;
     private readonly MinioOptions _options;
     private readonly PresignedUploadOptions _presigned;
-    private readonly long _maxUploadBytes;
-    private readonly IReadOnlyList<string> _allowedExtensions;
     private readonly AppDbContext _context;
 
     private readonly ILogger<FileStorageService> _logger;
@@ -32,7 +29,6 @@ public class FileStorageService : IFileStorageService
     public FileStorageService(
         IMinioClient minioClient,
         IOptions<MinioOptions> options,
-        IOptions<UploadOptions> uploadOptions,
         IOptions<PresignedUploadOptions> presignedUploadOptions,
         AppDbContext appDbContext,
         IHttpClientFactory httpClientFactory,
@@ -41,145 +37,11 @@ public class FileStorageService : IFileStorageService
         _minioClient = minioClient;
         _options = options.Value;
         _presigned = presignedUploadOptions.Value;
-        _maxUploadBytes = uploadOptions.Value.MaxBytes;
-        // Single source of truth shared with the public /api/config (step 4.0):
-        // the SPA and the server validate against the same extension list.
-        _allowedExtensions = uploadOptions.Value.AllowedExtensions;
         _context = appDbContext;
         _logger = logger;
         _httpClient = httpClientFactory.CreateClient("s3");
     }
 
-    public async Task<Model> UploadFileAsync(string userId, IFormFile file, CancellationToken cancellationToken = default)
-    {
-        _logger.LogInformation(">>> [UPLOAD START] User: {UserId}, FileName: {FileName}, Size: {FileSize} bytes",
-            userId, file.FileName, file.Length);
-
-        // S3 paths already written; used to clean up orphans when the upload
-        // does not finish (client abort, thumbnail or DB failure) — an upload
-        // must not leave S3 objects without a DB record (step 3c.4).
-        string? uploadedPath = null;
-        string? uploadedThumbnailPath = null;
-
-        try
-        {
-            _logger.LogDebug("Validating file: {FileName}", file.FileName);
-            ValidateFile(file);
-
-            _logger.LogDebug("Checking if bucket '{Bucket}' exists...", _options.BucketName);
-            await EnsureBucketExistsAsync(cancellationToken);
-
-            var uniqueName = await GetUniqueFileNameAsync(userId, file.FileName, cancellationToken);
-            var fileId = Guid.NewGuid();
-            var extension = Path.GetExtension(uniqueName);
-            var storagePath = $"{userId}/{fileId}{extension}";
-
-            _logger.LogInformation(">>> [MINIO] Uploading stream to path: {StoragePath}", storagePath);
-
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            await using (var stream = file.OpenReadStream())
-            {
-                var putObjectArgs = new PutObjectArgs()
-                    .WithBucket(_options.BucketName)
-                    .WithObject(storagePath)
-                    .WithStreamData(stream)
-                    .WithObjectSize(file.Length)
-                    .WithContentType(file.ContentType ?? "application/octet-stream");
-
-                await _minioClient.PutObjectAsync(putObjectArgs, cancellationToken);
-            }
-
-            // From here the object exists in S3: any failure before the DB
-            // record is saved must delete it (see the catch blocks).
-            uploadedPath = storagePath;
-            sw.Stop();
-            _logger.LogInformation(">>> [MINIO] Upload finished in {ElapsedMs}ms. Path: {StoragePath}", sw.ElapsedMilliseconds, storagePath);
-
-            _logger.LogInformation(">>> [THUMBNAIL] Creating thumbnail for {FileId}...", fileId);
-            var thumbnailPath = await CreateAndUploadThumbnailAsync(userId, fileId, uniqueName, cancellationToken);
-            _logger.LogDebug("Thumbnail uploaded to: {ThumbnailPath}", thumbnailPath);
-            uploadedThumbnailPath = thumbnailPath;
-
-            // TEMP (until Phase 6): v1 uploads are created directly as
-            // Ready without any processing pipeline — no events, no
-            // Uploaded/Processing states (ADR 0021, §5). The multipart
-            // upload (kept until the presigned flow, steps 5.2/5.3) is
-            // atomic: the bytes are already final in storage.
-            var now = DateTime.UtcNow;
-            var model = new Model
-            {
-                id = fileId,
-                owner_id = userId,
-                name = uniqueName,
-                status = ThreePaint.Models.Domain.ModelStatus.Ready,
-                original_object_key = storagePath,
-                glb_object_key = storagePath,
-                preview_object_key = thumbnailPath,
-                original_file_name = uniqueName,
-                content_type = string.IsNullOrWhiteSpace(file.ContentType)
-                    ? "application/octet-stream"
-                    : file.ContentType,
-                size_bytes = file.Length,
-                created_at = now,
-                updated_at = now
-            };
-
-            _logger.LogDebug("Saving metadata to Database for file {FileId}...", fileId);
-            _context.Models.Add(model);
-            await _context.SaveChangesAsync(cancellationToken);
-
-            _logger.LogInformation(">>> [UPLOAD COMPLETE] Successfully saved file {FileId} for user {UserId}", fileId, userId);
-            return model;
-        }
-        catch (OperationCanceledException)
-        {
-            _logger.LogWarning(">>> [UPLOAD CANCELLED] User {UserId} cancelled the upload or connection was closed.", userId);
-            await CleanupOrphanObjectsAsync(uploadedPath, uploadedThumbnailPath);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, ">>> [UPLOAD ERROR] Failed to upload file for user {UserId}. Error: {Message}", userId, ex.Message);
-            await CleanupOrphanObjectsAsync(uploadedPath, uploadedThumbnailPath);
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Best-effort deletion of S3 objects written by an upload that did not
-    /// finish (no DB record). Runs only when at least one object was
-    /// written; a failed delete is logged, not thrown.
-    /// </summary>
-    private async Task CleanupOrphanObjectsAsync(string? objectPath, string? thumbnailPath)
-    {
-        foreach (var path in new[] { objectPath, thumbnailPath })
-        {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                continue;
-            }
-
-            try
-            {
-                await _minioClient.RemoveObjectAsync(
-                    new RemoveObjectArgs().WithBucket(_options.BucketName).WithObject(path),
-                    CancellationToken.None);
-                _logger.LogInformation(">>> [CLEANUP] Removed orphan S3 object: {Path}", path);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, ">>> [CLEANUP] Failed to remove orphan S3 object: {Path}", path);
-            }
-        }
-    }
-
-    public async Task<IReadOnlyList<Model>> GetUserFilesAsync(string userId, CancellationToken cancellationToken = default)
-    {
-        return await _context.Models
-            .Where(x => x.owner_id == userId)
-            .OrderByDescending(x => x.created_at)
-            .ToListAsync(cancellationToken);
-    }
 
     public async Task<string> GetFileUrlAsync(string objectPath, CancellationToken cancellationToken = default)
     {
@@ -368,87 +230,6 @@ public class FileStorageService : IFileStorageService
         return _presignClient;
     }
 
-    private void ValidateFile(IFormFile file)
-    {
-        if (file.Length <= 0)
-        {
-            throw new InvalidOperationException("Файл пустой.");
-        }
-
-        // Single limit shared with the Gateway (MAX_UPLOAD_BYTES, ADR 0015);
-        // 413 with a human-readable message (files far above the limit die
-        // earlier, at the body level, with a bare server response).
-        if (file.Length > _maxUploadBytes)
-        {
-            throw new FileSizeLimitExceededException(_maxUploadBytes);
-        }
-
-        var extension = Path.GetExtension(file.FileName);
-        if (string.IsNullOrWhiteSpace(extension)
-            || !_allowedExtensions.Any(e => string.Equals(e, extension, StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new InvalidOperationException(
-                $"Поддерживаются только файлы: {string.Join(", ", _allowedExtensions)}.");
-        }
-
-        // The extension whitelist is not enough: a renamed corrupt file would
-        // pollute the library and break the viewer. GLB containers carry a
-        // self-describing header — verify it.
-        if (string.Equals(extension, ".glb", StringComparison.OrdinalIgnoreCase))
-        {
-            ValidateGlbFile(file);
-        }
-    }
-
-    private static void ValidateGlbFile(IFormFile file)
-    {
-        if (file.Length < 12)
-        {
-            throw new InvalidGlbFileException("Файл повреждён: GLB-файл слишком мал, чтобы содержать заголовок.");
-        }
-
-        Span<byte> header = stackalloc byte[12];
-        using var stream = file.OpenReadStream();
-        var read = 0;
-        while (read < 12)
-        {
-            var n = stream.Read(header[read..]);
-            if (n == 0)
-            {
-                break;
-            }
-
-            read += n;
-        }
-
-        if (read < 12)
-        {
-            throw new InvalidGlbFileException("Файл повреждён: GLB-файл слишком мал, чтобы содержать заголовок.");
-        }
-
-        if (header[0] != 'g' || header[1] != 'l' || header[2] != 'T' || header[3] != 'F')
-        {
-            throw new InvalidGlbFileException("Файл не является GLB: заголовок не соответствует контейнеру glTF.");
-        }
-
-        var version = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(4, 4));
-        if (version != 2)
-        {
-            throw new InvalidGlbFileException($"Файл не является GLB: версия glTF {version} не поддерживается.");
-        }
-
-        var totalLength = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(8, 4));
-        if (totalLength < 12)
-        {
-            throw new InvalidGlbFileException("Файл повреждён: длина в заголовке GLB некорректна.");
-        }
-
-        if (totalLength > file.Length)
-        {
-            throw new InvalidGlbFileException("Файл повреждён: длина в заголовке GLB больше размера файла.");
-        }
-    }
-
     private async Task EnsureBucketExistsAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation(">>> [DEBUG] Checking bucket name: '{Bucket}'", _options.BucketName);
@@ -473,21 +254,6 @@ public class FileStorageService : IFileStorageService
                 _logger.LogInformation("Bucket '{Bucket}' was created concurrently; continuing.", _options.BucketName);
             }
         }
-    }
-
-    private async Task<string> GetUniqueFileNameAsync(string userId, string originalName, CancellationToken cancellationToken)
-    {
-        var baseName = Path.GetFileNameWithoutExtension(originalName);
-        var extension = Path.GetExtension(originalName);
-        var candidate = Path.GetFileName(originalName);
-        var suffix = 1;
-
-        while (await _context.Models.AnyAsync(x => x.owner_id == userId && x.original_file_name == candidate, cancellationToken))
-        {
-            candidate = $"{baseName} ({suffix++}){extension}";
-        }
-
-        return candidate;
     }
 
     private async Task<string> CreateAndUploadThumbnailAsync(string userId, Guid fileId, string fileName, CancellationToken cancellationToken)

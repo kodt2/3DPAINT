@@ -1,4 +1,4 @@
-# ADR 0021: presigned-загрузка напрямую в S3 и механизм ограничения размера (шаги 5.2–5.3)
+# ADR 0021: presigned-загрузка напрямую в S3 и механизм ограничения размера (шаги 5.2–5.5)
 
 - **Статус:** принято (2026-11-29, шаг 5.2)
 
@@ -205,9 +205,61 @@ SPA больше не использует multipart-эндпоинт. Пайп�
   cleanup.
 
 Multipart-эндпоинт `POST /api/files/upload` и `upload-client.ts`
-**оставлены** (золотое правило: удаление — отдельный шаг после
-подтверждения); SPA их не вызывает. План удаления — в отчёте по шагу
-5.3.
+оставались в коде, но не вызывались (золотое правило: удаление —
+отдельный шаг после подтверждения; план — в отчёте по шагу 5.3).
+Удалены в шаге 5.5 (раздел 11).
+
+### 11. Удаление multipart-загрузки (шаг 5.5, 2026-11-30)
+
+По подтверждению человека v1-multipart удалён целиком (ветка
+`step/5-5-remove-multipart`). Порядок: сначала перенос E2E на
+presigned-контракт (зелёный сьют при живом legacy-эндпоинте), потом
+удаление кода — система рабочая на каждом коммите.
+
+Удалено (состав — `docs/CURRENT_STATE.md` §28.1):
+
+* `POST /api/files/upload` и `GET /api/files` (`UserFilesController`);
+  `GET /api/files` не использовался ни SPA, ни тестами (аудит до
+  удаления).
+* `IFileStorageService.UploadFileAsync`/`GetUserFilesAsync`,
+  `FileStorageService.UploadFileAsync` + `ValidateFile`/
+  `ValidateGlbFile`/`GetUniqueFileNameAsync`. GLB-magic-проверка при
+  загрузке больше не нужна: не-GLB ловится на `complete` (раздел 4 —
+  422 + `Failed` + удаление объекта).
+* `FormOptions` в Models (TD-13 закрыта: файловой буферизации нет по
+  построению), `DocInclusionPredicate` (скрывал только
+  `UserFiles.Upload` — TD-22 закрыта), `UploadOptions.BodySlack`,
+  `MaxUploadBytes` из конфига Gateway.
+* `upload-client.ts`/`upload-client.test.ts` и `buildExactSizeGlb`
+  (смысл — multipart-envelope), E2E-хелперы переписаны на presigned.
+* `orphan-cleanup.py` + harness — одноразовый legacy-инструмент
+  4.3c.2b (orphan-строки + неосновные S3-объекты multipart-эры); сироты
+  presigned-эры чистит `PendingModelCleanupService` (раздел 3).
+
+Лимиты после 5.5:
+
+* **Body-лимит API** — фиксированные 1 MiB в Gateway (`ApiBodyLimitMiddleware`,
+  до YARP) и Models (Kestrel, `UploadOptions.ApiBodyLimitBytes`): API-запросы —
+  маленький JSON, файл через API не ходит, multipart-envelope не существует.
+  В Gateway лимит дублируется **pre-check на Content-Length + drain**: Kestrel
+  отвечает 413 в потоке тела и обрывает соединение, что прямой клиент видит как
+  413, а edge-прокси перед гейтвеем (Caddy) — как 502; кроме того, оборванное
+  соединение отравляет keep-alive-пул клиента — следующий запрос на том же
+  соединении падает в 502 (воспроизведено: undici, два последовательных
+  oversized-POST — второй стабильно 502). Поэтому middleware сначала
+  **читает и выбрасывает** тело (до дрейн-капа 8 MiB), а затем отвечает 413:
+  полностью прочитанное тело оставляет соединение живым, Caddy и браузеры
+  получают полный 413 на здоровом соединении. Kestrel-лимит в Gateway
+  при этом равен дрейн-капу (8 MiB), а не 1 MiB: 1 MiB — уровень middleware,
+  Kestrel — backstop для тел без Content-Length (chunked) и для дрейна.
+* **Лимит размера файла** — `MAX_UPLOAD_BYTES` остаётся **app-level**
+  проверкой `sizeBytes` на create (читаемый `400 ProblemDetails`);
+  фактическое расхождение — `complete` (раздел 3, 422). `GET
+  /api/config` отдаёт тот же лимит и расшитения.
+* Покрытие ошибок сохранено: over-limit — 400 на create (E2E, напрямую
+  в Models и через Gateway), exactly-at-limit — 201 (через Gateway),
+  size-mismatch и не-GLB — 422 + `Failed` + удаление объекта (интеграции
+  Models + E2E `presigned-upload.spec.ts`).
 
 ## Тесты
 
@@ -259,10 +311,10 @@ Multipart-эндпоинт `POST /api/files/upload` и `upload-client.ts`
   прокси снят.
 - Контракт API аддитивный; `schema.ts` перегенерирован.
 - С шага 5.3 SPA использует только presigned-флоу; v1-multipart-эндпоинт
-  и `upload-client.ts` остаются в коде, но не вызываются (удаление —
-  отдельный шаг после подтверждения, план — в отчёте 5.3).
-- `size_bytes` теперь фактический для presigned-загрузок (TD-32 закрыт
-  для нового потока; остаток v1-кода — до его удаления).
+  и `upload-client.ts` удалены в шаге 5.5 (раздел 11) — presigned
+  единственный путь загрузки.
+- `size_bytes` теперь фактический для всех загрузок (TD-32 закрыт
+  полностью; legacy-источник размера `IFormFile` удалён в 5.5).
 - Появилось фоновое обслуживание (cleanup-воркер) — первый
   `IHostedService` в Models.
 - TD-34: остаточный риск объёма хранилища между PUT и complete.

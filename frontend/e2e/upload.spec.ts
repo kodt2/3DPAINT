@@ -25,8 +25,8 @@ async function pickFile(page: Page, name: string, buffer: Buffer) {
 
 /**
  * Create requests issued by the SPA (POST /api/models). The presigned flow
- * replaces the old multipart /api/files/upload; nothing else in the app
- * creates models.
+ * is the only model-creation path (the legacy multipart /api/files/upload
+ * was removed in step 5.5); nothing else in the app creates models.
  */
 function trackCreateRequests(page: Page): string[] {
   const urls: string[] = [];

@@ -336,8 +336,6 @@ public sealed class JwtAuthTests : IDisposable
     [InlineData("GET", "/api/models/11111111-1111-1111-1111-111111111111")]
     [InlineData("DELETE", "/api/models/11111111-1111-1111-1111-111111111111")]
     [InlineData("POST", "/api/models/11111111-1111-1111-1111-111111111111/complete")]
-    [InlineData("GET", "/api/files")]
-    [InlineData("POST", "/api/files/upload")]
     [InlineData("GET", "/api/me")]
     [InlineData("GET", "/api/auth/anything/deeper")]
     public async Task Every_non_public_api_route_requires_a_token(string method, string path)

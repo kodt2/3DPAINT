@@ -27,10 +27,12 @@ if (string.IsNullOrWhiteSpace(connectionString))
     throw new InvalidOperationException("DefaultConnection is not configured.");
 }
 
-// Single upload limit (ADR 0015): the same MAX_UPLOAD_BYTES variable the
-// Gateway reads, so both edges reject the same sizes. Body-level limits get
-// a small slack for the multipart envelope; the exact file limit is
-// enforced in FileStorageService with a readable 413.
+// File size limit (ADR 0015, ADR 0021 §11): MAX_UPLOAD_BYTES is an
+// APP-LEVEL limit on the file size declared in the presigned create
+// (POST /api/models validates sizeBytes against it with a readable 400).
+// Since 5.5 the file bytes never cross the service (the browser PUTs them
+// straight to S3), so the body-level limit is a fixed 1 MiB guard for the
+// small JSON API requests — same value as the Gateway.
 var maxUploadBytes = builder.Configuration.GetValue("MaxUploadBytes", UploadOptions.DefaultMaxBytes);
 if (maxUploadBytes <= 0)
 {
@@ -39,7 +41,7 @@ if (maxUploadBytes <= 0)
 
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Limits.MaxRequestBodySize = maxUploadBytes + UploadOptions.BodySlack;
+    options.Limits.MaxRequestBodySize = UploadOptions.ApiBodyLimitBytes;
 });
 
 // Accepted upload extensions (step 4.0): a single source of truth shared by
@@ -127,12 +129,6 @@ if (!string.IsNullOrWhiteSpace(publicS3Endpoint))
 {
     builder.Services.Configure<MinioOptions>(options => options.PublicEndpoint = publicS3Endpoint);
 }
-builder.Services.Configure<FormOptions>(options =>
-{
-    options.ValueLengthLimit = int.MaxValue;
-    options.MultipartBodyLengthLimit = maxUploadBytes + UploadOptions.BodySlack;
-    options.MemoryBufferThreshold = int.MaxValue;
-});
 builder.Services.AddSingleton<IMinioClient>(sp =>
 {
     var minio = ReadMinioOptions(sp.GetRequiredService<IConfiguration>());
@@ -168,16 +164,6 @@ builder.Services.AddSwaggerGen(options =>
         Description = "JSON API of the Models service (the former monolith, ADR 0019) consumed by the SPA (frontend/).",
     });
     options.DocumentFilter<ApiOnlyDocumentFilter>();
-    // Swashbuckle 7.x cannot model [FromForm] IFormFile parameters; the upload
-    // contract is added to the document manually in a later phase (TECH_DEBT).
-    options.DocInclusionPredicate((_, apiDescription) =>
-    {
-        if (apiDescription.ActionDescriptor is not ControllerActionDescriptor action)
-        {
-            return true;
-        }
-        return !(action.ControllerName == "UserFiles" && action.ActionName == "Upload");
-    });
 });
 
 // Single JWT scheme (step 4.3c.1, ADR 0018 §15): RS256 tokens from the

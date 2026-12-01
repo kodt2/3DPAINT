@@ -2,9 +2,9 @@ import { expect, test } from '@playwright/test';
 import { apiHeaders, baseUrl, minimalGlb, registerViaUi, uniqueLogin } from './helpers';
 
 /**
- * Step 5.2 (ADR 0021): the new direct-to-S3 upload flow, end to end through
- * the Gateway. The SPA still uses the legacy multipart endpoint until step
- * 5.3, so this spec drives the API the way the future SPA will:
+ * Step 5.2 (ADR 0021): the direct-to-S3 upload flow, end to end through
+ * the Gateway. The SPA drives this same flow (step 5.3); this spec keeps
+ * exercising the API contract directly, in particular the CORS requirement
  *
  *   1. POST /api/models            -> 201 {id, uploadUrl, expiresAt}
  *   2. PUT  <uploadUrl> (browser)  -> the presigned URL must be usable from
@@ -283,5 +283,44 @@ test.describe('presigned upload API (step 5.2, ADR 0021)', () => {
 
     const complete = await page.request.post(`${baseUrl}/api/models/missing/complete`);
     expect(complete.status()).toBe(403);
+  });
+});
+
+/**
+ * Step 5.5 (ADR 0021 §11): with the multipart path gone, the Gateway must
+ * not accept file-sized request bodies at all. The API surface is small
+ * JSON, so the body guard is a fixed 1 MiB: oversized JSON is a 413 at the
+ * Gateway, before it reaches any service. (The unit tests cover the
+ * YARP route-level guard for /api/**; here real Kestrel is in the loop, so
+ * the auth route's global limit is exercised too.)
+ */
+test.describe('API body guard, 1 MiB (step 5.5, ADR 0021 §11)', () => {
+  test('an oversized JSON create request is 413 at the Gateway', async ({ page }) => {
+    await registerViaUi(page, uniqueLogin('e2e_body_limit'));
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    // The create DTO has no field that legitimately reaches megabytes; the
+    // name is the only string, so it carries the oversized body.
+    const response = await page.request.post(`${baseUrl}/api/models`, {
+      headers: await apiHeaders(page),
+      data: {
+        name: 'a'.repeat(2 * 1024 * 1024),
+        fileName: 'big.glb',
+        sizeBytes: 12,
+        contentType: 'model/gltf-binary',
+      },
+    });
+    expect(response.status()).toBe(413);
+  });
+
+  test('an oversized JSON login request is 413 as well (no session needed)', async ({
+    page,
+  }) => {
+    // The body limit applies before authentication: no session is required.
+    const login = await page.request.post(`${baseUrl}/api/auth/login`, {
+      headers: await apiHeaders(page),
+      data: { login: 'a'.repeat(2 * 1024 * 1024), password: 'password-123' },
+    });
+    expect(login.status()).toBe(413);
   });
 });

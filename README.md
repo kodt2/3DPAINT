@@ -135,14 +135,16 @@ NN%» → «Проверка…» → «Готово»/ошибка; «Отме�
 create, значения — из публичного `GET /api/config` (не хардкод); сервер
 повторно проверяет на create (400) и на complete (422: не GLB, размер
 больше заявленного/лимитного — модель `Failed`, объект удалён).
-Лимит размера — одна переменная `MAX_UPLOAD_BYTES` (дефолт 100 MiB),
-читаемая и Gateway, и сервисом Models: превышение — `413` на любом из
-краёв (у Models — читаемый `File too large`) либо 400/422 по presigned-
-флоу. Отмена после create сразу удаляет Pending-запись (best-effort
+Лимит размера файла — `MAX_UPLOAD_BYTES` (дефолт 100 MiB): Models
+проверяет его на create (`400 ProblemDetails`) и на complete (фактический
+размер объекта > лимита — `422`, модель `Failed`, объект удалён); файл
+не проходит через сервисы (браузер кладёт его в S3 напрямую), поэтому это
+**не** body-лимит — тела API-запросов ограничены фиксированными 1 МБ как
+в Gateway, так и в Models (ADR 0021 §11, с шага 5.5). Отмена после
+create сразу удаляет Pending-запись (best-effort
 `DELETE /api/models/{id}`); Pending-строка скрыта из списка библиотеки,
-пока идёт загрузка. V1-multipart-эндпоинт `POST /api/files/upload`
-временно остаётся в Models (SPA его не вызывает; удаление — отдельный
-шаг). Список форматов SPA пока только GLB (вьюер понимает только GLB,
+пока идёт загрузка. (V1-multipart-эндпоинт `POST /api/files/upload`
+удалён в шаге 5.5.) Список форматов SPA пока только GLB (вьюер понимает только GLB,
 ADR 0014) — расширение списка делается осознанно, вместе с поддержкой
 вьюера/обработки.
 
@@ -279,7 +281,7 @@ Swagger UI и включён dev-профиль OpenAPI):
 | `ASPNETCORE_ENVIRONMENT` | `Production` | OpenAPI `/swagger` → `404`, без dev-диагностики |
 | `PUBLIC_ORIGIN` | `https://<домен>` (тот же, под которым открыт сайт) | CSRF-проверка мутаций `/api/**` в Gateway (ADR 0011 §6); по умолчанию (`пусто`) разрешён только `http://localhost:{WEB_PORT}` — из браузера по домену мутации получат `403` |
 | `S3_CORS_ORIGINS` | тот же origin, что в `PUBLIC_ORIGIN` | браузерные загрузки/скачивания через presigned URL (раздел «Публичный S3») |
-| `MAX_UPLOAD_BYTES` | байты (дефолт `104857600` = 100 MiB) | единый лимит загрузки: Gateway (Kestrel + YARP) и сервис Models (body-лимиты + приложение, `413 ProblemDetails`) читают одну и ту же переменную (ADR 0015); значение отдаётся SPA в `GET /api/config` |
+| `MAX_UPLOAD_BYTES` | байты (дефолт `104857600` = 100 MiB) | лимит **размера файла** в presigned-загрузке: Models проверяет `sizeBytes` на create (`400`) и фактический размер объекта на complete (`422`); с шага 5.5 это не body-лимит — тела API ограничены фиксированными 1 МБ в Gateway и Models (ADR 0021 §11); значение отдаётся SPA в `GET /api/config` |
 | `WEB_PORT` | публичный порт Gateway (обычно `80` за TLS-прокси) | дефолтный origin и порты compose |
 | `KNOWN_PROXIES` | адрес reverse-прокси перед Gateway (IP, или CIDR в `KNOWN_NETWORKS`) | rate limiting входа: `X-Forwarded-For` доверяется только от него (ADR 0011 §6.2); без этого все пользователи делят один бакет по IP прокси |
 | секреты (`DB_PASSWORD`, `AUTH_DB_PASSWORD`, `MINIO_ROOT_PASSWORD`) | настоящие, не dev-значения из `.env.example` | — |
