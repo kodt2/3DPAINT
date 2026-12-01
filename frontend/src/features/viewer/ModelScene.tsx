@@ -20,7 +20,9 @@ import { disposeSceneObject } from './scene-dispose';
  *   leak test can assert the count does not grow across visits.
  */
 
-const BACKGROUND = new THREE.Color('#15151d');
+// Same color as --bg / --viewer-bg (tokens.css, ADR 0022): the canvas blends
+// into the page instead of showing a rectangular "stage".
+const BACKGROUND = new THREE.Color('#0d0d12');
 
 interface ModelSceneProps {
   object: THREE.Object3D;

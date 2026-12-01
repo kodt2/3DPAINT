@@ -97,6 +97,30 @@ Razor-интерфейс удалён (шаг 3d.2): корень `/` и ста�
 `/Account/**` редиректят на `/spa/` (302); неизвестные пути — 404 от
 Gateway (catch-all на Models убран).
 
+**Дизайн-система (с шага 3c.6, ADR 0022).** Тёмная glassmorphism-тема
+(фон `#0D0D12`, primary `#8A2BE2`, secondary `#00F0FF`, blur панелей 24 px,
+без переключателя темы), self-hosted шрифты Inter/Montserrat
+(`@fontsource`, подмножества `latin` + `cyrillic`, `font-display: swap`,
+без внешних доменов), hex-паттерн фона на `body::before`, видимый
+`:focus-visible`, тач-мишени ≥ 44 px на `pointer: coarse` (проверка на
+мобильном 390 px в e2e). Единственный источник значений —
+**`frontend/src/styles/tokens.css`** (CSS-переменные: палитра с
+задокументированным контрастом WCAG AA, включая семантические
+`--success`/`--warning`/`--danger`, типографика, радиусы, тени, blur,
+focus-кольцо); `frontend/src/index.css` собирает тему из этих токенов, а в
+компонентах цвета не пишутся. Чтобы поменять палитру/типографику — правьте
+`tokens.css`. E2E-аудит доступности — `frontend/e2e/design-a11y.spec.ts`
+(axe, WCAG 2.0/2.1 A+AA, Tab-ордер, focus-кольцо, мобильные тач-мишени);
+референсные скриншоты темы и состояний (login/register/library/upload/
+viewer/ошибки/«Модель не найдена»/SPA 404, 1280×800 и 390×844) —
+`docs/screenshots/3c6-*.png` (генерируются
+`frontend/e2e/design-screenshots.spec.ts`).
+
+**SPA 404 (с шага 3c.6, ADR 0022).** Незаписанная SPA-ссылка больше не
+тихо редиректит на index: catch-all роут рендерит экран «Страница не
+найдена» (гласс-карточка, код 404, ссылка «На главную»). Голый `/`
+по-прежнему идёт через IndexRedirect (login/library по сессии).
+
 **Библиотека (с шага 3c.2, ADR 0013).** SPA ходит в новый JSON-эндпоинт
 сервиса Models `/api/models` (`GET` список с `page`/`pageSize` 1..100, `GET`/{id}
 деталь с presigned-ссылками, `DELETE`/{id} — запись + S3-объекты, повторный

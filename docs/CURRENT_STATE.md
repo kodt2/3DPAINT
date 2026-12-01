@@ -1263,3 +1263,87 @@ Presigned-флоу (5.2–5.3) стал единственным путём за
   соединения (Caddy/undici переиспользуют соединение, которое гейтвей уже
   обронил) — исправлено drain тела до 413 (см. §28.2 и ADR 0021 §11);
   воспроизведение: 20/20 последовательных oversized-пар 413 без 502.
+
+## 29. Дизайн-система «тёмное стекло» (шаг 3c.6, 2026-11-30, ADR 0022)
+
+Только внешний вид SPA: поведение, API, роутинг и логика не менялись.
+Полный контракт — ADR 0022; здесь фактическое состояние кода.
+
+### 29.1 Код фронтенда (`frontend/src/`)
+
+- `styles/tokens.css` — новый: единый источник дизайн-токенов. Палитра
+  (решение человека 2026-11-30): фон `--bg: #0D0D12`, primary
+  `--accent: #8A2BE2`, secondary `--accent-text: #00F0FF`; стеклянные
+  поверхности `--glass: rgba(23, 23, 31, 0.55)` + `blur(24px) saturate(1.25)`.
+  Семантические токены: `--success: #34D399` (Ready/успех),
+  `--warning: #FBBF24` (Pending/Processing), `--danger: #FB7185`
+  (Failed/ошибки). Контрасты всех текстовых цветов задокументированы в
+  комментариях и в ADR 0022 (все ≥ 4.5:1; `--accent` — только
+  крупный текст/не-текст, 3.25:1).
+- `index.css` — переписан на токены: тёмный фон, glassmorphism, hex-паттерн
+  на `body::before` (SVG data-URI, `position: fixed`, `z-index: -1`,
+  `pointer-events: none`) + два радиальных свечения (фиолетовое/голубое),
+  видимое `:focus-visible` (2 px cyan outline + glow),
+  `prefers-reduced-motion`, `min-height: 44px` (`--touch-target`) при
+  `pointer: coarse` (инлайновые текстовые ссылки — inline-исключение
+  WCAG 2.5.8). Инлайновые цвета в компонентах не используются
+  (исключение — ширина прогресс-бара, не цвет).
+- `main.tsx` — импорты self-hosted шрифтов `@fontsource` (Inter 400/500/600,
+  Montserrat 600/700; подмножества `latin` + `cyrillic`, `font-display:
+  swap`) и `styles/tokens.css`. Никаких внешних доменов шрифтов.
+- `index.html` — `<meta name="theme-color" content="#0d0d12">`.
+- `App.tsx` — catch-all роут `*` рендерит `NotFoundPage` (раньше —
+  редирект на index); `features/notfound/NotFoundPage.tsx` — новый
+  экран «Страница не найдена» (гласс-карточка, код 404 Montserrat,
+  ссылка «На главную» → index redirect). Голый `/` — без изменений.
+- `features/viewer/ModelScene.tsx` — `BACKGROUND` `#15151d` → `#0d0d12`
+  (= `--bg`): full-bleed canvas сливается со страницей.
+
+### 29.2 Проверки и артефакты
+
+- `e2e/design-a11y.spec.ts` — axe-core (WCAG 2.0/2.1 A+AA): ноль
+  serious/critical на login, register, library-empty, library-with-models,
+  viewer; Tab-ордер login-формы (Логин → Пароль → Войти →
+  Зарегистрироваться) и upload-панели (Выбрать файлы → file-input → Выйти);
+  видимое focus-кольцо; мобильный 390×844 (`isMobile`, coarse pointer):
+  нет горизонтального оверфлоу на login и library, все block-контролы
+  (кнопки, поля) ≥ 44 px.
+- `e2e/design-screenshots.spec.ts` — регенерирует 21 PNG в
+  `docs/screenshots/3c6-*.png` (1280×800 и 390×844): login (+ошибка),
+  register (+заполненная, mobile), library (empty / with models / with
+  Failed card), upload-очередь (ошибка с «Повторить» / в процессе — PUT
+  удержан Playwright-route), viewer (ready / loading — S3-ответ удержан /
+  parse error — битый GLB / context loss — `WEBGL_lose_context`),
+  «Модель не найдена» (неизвестный id), SPA 404 (desktop + mobile).
+  Pixel-to-pixel сравнение тестами не ведётся — референсы для человека
+  (решение человека).
+- three.js/WebGL не подключаются вне вьюера: в собранном `index`-чанке
+  `grep WebGL`/`grep THREE` = 0; в `ViewerPage`-чанке — есть (ленивая
+  загрузка).
+
+### 29.3 Размер (база — tip шага 5.5, 3ba563f)
+
+| Ассет | Было | Стало | Δ |
+|---|---|---|---|
+| `index` JS | 328.08 kB / gzip 102.97 | 328.55 kB / gzip 103.13 | +0.47 kB / **+0.16 kB gzip** |
+| `ViewerPage` JS | 1,012.11 kB / gzip 272.41 | 1,012.11 kB / gzip 272.41 | 0 |
+| `glb-decoders` JS | 94.95 kB / gzip 34.87 | 94.95 kB / gzip 34.88 | ≈0 |
+| `index` CSS | 5.45 kB / gzip 1.59 | 14.18 kB / gzip 3.52 | +8.73 kB / +1.93 kB gzip |
+| Шрифты woff2 | — | 155.7 kB (10 файлов, Inter+Montserrat, latin+cyrillic) | новый ассет |
+
+Главный JS-чанк +0.16 kB gzip (без шрифтов) — в бюджете ≤ ~25 kB; шрифты
+в пределах бюджета ≤ ~400 КБ (woff2 155.7; + woff-fallback ≈ 190).
+
+### 29.4 Примечание: rate-limit refresh на https-стенде (TD-38)
+
+Расширенный сат (65 тестов против 45) на https-стенде стабильно
+превышал дефолтный refresh-лимит 30/мин (TD-25, per client IP): каждый
+свежий контекст вызывает `/api/me` → 401 → `/api/auth/refresh`, и за
+прогон ~30 с лимит упирается (в одном прогоне зафиксировано 136
+refresh-429) — `session.spec` (ждёт ровно 401) падал. В `Makefile`
+(`COMPOSE_E2E_HTTPS`) перенесён уже утверждённый в TD-38 оверхайд
+`RATE_LIMIT_REQUESTS_PER_MINUTE=1000 RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000`
+— содержательно идентичный ветке `step/5-4b-td38-e2e-flake`, поэтому
+merge обеих веток в любом порядке сходится без конфликтов. Второй ханк
+TD-38 (15 с expect-timeout) сюда не переносился: expect-таймаутов на
+3c.6 не наблюдалось.
