@@ -365,6 +365,10 @@ FodyWeavers.xsd
 #Enviroment
 .env
 
+# Разведочный каталог 3c.7a: извлечённый legacy UI, стенд, скрипты съёмки
+# (не коммитить; см. docs/design/LEGACY_UI.md §1)
+.tmp/
+
 # Database dumps and backups — never commit (AGENTS.md §2.7, шаг 4.3c.2a):
 # pg_dump -Fc файлы, SQL-дампы и каталог локальных бэкапов.
 *.dump
