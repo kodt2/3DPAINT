@@ -87,6 +87,12 @@ E2E_HTTPS_MODELS_PORT ?= 18083
 # Origins are localhost only (no 127.0.0.1): in lan mode Caddy's internal
 # cert covers the SNI host MAIN_HOST, so a browser on 127.0.0.1 would fail
 # the TLS handshake.
+# TD-38: the in-memory rate-limit counters (TD-25) survive across runs on
+# the same stand; a second run on the shared stand would get 429s. The
+# https stand raises both limits to 1000/min (the suite does far fewer
+# auth POSTs than that), so back-to-back runs stay green. (The comment
+# must stay OUTSIDE the backslash chain below: a "#" line inside it would
+# swallow the continuation and truncate the variable.)
 COMPOSE_E2E_HTTPS := \
     BIND_ADDR=127.0.0.1 \
     HTTP_PORT=18082 HTTPS_PORT=$(E2E_HTTPS_PORT) S3_HTTPS_PORT=$(E2E_S3_HTTPS_PORT) \
@@ -97,7 +103,8 @@ COMPOSE_E2E_HTTPS := \
     WEB_PORT=18091 S3_PUBLIC_PORT=19001 S3_FILER_PORT=18899 \
     WEB_DEV_PORT=18100 AUTH_DEV_PORT=18101 \
     E2E_MODELS_PORT=$(E2E_HTTPS_MODELS_PORT) \
-    RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
+    RATE_LIMIT_REQUESTS_PER_MINUTE=1000 RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
+    MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
     APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_CADDY_IP=172.30.0.10 \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
