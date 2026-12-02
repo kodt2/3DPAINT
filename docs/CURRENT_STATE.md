@@ -1086,7 +1086,9 @@ Gateway теперь проверяет access-токен до проксиро�
   `Options/AuthJwksOptions.cs`, `Options/JwtOptions.cs` — копии
   реализации Models (без кросс-ссылки проектов): ленивая загрузка JWKS,
   кэш по `kid`, троттлинг неизвестного `kid` (30 с), сбой JWKS — кэш не
-  сбрасывается, результат — 401, а не 500.
+  сбрасывается, результат — 401, а не 500; single-flight fetch —
+  конкурентные cold-cache-запросы ждут один in-flight fetch и получают
+  его реальный результат (TD-39).
 - `Middleware/ProtectedApiMiddleware.cs` — явный allowlist публичных
   `/api/**`-путей (default-protected): `/api/auth/login`,
   `/api/auth/register`, `/api/auth/refresh`, `/api/auth/logout`,
@@ -1131,6 +1133,10 @@ Gateway теперь проверяет access-токен до проксиро�
   (не 500) + старт без Auth, strip `X-User-*`/`X-Forwarded-User` (в т.ч.
   на публичных путях), порядок origin→authn (чужой Origin → 403 до 401),
   форма 401 + `WWW-Authenticate: Bearer`.
+- `tests/JwksConcurrentColdCacheTests.cs` (TD-39): 8 параллельных
+  запросов на холодный JWKS-кэш при искусственно замедленном (1.5 с) fetch
+  → все 200, ровно 1 fetch (до фикса waiting-запросы детерминированно
+  получали ложный 401 после 1-с lock-wait).
 - Существующие тесты Gateway обновлены: фабрики — `TestAuth.UseTestJwks()`
   (`tests/TestAuth.cs`, `tests/JwksTestServer.cs`, `tests/TestTokens.cs` —
   копии Models-хелперов), protected-маршруты в роутинг-тестах — с
@@ -1138,6 +1144,16 @@ Gateway теперь проверяет access-токен до проксиро�
 
 ### 27.4 Сопутствующие находки
 
+- **TD-39** (исправлен 2026-12-02): ложные 401 при конкурентном первом
+  JWKS-fetch (продолжение TD-36; флейк e2e-https на свежем стенде):
+  `_fetchLock.Wait(1s)` в `EnsureLoadedAsync` (одинаковый код Models и
+  Gateway) отдавал `Throttled` → 401 каждому конкурентному вызывающему,
+  пока первый fetch (холодный DNS + нагруженный хост) длился дольше 1 с.
+  Single-flight: первый вызывающий стартует fetch, остальные ждут ту же
+  task и получают реальный результат; fetch не привязан к отмене чужого
+  запроса (предел — HttpClient-таймаут 5 с; таймаут → `FetchFailed` →
+  401, не 500); троттлинг неизвестного `kid` сохранён. Регрессия —
+  `tests/JwksConcurrentColdCacheTests.cs` (Models и Gateway).
 - **TD-36** (исправлен 2026-11-30): latent-баг Models — Bearer принимался
   только после прогрева JWKS-кэша cookie-запросом (live-проба:
   `bearer-fresh=401`, `cookie=200`, `bearer-after-cookie=200`).
