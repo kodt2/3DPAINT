@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3DPAINT — сравнение старого и нового дизайна (3c.7a)</title>
+<!--
+  Локальный инструмент сравнения: ВСЕ ресурсы — файлы репозитория,
+  внешних запросов нет. Открывать через file:// или любой локальный сервер:
+    docs/design/compare.html
+  Старые скриншоты: docs/screenshots/legacy/ (снимки с раненого legacy-стенда).
+  Новые скриншоты: docs/screenshots/3c6-*.png (дизайн 3c.6).
+-->
+<style>
+  :root {
+    --bg: #0d0d12;
+    --panel: rgba(255, 255, 255, 0.04);
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #f1f4ff;
+    --muted: #9ca4bc;
+    --accent: #8a2be2;
+    --cyan: #00f0ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(55% 60% at 5% 5%, rgba(138, 43, 226, 0.18), transparent 70%),
+      radial-gradient(60% 70% at 95% 95%, rgba(0, 240, 255, 0.12), transparent 74%),
+      var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    padding: 24px 28px 8px;
+    max-width: 1700px;
+    margin: 0 auto;
+  }
+  header h1 { margin: 0 0 6px; font-size: 22px; }
+  header p { margin: 4px 0; color: var(--muted); font-size: 14px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 4px; }
+  .toc a {
+    color: var(--cyan);
+    text-decoration: none;
+    font-size: 13px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 10px;
+    background: var(--panel);
+  }
+  .toc a:hover { border-color: var(--cyan); }
+  main { max-width: 1700px; margin: 0 auto; padding: 16px 28px 60px; }
+  section {
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--panel);
+    padding: 18px 20px 22px;
+    margin-bottom: 26px;
+  }
+  section h2 { margin: 0 0 4px; font-size: 18px; }
+  section .note { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  .widths { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 22px; }
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .pair.single { grid-template-columns: 1fr; }
+  figure { margin: 0; min-width: 0; }
+  figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #000;
+  }
+  figcaption {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--muted);
+    padding: 5px 2px;
+  }
+  .tag {
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    font-size: 11px;
+    border-radius: 6px;
+    padding: 1px 8px;
+    align-self: center;
+  }
+  .tag.old { background: rgba(138, 43, 226, 0.22); color: #d9b8ff; }
+  .tag.new { background: rgba(0, 240, 255, 0.14); color: var(--cyan); }
+  .tag.none { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
+  .no-new {
+    display: grid;
+    place-items: center;
+    min-height: 120px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 12px;
+  }
+  footer {
+    max-width: 1700px;
+    margin: 0 auto;
+    padding: 0 28px 40px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  @media (max-width: 900px) {
+    .widths { grid-template-columns: 1fr; }
+    .pair { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Старый (Razor) vs новый (SPA 3c.6) — сравнение экранов</h1>
+  <p>Шаг 3c.7a: разведка и спецификация. Старые кадры — живой legacy-стенд (тег <code>pre-razor-removal</code>),
+  новые — скриншоты дизайна 3c.6. Ширина пары: <b>1280×800</b> (desktop) и <b>390×844</b> (mobile).</p>
+  <p>Формат: слева <span class="tag old">OLD</span> — старый дизайн, справа <span class="tag new">NEW</span> — новый.
+  «Нет в новом» — экран/состояние, которого в SPA нет (см. <code>DISCREPANCIES.md</code>).</p>
+  <nav class="toc" aria-label="Экраны">
+    <a href="#s-login">Вход</a>
+    <a href="#s-login-error">Вход: ошибка</a>
+    <a href="#s-register">Регистрация</a>
+    <a href="#s-register-success">Регистрация: успех</a>
+    <a href="#s-lib-empty">Библиотека: пусто</a>
+    <a href="#s-lib-cards">Библиотека: карточки</a>
+    <a href="#s-lib-3d">Библиотека: 3D-карточки</a>
+    <a href="#s-upload">Загрузка</a>
+    <a href="#s-upload-error">Загрузка: ошибка</a>
+    <a href="#s-sidebar">Sidebar: свёрнут</a>
+    <a href="#s-new-only">Только в новом</a>
+  </nav>
+</header>
+<main>
+
+  <section id="s-login">
+    <h2>1. Вход</h2>
+    <p class="note">Старый: split 60/40, 3D-модель на фоне (реагирует на форму), hero-текст, табы в карточке.
+    Новый: одна карточка по центру, без 3D.</p>
+    <div class="widths">
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-auth-login-1280.png" alt="Старый экран входа, 1280">
+            <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-login-desktop.png" alt="Новый экран входа, 1280">
+            <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-auth-login-390.png" alt="Старый экран входа, 390">
+            <figcaption><span class="tag old">OLD</span><span>390×844</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-login-mobile.png" alt="Новый экран входа, 390">
+            <figcaption><span class="tag new">NEW</span><span>390×844</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-login-error">
+    <h2>2. Вход: ошибка</h2>
+    <p class="note">Старый: <code>#statusMessage.error</code> под кнопкой. Новый: <code>role=alert</code> в форме.</p>
+    <div class="pair">
+      <figure>
+        <img src="../screenshots/legacy/legacy-auth-login-error-1280.png" alt="Старая ошибка входа">
+        <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c6-login-error-desktop.png" alt="Новая ошибка входа">
+        <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="s-register">
+    <h2>3. Регистрация</h2>
+    <p class="note">Старый: тап «Регистрация» на том же экране (flip-анимация), 3D-модель «красится» по мере заполнения.
+    Новый: отдельная страница <code>/register</code>.</p>
+    <div class="widths">
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-auth-register-empty-1280.png" alt="Старая регистрация, пустая форма">
+            <figcaption><span class="tag old">OLD</span><span>1280×800 (форма пустая)</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-register-desktop.png" alt="Новая регистрация">
+            <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-auth-register-progress-390.png" alt="Старая регистрация, 3 из 4 полей">
+            <figcaption><span class="tag old">OLD</span><span>390×844 (3/4 полей)</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-register-filled-mobile.png" alt="Новая регистрация, заполненная">
+            <figcaption><span class="tag new">NEW</span><span>390×844 (заполнено)</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-register-success">
+    <h2>4. Регистрация: успех</h2>
+    <p class="note">Старый: статус «Регистрация успешна!», форма прячется, таб возвращается на «Вход».
+    В новом SPA успех регистрации ведёт на <code>/library</code> (отдельного success-состояния нет — поведение новое).</p>
+    <div class="pair single">
+      <figure>
+        <img src="../screenshots/legacy/legacy-auth-registered-success-1280.png" alt="Старый успех регистрации">
+        <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="s-lib-empty">
+    <h2>5. Библиотека: пусто</h2>
+    <p class="note">Старый: просто пустая сетка (empty-state не было). Новый: «У вас пока нет моделей.»</p>
+    <div class="widths">
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-library-empty-1280.png" alt="Старая пустая библиотека">
+            <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-library-empty-desktop.png" alt="Новая пустая библиотека">
+            <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-library-empty-390.png" alt="Старая пустая библиотека, mobile">
+            <figcaption><span class="tag old">OLD</span><span>390×844</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-library-empty-mobile.png" alt="Новая пустая библиотека, mobile">
+            <figcaption><span class="tag new">NEW</span><span>390×844</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-lib-cards">
+    <h2>6. Библиотека: карточки моделей</h2>
+    <p class="note">Старый: sidebar + topbar, карточки с SVG-превью, бейджи, «Открыть».
+    Новый: шапка + сетка карточек с placeholder/статусами/удалением (превью — заглушки до Фазы 6).</p>
+    <div class="widths">
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-library-cards-1280.png" alt="Старые карточки">
+            <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-library-with-models-desktop.png" alt="Новые карточки">
+            <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-library-cards-390.png" alt="Старые карточки, mobile">
+            <figcaption><span class="tag old">OLD</span><span>390×844</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-library-with-models-mobile.png" alt="Новые карточки, mobile">
+            <figcaption><span class="tag new">NEW</span><span>390×844</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-lib-3d">
+    <h2>7. Библиотека: 3D в карточках (legacy)</h2>
+    <p class="note">Только в старом: карточки без SVG-превью получали живые 3D-сцены (IntersectionObserver).
+    На нормальных данных backend всегда даёт превью, поэтому путь почти мёртв — перенос не рекомендуется (DISCREPANCIES #12).</p>
+    <div class="pair single">
+      <figure>
+        <img src="../screenshots/legacy/legacy-library-cards-3d-1280.png" alt="3D-сцены в карточках, legacy">
+        <figcaption><span class="tag old">OLD</span><span>1280×800 (2 живых canvas)</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="s-upload">
+    <h2>8. Загрузка файлов</h2>
+    <p class="note">Старый: bottom-drawer с dashed drop-zone, drag&drop, pipeline «Загрузка → Анализ геометрии → Генерация превью».
+    Новый: панель с очередью, прогресс-барами, отменой/повтором (drag&drop уже есть в коде, стиль — новый).</p>
+    <div class="widths">
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-upload-drawer-1280.png" alt="Старый upload-drawer">
+            <figcaption><span class="tag old">OLD</span><span>1280×800 (drawer открыт)</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/legacy/legacy-upload-pipeline-1280.png" alt="Старый pipeline">
+            <figcaption><span class="tag old">OLD</span><span>1280×800 (pipeline: Загрузка)</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/3c6-upload-progress-desktop.png" alt="Новая загрузка, прогресс">
+            <figcaption><span class="tag new">NEW</span><span>1280×800 (прогресс)</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/legacy/legacy-upload-drawer-390.png" alt="Старый upload-drawer, mobile">
+            <figcaption><span class="tag old">OLD</span><span>390×844 (drawer)</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-upload-error">
+    <h2>9. Загрузка: ошибка</h2>
+    <p class="note">Старый: «⚠️ Недопустимый формат…» в validation-list. Новый: статус-строка ошибки + «Повторить».</p>
+    <div class="widths">
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-upload-error-1280.png" alt="Старая ошибка загрузки">
+            <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-upload-error-desktop.png" alt="Новая ошибка загрузки">
+            <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair">
+          <figure>
+            <img src="../screenshots/legacy/legacy-upload-error-390.png" alt="Старая ошибка загрузки, mobile">
+            <figcaption><span class="tag old">OLD</span><span>390×844</span></figcaption>
+          </figure>
+          <figure>
+            <img src="../screenshots/3c6-library-failed-desktop.png" alt="Новая карточка с ошибкой обработки">
+            <figcaption><span class="tag new">NEW</span><span>1280×800 (карточка «Ошибка обработки»)</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-sidebar">
+    <h2>10. Sidebar: свёрнутый режим</h2>
+    <p class="note">Только в старом: 320px → 92px, .35s. Перенос — с заменой хакa <code>font-size: 0</code>
+    на корректное скрытие (DISCREPANCIES #24).</p>
+    <div class="pair single">
+      <figure>
+        <img src="../screenshots/legacy/legacy-sidebar-collapsed-1280.png" alt="Свёрнутый sidebar, legacy">
+        <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="s-new-only">
+    <h2>11. Экраны только в новом SPA</h2>
+    <p class="note">В старом Razor UI не существовали — перенос не требуется, приведены для полноты.</p>
+    <div class="widths">
+      <div class="pair">
+        <figure>
+          <img src="../screenshots/3c6-spa-404-desktop.png" alt="SPA 404">
+          <figcaption><span class="tag new">NEW</span><span>SPA 404 (1280)</span></figcaption>
+        </figure>
+        <figure>
+          <img src="../screenshots/3c6-viewer-desktop.png" alt="Viewer">
+          <figcaption><span class="tag new">NEW</span><span>Viewer 3D (принят, не трогаем)</span></figcaption>
+        </figure>
+      </div>
+      <div class="pair">
+        <figure>
+          <img src="../screenshots/3c6-delete-confirm-desktop.png" alt="Подтверждение удаления">
+          <figcaption><span class="tag new">NEW</span><span>Удаление: подтверждение (1280)</span></figcaption>
+        </figure>
+        <figure>
+          <img src="../screenshots/3c6-spa-404-mobile.png" alt="SPA 404 mobile">
+          <figcaption><span class="tag new">NEW</span><span>SPA 404 (390)</span></figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+</main>
+<footer>
+  3c.7a · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
+  новое: <code>docs/screenshots/3c6-*.png</code>. Расхождения — <code>DISCREPANCIES.md</code>,
+  план переноса — <code>PORT_PLAN.md</code>, полный инвентарь — <code>LEGACY_UI.md</code>.
+</footer>
+</body>
+</html>
