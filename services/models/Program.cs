@@ -204,10 +204,27 @@ builder.Services.AddAuthentication(options =>
     {
         OnMessageReceived = async context =>
         {
-            if (context.Request.Cookies.TryGetValue(JwtCookieName, out var token)
-                && !string.IsNullOrWhiteSpace(token))
+            // The cookie wins over Authorization: Bearer — the same
+            // precedence as the Gateway (5.4), so the edge and the service
+            // cannot disagree about which token a request carries. The
+            // Bearer fallback is read here (not left to the framework's
+            // post-event default) because the JWKS prefetch below needs the
+            // token before validation starts; without it, a Bearer request
+            // arriving at a cold JWKS cache (right after a restart) got a
+            // false 401 (IDX10500) until some cookie request warmed the
+            // cache (TD-36).
+            if (context.Request.Cookies.TryGetValue(JwtCookieName, out var cookieToken)
+                && !string.IsNullOrWhiteSpace(cookieToken))
             {
-                context.Token = token;
+                context.Token = cookieToken;
+            }
+            else if (string.IsNullOrWhiteSpace(context.Token))
+            {
+                var authorization = context.Request.Headers.Authorization.ToString();
+                if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Token = authorization["Bearer ".Length..].Trim();
+                }
             }
 
             if (string.IsNullOrWhiteSpace(context.Token))

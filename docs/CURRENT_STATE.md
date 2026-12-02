@@ -1138,10 +1138,12 @@ Gateway теперь проверяет access-токен до проксиро�
 
 ### 27.4 Сопутствующие находки
 
-- **TD-36**: latent-баг Models — Bearer принимается только после
-  прогрева JWKS-кэша cookie-запросом (live-проба: `bearer-fresh=401`,
-  `cookie=200`, `bearer-after-cookie=200`). Gateway реализован с
-  Bearer-fallback; Models — поправить отдельно.
+- **TD-36** (исправлен 2026-11-30): latent-баг Models — Bearer принимался
+  только после прогрева JWKS-кэша cookie-запросом (live-проба:
+  `bearer-fresh=401`, `cookie=200`, `bearer-after-cookie=200`).
+  `OnMessageReceived` теперь читает Bearer-fallback явно (cookie —
+  приоритет), как в Gateway; регрессионный тест —
+  `services/models/tests/JwksBearerColdCacheTests.cs`.
 - **TD-37**: мёртвый ключ `Upstream:Monolith` в
   `services/gateway/appsettings.json` (после 5.0 upstream — `Models`).
 

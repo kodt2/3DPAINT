@@ -770,11 +770,12 @@ ADR 0011 §7). Для Auth-контракта существенное:
   (без кросс-ссылки проектов, AGENTS.md §5). JWKS-клиент теперь живёт в
   двух сервисах (Gateway + Models); при появлении третьего потребителя
   вынести общий клиент в `ThreePaint.Contracts`/отдельный пакет.
-- **Найден latent-баг Models (TD-36, live-проверено)**: `OnMessageReceived`
-  Models читает только cookie; Bearer-токен при холодном JWKS-кэше даёт
-  401 (проба: `bearer-fresh=401`, `cookie=200`, `bearer-after-cookie=200`).
-  Gateway реализован с явным Bearer-fallback — по нему же должно
-  исправляться Models (вне 5.4).
+- **Найден latent-баг Models (TD-36, live-проверено; исправлен 2026-11-30)**:
+  `OnMessageReceived` Models читал только cookie; Bearer-токен при холодном
+  JWKS-кэше давал 401 (проба: `bearer-fresh=401`, `cookie=200`,
+  `bearer-after-cookie=200`). Исправлено по образцу Gateway: явный
+  Bearer-fallback перед префетчем JWKS (cookie — приоритет) + регрессионный
+  тест `JwksBearerColdCacheTests` (падает 401 без фикса).
 - **`/.well-known/jwks.json` на Gateway не добавлен**: клиенты ходят за
   ключами только в Auth; Gateway — валидатор, не источник ключей.
 - **Форма 401 Gateway** совпадает с сервисной (`application/problem+json`,
