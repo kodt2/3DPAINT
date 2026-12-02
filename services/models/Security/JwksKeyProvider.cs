@@ -15,8 +15,8 @@ public enum JwksLoadResult
     Found,
 
     /// <summary>
-    /// The key is unknown and no fetch happened (throttled, or another
-    /// request is fetching). The caller should fail authentication.
+    /// The key is unknown and no fetch happened (throttled, or a fetch just
+    /// completed without the key). The caller should fail authentication.
     /// </summary>
     Throttled,
 
@@ -40,6 +40,11 @@ public enum JwksLoadResult
 /// - A failed fetch keeps the previous cache and degrades to 401 on the
 ///   protected endpoints (never 500); the warning is logged at most once
 ///   per throttle window.
+/// - Single-flight fetch: while one fetch is in flight, every other
+///   concurrent caller awaits that same fetch and gets its real outcome.
+///   The fetch is bounded by the HttpClient timeout (<see cref="FetchTimeout"/>),
+///   not by a per-caller lock wait, so a slow first fetch (cold DNS, cold
+///   CPU, a loaded host) cannot turn valid tokens into false 401s (TD-39).
 /// </summary>
 public sealed class JwksKeyProvider
 {
@@ -48,10 +53,11 @@ public sealed class JwksKeyProvider
     private readonly AuthJwksOptions _options;
     private readonly ILogger<JwksKeyProvider> _logger;
     private readonly HttpClient _http;
-    private readonly SemaphoreSlim _fetchLock = new(1, 1);
+    private readonly object _inflightLock = new();
 
     private Dictionary<string, RsaSecurityKey> _keys = new(StringComparer.Ordinal);
     private DateTime _lastAttemptUtc = DateTime.MinValue;
+    private Task<FetchOutcome>? _inflight;
 
     public JwksKeyProvider(AuthJwksOptions options, ILogger<JwksKeyProvider> logger)
     {
@@ -82,7 +88,9 @@ public sealed class JwksKeyProvider
     /// Makes sure <paramref name="kid"/> is in the cache, fetching the JWKS
     /// document when it is unknown (throttled). Never throws: every failure
     /// mode maps to a <see cref="JwksLoadResult"/> so the caller turns it
-    /// into a clean 401.
+    /// into a clean 401. The <paramref name="cancellationToken"/> cancels
+    /// only this caller's wait; the shared fetch itself runs on its own
+    /// lifetime (bounded by <see cref="FetchTimeout"/>).
     /// </summary>
     public async Task<JwksLoadResult> EnsureLoadedAsync(string kid, CancellationToken cancellationToken = default)
     {
@@ -96,26 +104,53 @@ public sealed class JwksKeyProvider
             return JwksLoadResult.Found;
         }
 
-        // One fetch at a time; a concurrent fetch in progress is reported as
-        // Throttled (it will refresh the cache; the next request wins).
-        if (!_fetchLock.Wait(TimeSpan.FromSeconds(1), cancellationToken))
-        {
-            return TryGet(kid, out _) ? JwksLoadResult.Found : JwksLoadResult.Throttled;
-        }
+        // Single flight: one in-flight fetch serves every concurrent
+        // cold-cache caller. The old 1 s lock wait returned Throttled to
+        // callers that simply had to wait for the in-flight fetch — a slow
+        // first fetch (cold DNS, cold CPU, a loaded host) turned valid
+        // tokens into false 401s (TD-39).
+        var outcome = await GetOrStartFetchAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
 
+        return outcome switch
+        {
+            FetchOutcome.Fetched => TryGet(kid, out _) ? JwksLoadResult.Found : JwksLoadResult.NotInJwks,
+            FetchOutcome.Failed => JwksLoadResult.FetchFailed,
+            // Throttled: a fetch was attempted within the window (or a fetch
+            // just completed) and the key is still unknown.
+            _ => TryGet(kid, out _) ? JwksLoadResult.Found : JwksLoadResult.Throttled,
+        };
+    }
+
+    private Task<FetchOutcome> GetOrStartFetchAsync()
+    {
+        lock (_inflightLock)
+        {
+            return _inflight ??= StartFetchAsync();
+        }
+    }
+
+    private async Task<FetchOutcome> StartFetchAsync()
+    {
         try
         {
             var elapsed = DateTime.UtcNow - _lastAttemptUtc;
             if (elapsed < TimeSpan.FromSeconds(_options.RefreshThrottleSeconds))
             {
-                return TryGet(kid, out _) ? JwksLoadResult.Found : JwksLoadResult.Throttled;
+                // A fetch already happened inside the throttle window and
+                // the caller's kid is still unknown: no fetch allowed.
+                return FetchOutcome.Throttled;
             }
 
+            // Claim the window before the fetch so a concurrent unknown-kid
+            // hammer cannot start parallel fetches even if this one fails.
             _lastAttemptUtc = DateTime.UtcNow;
 
             try
             {
-                var document = await FetchDocumentAsync(_http, _options.Url, cancellationToken).ConfigureAwait(false);
+                // The shared fetch is not tied to any caller's request
+                // cancellation: a cancelled winner must not abort the keys
+                // for everyone waiting. The HttpClient timeout bounds it.
+                var document = await FetchDocumentAsync(_http, _options.Url, CancellationToken.None).ConfigureAwait(false);
                 var next = new Dictionary<string, RsaSecurityKey>(StringComparer.Ordinal);
                 foreach (var key in document.Keys)
                 {
@@ -134,22 +169,44 @@ public sealed class JwksKeyProvider
                 }
 
                 _keys = next;
-                return TryGet(kid, out _) ? JwksLoadResult.Found : JwksLoadResult.NotInJwks;
+                return FetchOutcome.Fetched;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
+                // Keep the previous cache; the callers get 401, not 500.
+                // (A fetch timeout is a TaskCanceledException — it must
+                // degrade to 401 like any other fetch failure, and it must
+                // not fault the shared task for every waiter.)
                 _logger.LogWarning(
                     ex,
                     "Failed to fetch the JWKS document from {Url}; RS256 tokens cannot be validated until the next attempt (throttled to once per {Seconds}s)",
                     _options.Url,
                     _options.RefreshThrottleSeconds);
-                return JwksLoadResult.FetchFailed;
+                return FetchOutcome.Failed;
             }
         }
         finally
         {
-            _fetchLock.Release();
+            // Clear the in-flight marker under the lock so the next batch
+            // starts (or throttles) a fresh fetch.
+            lock (_inflightLock)
+            {
+                _inflight = null;
+            }
         }
+    }
+
+    /// <summary>Outcome of one shared JWKS fetch attempt (TD-39 single flight).</summary>
+    private enum FetchOutcome
+    {
+        /// <summary>The document was fetched and the cache was replaced.</summary>
+        Fetched,
+
+        /// <summary>The fetch failed; the old cache was kept.</summary>
+        Failed,
+
+        /// <summary>A fetch was not allowed (throttle window).</summary>
+        Throttled,
     }
 
     private static async Task<JwksDocument> FetchDocumentAsync(HttpClient http, string url, CancellationToken cancellationToken)

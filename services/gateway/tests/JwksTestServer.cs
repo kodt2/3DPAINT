@@ -15,6 +15,7 @@ public sealed class JwksTestServer : IAsyncDisposable
 {
     private readonly HttpListener _listener;
     private readonly CancellationTokenSource _cts = new();
+    private readonly int _fetchDelayMs;
     private volatile string _jwksJson;
     private int _hits;
 
@@ -23,10 +24,11 @@ public sealed class JwksTestServer : IAsyncDisposable
     /// <summary>How many times the app fetched the JWKS document.</summary>
     public int HitCount => Volatile.Read(ref _hits);
 
-    private JwksTestServer(HttpListener listener, string url, string jwksJson)
+    private JwksTestServer(HttpListener listener, string url, string jwksJson, int fetchDelayMs)
     {
         _listener = listener;
         _jwksJson = jwksJson;
+        _fetchDelayMs = fetchDelayMs;
         Url = url;
         _listener.Start();
         _ = LoopAsync();
@@ -35,7 +37,13 @@ public sealed class JwksTestServer : IAsyncDisposable
     /// <summary>
     /// Starts the server on a random free loopback port (retried on collision).
     /// </summary>
-    public static JwksTestServer Start(string jwksJson)
+    /// <param name="jwksJson">The JWKS document to serve.</param>
+    /// <param name="fetchDelayMs">
+    /// Optional artificial delay before the document is sent: makes a fetch
+    /// deterministically slower (the concurrent cold-cache test needs the
+    /// first fetch to outlast the old 1 s lock wait, TD-39).
+    /// </param>
+    public static JwksTestServer Start(string jwksJson, int fetchDelayMs = 0)
     {
         var random = new Random();
         for (var attempt = 0; attempt < 32; attempt++)
@@ -46,7 +54,7 @@ public sealed class JwksTestServer : IAsyncDisposable
             {
                 var listener = new HttpListener();
                 listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-                return new JwksTestServer(listener, url, jwksJson);
+                return new JwksTestServer(listener, url, jwksJson, fetchDelayMs);
             }
             catch (HttpListenerException)
             {
@@ -91,6 +99,19 @@ public sealed class JwksTestServer : IAsyncDisposable
             }
 
             Interlocked.Increment(ref _hits);
+
+            if (_fetchDelayMs > 0)
+            {
+                try
+                {
+                    await Task.Delay(_fetchDelayMs, _cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break; // the server was stopped during the delay
+                }
+            }
+
             try
             {
                 var payload = Encoding.UTF8.GetBytes(_jwksJson);
