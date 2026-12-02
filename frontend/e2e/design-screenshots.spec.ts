@@ -1,6 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb } from '../src/test/glbfactory';
-import { corruptGlb, minimalGlb, openViewer, registerViaUi, uniqueLogin, uploadExpectingFailed, uploadGlbBuffer, uploadModel, waitForDrawn } from './helpers';
+import {
+  corruptGlb,
+  minimalGlb,
+  openViewer,
+  registerViaUi,
+  uniqueLogin,
+  uploadExpectingFailed,
+  uploadGlbBuffer,
+  uploadModel,
+  waitForDrawn,
+} from './helpers';
 
 /**
  * Design-system screenshots (step 3c.6, ADR 0022).
@@ -19,7 +29,16 @@ import { corruptGlb, minimalGlb, openViewer, registerViaUi, uniqueLogin, uploadE
  * The shots are deterministic for a fixed Chromium build: background,
  * glass blur and fonts are all local; the only dynamic content is user data
  * created by this spec (unique logins, minimal GLBs).
+ *
+ * docs/screenshots/ holds the canonical tracked shots and is written ONLY by
+ * the explicit regeneration command (`npm run screenshots` / `make
+ * screenshots`, which set E2E_WRITE_SCREENSHOTS=1 and run this spec alone).
+ * Regular e2e runs still execute the spec (it doubles as a render smoke
+ * test) but never touch the tracked files, so `make e2e` leaves
+ * `git status` clean.
  */
+
+const WRITE_CANONICAL_SHOTS = process.env.E2E_WRITE_SCREENSHOTS === '1';
 
 const DESKTOP = { width: 1280, height: 800 };
 const MOBILE = { width: 390, height: 844 };
@@ -28,12 +47,16 @@ const MOBILE = { width: 390, height: 844 };
  * Waits for fonts + layout to settle, then takes the reference shot. The
  * path is relative to the frontend/ working dir (where Playwright runs), so
  * ../ lands in the repository-root docs/screenshots/ next to the existing
- * 3d1-*.png reference shots.
+ * 3d1-*.png reference shots. Writes only when E2E_WRITE_SCREENSHOTS=1 (the
+ * explicit `npm run screenshots` / `make screenshots` command); otherwise
+ * the wait still runs (render stability) and the file is left untouched.
  */
 async function shot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
-  await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png` });
+  if (WRITE_CANONICAL_SHOTS) {
+    await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png` });
+  }
 }
 
 test.describe('design screenshots', () => {
@@ -130,7 +153,11 @@ test.describe('design screenshots', () => {
     await expect(page.getByRole('heading', { name })).toBeVisible();
     await shot(page, 'library-with-models-mobile');
 
-    const cube = await uploadGlbBuffer(page, 'shot-cube-mobile.glb', buildCubeGlb({ withMaterial: true }));
+    const cube = await uploadGlbBuffer(
+      page,
+      'shot-cube-mobile.glb',
+      buildCubeGlb({ withMaterial: true }),
+    );
     await openViewer(page, cube.id);
     await waitForDrawn(page);
     await shot(page, 'viewer-mobile');
@@ -189,7 +216,11 @@ test.describe('design screenshots', () => {
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
-    const cube = await uploadGlbBuffer(page, 'shot-loading.glb', buildCubeGlb({ withMaterial: true }));
+    const cube = await uploadGlbBuffer(
+      page,
+      'shot-loading.glb',
+      buildCubeGlb({ withMaterial: true }),
+    );
 
     // Hold the S3 object response so the loading overlay stays up and the
     // shot is deterministic.
@@ -212,7 +243,11 @@ test.describe('design screenshots', () => {
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
-    const cube = await uploadGlbBuffer(page, 'shot-ctxloss.glb', buildCubeGlb({ withMaterial: true }));
+    const cube = await uploadGlbBuffer(
+      page,
+      'shot-ctxloss.glb',
+      buildCubeGlb({ withMaterial: true }),
+    );
     await openViewer(page, cube.id);
     await waitForDrawn(page);
 
@@ -220,9 +255,9 @@ test.describe('design screenshots', () => {
     // viewer's webglcontextlost handler must show the overlay.
     await page.evaluate(() => {
       const canvas = document.querySelector('.viewer-canvas-wrap canvas');
-      const gl = (canvas?.getContext('webgl2') ?? canvas?.getContext('webgl')) as unknown as
-        | { getExtension: (name: string) => { loseContext: () => void } | null }
-        | null;
+      const gl = (canvas?.getContext('webgl2') ?? canvas?.getContext('webgl')) as unknown as {
+        getExtension: (name: string) => { loseContext: () => void } | null;
+      } | null;
       gl?.getExtension('WEBGL_lose_context')?.loseContext();
     });
     await expect(page.getByText('Контекст WebGL потерян.')).toBeVisible();
