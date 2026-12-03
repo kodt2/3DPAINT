@@ -45,9 +45,17 @@ E2E_MAX_UPLOAD_BYTES := 33554432
 # precedence over infra/.env and apply only to this stand. The S3 filer UI
 # port (a dev convenience) gets its own published port so the stand can run
 # alongside the main stack.
+# The Gateway rate-limit window is ONE sliding window per client shared by
+# login/register/refresh (ADR 0011 §6.3: the path only picks the limit).
+# The suite fires ~160 auth requests per run (SPA auto-refresh on every
+# unauthenticated page load + ~66 logins/registers), so both limits must
+# exceed that total, not just the per-path share. Same values as the
+# e2e-https stand (TD-38, 5.4b).
 COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
     S3_FILER_PORT=$(E2E_FILER_PORT) \
-    RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
+    RATE_LIMIT_REQUESTS_PER_MINUTE=1000 \
+    RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
+    MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
     APP_NETWORK_SUBNET=172.29.0.0/16 \
     WEB_DEV_PORT=18098 AUTH_DEV_PORT=18099 \
@@ -110,7 +118,7 @@ COMPOSE_E2E_HTTPS := \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models e2e e2e-short e2e-https up-https down-https check-prod
+.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models e2e e2e-short e2e-https screenshots up-https down-https check-prod
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -193,6 +201,28 @@ e2e: ## Run Playwright against a throwaway stack (own ports, raised rate limit)
 	fi
 	@status=0; \
 	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) npx playwright test) || status=$$?; \
+	$(E2E_DOWN); \
+	exit $$status
+
+# Regenerates the canonical design screenshots in docs/screenshots/ (the only
+# command allowed to write there; regular e2e runs leave them untouched —
+# see frontend/e2e/design-screenshots.spec.ts). Requires a stand, like e2e.
+screenshots: ## Regenerate the canonical docs/screenshots/*.png (explicit command)
+	-@$(E2E_DOWN) >/dev/null 2>&1
+	@echo "Starting the e2e stand for the screenshot regeneration..."
+	@$(COMPOSE_E2E) up -d --build
+	@echo "Waiting for the e2e stack to become ready..."
+	@ready=0; \
+	for i in $$(seq 1 120); do \
+		if curl -fsS http://127.0.0.1:$(E2E_PORT)/health/ready >/dev/null 2>&1; then ready=1; break; fi; \
+		sleep 2; \
+	done; \
+	if [ "$$ready" != "1" ]; then \
+		echo "error: e2e stand did not become ready in time" >&2; \
+		exit 1; \
+	fi
+	@status=0; \
+	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) E2E_WRITE_SCREENSHOTS=1 npx playwright test e2e/design-screenshots.spec.ts) || status=$$?; \
 	$(E2E_DOWN); \
 	exit $$status
 

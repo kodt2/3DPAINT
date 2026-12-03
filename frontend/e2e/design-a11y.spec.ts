@@ -1,7 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { buildCubeGlb } from '../src/test/glbfactory';
-import { openViewer, registerViaUi, uniqueLogin, uploadGlbBuffer, uploadModel, waitForDrawn } from './helpers';
+import {
+  openViewer,
+  registerViaUi,
+  uniqueLogin,
+  uploadGlbBuffer,
+  uploadModel,
+  waitForDrawn,
+} from './helpers';
 
 /**
  * Design-system accessibility (step 3c.6, ADR 0022).
@@ -27,7 +34,10 @@ async function seriousViolations(page: Page): Promise<string[]> {
   const results = await new AxeBuilder({ page }).withTags(A11Y_TAGS).analyze();
   return results.violations
     .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-    .map((v) => `${v.id} (${v.impact}): ${v.nodes.length} node(s) — ${v.nodes[0]?.target.join(' ') ?? ''}`);
+    .map(
+      (v) =>
+        `${v.id} (${v.impact}): ${v.nodes.length} node(s) — ${v.nodes[0]?.target.join(' ') ?? ''}`,
+    );
 }
 
 test.describe('axe: no serious or critical violations', () => {
@@ -68,7 +78,11 @@ test.describe('axe: no serious or critical violations', () => {
     await expect(page).toHaveURL(/\/spa\/library/);
     // A real cube (not the empty minimalGlb): the drawn flag only fires once
     // a rendered frame differs from the background, which needs geometry.
-    const { id } = await uploadGlbBuffer(page, 'a11y-viewer.glb', buildCubeGlb({ withMaterial: true }));
+    const { id } = await uploadGlbBuffer(
+      page,
+      'a11y-viewer.glb',
+      buildCubeGlb({ withMaterial: true }),
+    );
     await openViewer(page, id);
     await waitForDrawn(page);
     await expect(await seriousViolations(page)).toEqual([]);
@@ -112,21 +126,31 @@ function expectSubsequence(seq: string[], expected: string[], label: string) {
   let from = 0;
   for (const part of expected) {
     const idx = seq.slice(from).findIndex((entry) => entry.includes(part));
-    expect(idx, `${label}: "${part}" missing after "${seq.slice(from, from + 8).join(' -> ')}"`).not.toBe(-1);
+    expect(
+      idx,
+      `${label}: "${part}" missing after "${seq.slice(from, from + 8).join(' -> ')}"`,
+    ).not.toBe(-1);
     from += idx + 1;
   }
 }
 
 test.describe('keyboard Tab order', () => {
-  test('login form: fields, submit, switch link', async ({ page }) => {
+  test('login form: fields, submit, switch link; hidden face and «Скоро» are skipped', async ({
+    page,
+  }) => {
     await page.goto('/spa/login');
     await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible();
-    const seq = await tabSequence(page, 6);
+    // 8 Tabs cover the whole visible face plus the wrap-around; the hidden
+    // register face is inert, so its fields must never be focused, and the
+    // disabled social buttons («Скоро») are outside the Tab order as well.
+    const seq = await tabSequence(page, 8);
     expectSubsequence(
       seq,
       ['input:text:Логин', 'input:password:Пароль', 'button:Войти', 'Зарегистрироваться'],
       'login tab order',
     );
+    expect(seq.filter((s) => s.includes('Полное имя'))).toEqual([]);
+    expect(seq.filter((s) => s.includes('скоро'))).toEqual([]);
   });
 
   test('library upload panel: browse button, file input, logout', async ({ page }) => {
@@ -150,7 +174,11 @@ test.describe('keyboard Tab order', () => {
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) return null;
       const s = getComputedStyle(el);
-      return { outline: `${s.outlineWidth} ${s.outlineStyle}`, color: s.outlineColor, shadow: s.boxShadow };
+      return {
+        outline: `${s.outlineWidth} ${s.outlineStyle}`,
+        color: s.outlineColor,
+        shadow: s.boxShadow,
+      };
     });
     expect(ring, 'no focused element after Tab').not.toBeNull();
     expect(ring?.outline).toContain('solid');
@@ -172,10 +200,19 @@ test.describe('mobile 390px: no overflow, touch targets >= 44px', () => {
   async function blockTargets(page: Page): Promise<{ label: string; height: number }[]> {
     return page.evaluate(() =>
       (Array.from(document.querySelectorAll('button, input')) as HTMLElement[])
+        // WCAG 2.5.8 applies to operable controls: disabled buttons and the
+        // inert (hidden) flip face have no pointer target of their own.
+        .filter((el) => !el.hasAttribute('disabled') && !el.closest('[inert]'))
         .map((el) => {
           const rect = el.getBoundingClientRect();
-          const label =
-            (el.getAttribute('aria-label') ?? el.textContent ?? (el as HTMLInputElement).name ?? el.tagName).trim().slice(0, 40);
+          const label = (
+            el.getAttribute('aria-label') ??
+            el.textContent ??
+            (el as HTMLInputElement).name ??
+            el.tagName
+          )
+            .trim()
+            .slice(0, 40);
           return { label, height: rect.height, width: rect.width };
         })
         // Visually-hidden inputs (1px boxes behind their label-button, e.g.
@@ -189,7 +226,10 @@ test.describe('mobile 390px: no overflow, touch targets >= 44px', () => {
     const targets = await blockTargets(page);
     expect(targets.length, `${label}: no visible form controls found`).toBeGreaterThan(0);
     const tooSmall = targets.filter((t) => t.height < 43.5);
-    expect(tooSmall.map((t) => `${t.label}: ${t.height.toFixed(1)}px`), `${label}: targets under 44px`).toEqual([]);
+    expect(
+      tooSmall.map((t) => `${t.label}: ${t.height.toFixed(1)}px`),
+      `${label}: targets under 44px`,
+    ).toEqual([]);
   }
 
   test('login screen: fits 390px, controls are 44px+', async ({ page }) => {

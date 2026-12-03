@@ -196,6 +196,13 @@ tестового стенда: свой compose-проект `3dpaint-e2e`, с�
 `make e2e E2E_PORT=18190 E2E_S3_PORT=19100 E2E_FILER_PORT=18898` Ручной прогон против уже
 поднятого стека: `cd frontend && E2E_BASE_URL=http://localhost:${WEB_PORT} npx playwright test`
 (лимит входа 10/60 с может сработать при повторных прогонах).
+
+**`make screenshots`** — тот же одноразовый стенд, но гоняет только
+`design-screenshots.spec.ts` и **перегенерирует канонические скриншоты**
+`docs/screenshots/3c6-*.png` (единственная команда, которой разрешено в них
+писать). Обычный `make e2e` скриншоты не трогает — после прогона
+`git status` остаётся чистым.
+
 **`make e2e-short`** (шаг 4.3b) — отдельный одноразовый стенд с токенами
 доступа **5 секунд** (`AUTH_JWT_EXPIRY_SECONDS=5`) и нулевым clock skew
 (`JWT_CLOCK_SKEW_SECONDS=0`): гоняет только `short-token.spec.ts`, где

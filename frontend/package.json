@@ -19,11 +19,11 @@
         "gen:api": "node scripts/gen-api.mjs",
         "gen:api:check": "node scripts/gen-api.mjs --check",
         "inspect:glb": "node scripts/inspect-glb.mjs",
-        "test:e2e": "playwright test"
+        "test:e2e": "playwright test",
+        "screenshots": "E2E_WRITE_SCREENSHOTS=1 playwright test e2e/design-screenshots.spec.ts"
     },
     "dependencies": {
         "@fontsource/inter": "^5.3.0",
-        "@fontsource/montserrat": "^5.3.0",
         "@react-three/drei": "^10.7.9",
         "@react-three/fiber": "^9.8.2",
         "@tanstack/react-query": "5.108.3",

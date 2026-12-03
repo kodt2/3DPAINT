@@ -1,6 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb } from '../src/test/glbfactory';
-import { corruptGlb, minimalGlb, openViewer, registerViaUi, uniqueLogin, uploadExpectingFailed, uploadGlbBuffer, uploadModel, waitForDrawn } from './helpers';
+import {
+  authFace,
+  corruptGlb,
+  minimalGlb,
+  openViewer,
+  registerViaUi,
+  uniqueLogin,
+  uploadExpectingFailed,
+  uploadGlbBuffer,
+  uploadModel,
+  waitForDrawn,
+} from './helpers';
 
 /**
  * Design-system screenshots (step 3c.6, ADR 0022).
@@ -19,7 +30,16 @@ import { corruptGlb, minimalGlb, openViewer, registerViaUi, uniqueLogin, uploadE
  * The shots are deterministic for a fixed Chromium build: background,
  * glass blur and fonts are all local; the only dynamic content is user data
  * created by this spec (unique logins, minimal GLBs).
+ *
+ * docs/screenshots/ holds the canonical tracked shots and is written ONLY by
+ * the explicit regeneration command (`npm run screenshots` / `make
+ * screenshots`, which set E2E_WRITE_SCREENSHOTS=1 and run this spec alone).
+ * Regular e2e runs still execute the spec (it doubles as a render smoke
+ * test) but never touch the tracked files, so `make e2e` leaves
+ * `git status` clean.
  */
+
+const WRITE_CANONICAL_SHOTS = process.env.E2E_WRITE_SCREENSHOTS === '1';
 
 const DESKTOP = { width: 1280, height: 800 };
 const MOBILE = { width: 390, height: 844 };
@@ -28,12 +48,16 @@ const MOBILE = { width: 390, height: 844 };
  * Waits for fonts + layout to settle, then takes the reference shot. The
  * path is relative to the frontend/ working dir (where Playwright runs), so
  * ../ lands in the repository-root docs/screenshots/ next to the existing
- * 3d1-*.png reference shots.
+ * 3d1-*.png reference shots. Writes only when E2E_WRITE_SCREENSHOTS=1 (the
+ * explicit `npm run screenshots` / `make screenshots` command); otherwise
+ * the wait still runs (render stability) and the file is left untouched.
  */
 async function shot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
-  await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png` });
+  if (WRITE_CANONICAL_SHOTS) {
+    await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png` });
+  }
 }
 
 test.describe('design screenshots', () => {
@@ -54,11 +78,35 @@ test.describe('design screenshots', () => {
     await expect(page).toHaveURL(/\/spa\/library/);
     await page.context().clearCookies();
     await page.goto('/spa/login');
-    await page.getByLabel('Логин').fill(login);
-    await page.getByLabel('Пароль').fill('wrong-password');
-    await page.getByRole('button', { name: 'Войти' }).click();
+    const loginFace = authFace(page, 'login');
+    await loginFace.getByLabel('Логин').fill(login);
+    await loginFace.getByLabel('Пароль').fill('wrong-password');
+    await loginFace.getByRole('button', { name: 'Войти' }).click();
     await expect(page.getByText('Неверный логин или пароль')).toBeVisible();
     await shot(page, 'login-error-desktop');
+
+    // Mid-flip frame (3c.7b-1): stretch the flip transition to 2 s and
+    // capture the card in flight. Measured on the e2e Chromium (stretched
+    // 2000 ms, easing cubic-bezier(0.25, 0.8, 0.25, 1)): 350 ms after the
+    // click the card is at ~94 deg, 600 ms at ~143 deg; shot() adds a ~300 ms
+    // settle, so 240 ms lands the capture at ~540 ms => ~135-140 deg — the
+    // back face (register) clearly receding in perspective, not edge-on and
+    // not settled. The frame is a design reference (angle window ~120-160
+    // deg under run-to-run jitter), not a pixel assertion.
+    await page.goto('/spa/login');
+    await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible();
+    await page.addStyleTag({
+      content: '[data-auth-flip].is-ready { transition-duration: 2000ms !important; }',
+    });
+    await page.getByRole('link', { name: 'Регистрация' }).click();
+    await page.waitForTimeout(240);
+    await shot(page, 'login-flip-mid-desktop');
+    await page.waitForTimeout(1900); // let the flip settle
+    await page.evaluate(() =>
+      Array.from(document.querySelectorAll('style')).forEach((s) => {
+        if (s.textContent?.includes('2000ms')) s.remove();
+      }),
+    );
   });
 
   test('desktop: library states, upload error, viewer', async ({ page }) => {
@@ -108,10 +156,11 @@ test.describe('design screenshots', () => {
     await shot(page, 'login-mobile');
 
     await page.goto('/spa/register');
-    await page.getByLabel('Полное имя').fill('Ирина Соколова');
-    await page.getByLabel('Дата рождения').fill('1995-01-15');
-    await page.getByLabel('Логин').fill('demo_user');
-    await page.getByLabel('Пароль').fill('demo-pass-123');
+    const registerFace = authFace(page, 'register');
+    await registerFace.getByLabel('Полное имя').fill('Ирина Соколова');
+    await registerFace.getByLabel('Дата рождения').fill('1995-01-15');
+    await registerFace.getByLabel('Логин').fill('demo_user');
+    await registerFace.getByLabel('Пароль').fill('demo-pass-123');
     await shot(page, 'register-filled-mobile');
   });
 
@@ -130,7 +179,11 @@ test.describe('design screenshots', () => {
     await expect(page.getByRole('heading', { name })).toBeVisible();
     await shot(page, 'library-with-models-mobile');
 
-    const cube = await uploadGlbBuffer(page, 'shot-cube-mobile.glb', buildCubeGlb({ withMaterial: true }));
+    const cube = await uploadGlbBuffer(
+      page,
+      'shot-cube-mobile.glb',
+      buildCubeGlb({ withMaterial: true }),
+    );
     await openViewer(page, cube.id);
     await waitForDrawn(page);
     await shot(page, 'viewer-mobile');
@@ -189,7 +242,11 @@ test.describe('design screenshots', () => {
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
-    const cube = await uploadGlbBuffer(page, 'shot-loading.glb', buildCubeGlb({ withMaterial: true }));
+    const cube = await uploadGlbBuffer(
+      page,
+      'shot-loading.glb',
+      buildCubeGlb({ withMaterial: true }),
+    );
 
     // Hold the S3 object response so the loading overlay stays up and the
     // shot is deterministic.
@@ -212,7 +269,11 @@ test.describe('design screenshots', () => {
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
-    const cube = await uploadGlbBuffer(page, 'shot-ctxloss.glb', buildCubeGlb({ withMaterial: true }));
+    const cube = await uploadGlbBuffer(
+      page,
+      'shot-ctxloss.glb',
+      buildCubeGlb({ withMaterial: true }),
+    );
     await openViewer(page, cube.id);
     await waitForDrawn(page);
 
@@ -220,9 +281,9 @@ test.describe('design screenshots', () => {
     // viewer's webglcontextlost handler must show the overlay.
     await page.evaluate(() => {
       const canvas = document.querySelector('.viewer-canvas-wrap canvas');
-      const gl = (canvas?.getContext('webgl2') ?? canvas?.getContext('webgl')) as unknown as
-        | { getExtension: (name: string) => { loseContext: () => void } | null }
-        | null;
+      const gl = (canvas?.getContext('webgl2') ?? canvas?.getContext('webgl')) as unknown as {
+        getExtension: (name: string) => { loseContext: () => void } | null;
+      } | null;
       gl?.getExtension('WEBGL_lose_context')?.loseContext();
     });
     await expect(page.getByText('Контекст WebGL потерян.')).toBeVisible();

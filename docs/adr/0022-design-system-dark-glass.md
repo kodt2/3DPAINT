@@ -137,3 +137,29 @@ Inter + Montserrat, фоновый hex-паттерн, без переключа
   вьюере.
 - Контраст пересчитывается при любой смене токенов: таблица в §Решение.1
   — часть ADR, обновляется вместе с токенами.
+
+## Поправка (3c.7b-1, 2026-12-02)
+
+Решения Q1–Q5 человека (2026-12-01) изменили часть решения 3c.6; база
+(палитра `--bg/--accent/--secondary`, blur-бюджет, focus, AA) не тронута.
+
+1. **Шрифты (Q3)**: Montserrat удалён из проекта целиком
+   (`@fontsource/montserrat` — из зависимостей, из `tokens.css`, из dist).
+   `--font-display: Inter` (hero/цифры — Inter 600). Шрифтовые ассеты:
+   woff2 ~155.7 → 93.7 kB (Inter latin+cyrillic 400/500/600), self-hosted,
+   внешних запросов нет — как и в 3c.6.
+2. **Скоупированные токены `--auth-*`** (`tokens.css`): старый Razor-дизайн
+   — источник истины для auth-экрана (3c.7a), но глобальные токены 3c.6
+   не перезаписываются — до P4 остальные экраны SPA не должны меняться.
+   Введены `--auth-glass-card`, `--auth-glass-border(-strong)`,
+   `--auth-glass-blur-card`, `--auth-radius-card`, `--auth-shadow-card`,
+   `--auth-accent-gradient`, `--auth-accent-cyan-gradient`, `--auth-danger`,
+   `--auth-success`, `--auth-success-bright`, `--auth-text-muted`,
+   `--auth-hero-1/2`, `--auth-bg-grad(-1)`, `--auth-perspective`,
+   `--auth-flip-duration`. Контрасты: все ≥ 4.5:1 без корректировок
+   (таблица — `PORT_PLAN.md` §2.2).
+3. **Бюджет blur-слоёв уточнён**: статических `backdrop-filter`-слоёв на
+   экране ≤ 2 (auth-экран: неподвижная подложка + грань), анимированных — ≤ 1.
+   В 3c.7b-1 flip — 3D-ротация без анимации blur (подложка неподвижна;
+   механика и решение по «миганию» размытия — `docs/design/FLIP_PROTOTYPE.md`).
+   3D-сцена (3c.7b-4) не ставится под blur-слои.

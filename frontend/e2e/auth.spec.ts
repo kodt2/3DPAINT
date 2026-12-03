@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { loginViaUi, registerViaUi, uniqueLogin } from './helpers';
+import { authFace, loginViaUi, registerViaUi, uniqueLogin } from './helpers';
 
 /**
  * Step 3c.1 E2E: the SPA under /spa/** behind the Gateway.
@@ -61,11 +61,12 @@ test('short password is rejected with a per-field validation error', async ({ pa
   const login = uniqueLogin();
 
   await page.goto('/spa/register');
-  await page.getByLabel('Полное имя').fill('E2E Validation');
-  await page.getByLabel('Дата рождения').fill('1995-01-15');
-  await page.getByLabel('Логин').fill(login);
-  await page.getByLabel('Пароль').fill('123');
-  await page.getByRole('button', { name: 'Зарегистрироваться' }).click();
+  const face = authFace(page, 'register');
+  await face.getByLabel('Полное имя').fill('E2E Validation');
+  await face.getByLabel('Дата рождения').fill('1995-01-15');
+  await face.getByLabel('Логин').fill(login);
+  await face.getByLabel('Пароль').fill('123');
+  await face.getByRole('button', { name: 'Зарегистрироваться' }).click();
 
   await expect(page.getByRole('alert')).toContainText('Проверьте правильность заполнения полей.');
   await expect(page.getByText(/minimum length of 6/)).toBeVisible();
