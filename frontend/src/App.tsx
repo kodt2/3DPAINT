@@ -1,9 +1,8 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router';
 import { useMe } from './api/auth';
-import { LoginPage } from './features/auth/LoginPage';
+import { AuthPage } from './features/auth/AuthPage';
 import { ProtectedRoute } from './features/auth/ProtectedRoute';
-import { RegisterPage } from './features/auth/RegisterPage';
 import { LibraryPage } from './features/library/LibraryPage';
 import { NotFoundPage } from './features/notfound/NotFoundPage';
 
@@ -20,9 +19,13 @@ const ViewerPage = lazy(() => import('./features/viewer/ViewerPage'));
 export default function App() {
   return (
     <Routes>
+      {/*
+       * Both auth routes render the same flipping card (3c.7b-1); the path
+       * decides the side. The routes themselves are preserved.
+       */}
       <Route path="/" element={<IndexRedirect />} />
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register" element={<RegisterPage />} />
+      <Route path="/login" element={<AuthPage />} />
+      <Route path="/register" element={<AuthPage />} />
       <Route
         path="/library"
         element={

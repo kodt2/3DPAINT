@@ -132,7 +132,7 @@ input[type='checkbox'] {
     min-height: var(--touch-target);
   }
 
-  .field input {
+  .auth-input {
     min-height: var(--touch-target);
   }
 }
@@ -154,23 +154,8 @@ input[type='checkbox'] {
   padding: 2rem 1rem;
 }
 
-/* ===== Auth screens (step 3c.1) ===== */
-
-.auth-card {
-  max-width: 24rem;
-  padding: 2rem;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--glass-border);
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
-  box-shadow: var(--shadow-panel);
-}
-
-.auth-card form {
-  display: grid;
-  gap: 0.9rem;
-}
+/* Auth screens (3c.7b-1): the flipping card lives in
+   features/auth/auth.css (the legacy design port). */
 
 /* SPA 404 (step 3c.6, ADR 0022) */
 .notfound-card {
@@ -221,56 +206,9 @@ input[type='checkbox'] {
   transform: translateY(1px);
 }
 
-.field {
-  display: grid;
-  gap: 0.3rem;
-}
-
-.field > span {
-  font-weight: 600;
-  font-size: 0.95rem;
-}
-
-.field input {
-  width: 100%;
-  padding: 0.6rem 0.75rem;
-  font-size: 1rem;
-  border: 1px solid var(--glass-border-strong);
-  border-radius: var(--radius-sm);
-  background: rgba(13, 13, 18, 0.55);
-  transition: border-color var(--transition);
-}
-
-.field input:focus {
-  border-color: var(--accent-strong);
-}
-
-.field-error,
 .form-error {
   color: var(--danger);
-}
-
-.form-error {
   margin: 0;
-}
-
-.auth-card button[type='submit'] {
-  padding: 0.6rem 1rem;
-  font-size: 1rem;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
-  border-color: transparent;
-  box-shadow: 0 8px 24px rgba(138, 43, 226, 0.4);
-}
-
-.auth-card button[type='submit']:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--accent-hover), var(--accent));
-  border-color: transparent;
-}
-
-.auth-switch {
-  margin-top: 1.25rem;
 }
 
 .library-greeting {
