@@ -32,25 +32,37 @@ export async function apiHeaders(page: Page): Promise<Record<string, string>> {
 }
 
 /**
+ * The auth screen (3c.7b-1) renders both faces (login and register) in the
+ * DOM at once; the hidden one is inert + aria-hidden. Label queries match
+ * both faces (Playwright's label engine ignores aria-hidden), so every
+ * auth label query must be scoped to a face with this helper.
+ */
+export function authFace(page: Page, side: 'login' | 'register') {
+  return page.locator(`[data-auth-face="${side}"]`);
+}
+
+/**
  * Registers a new account through the SPA. Deliberately does NOT wait for
  * the result: callers assert the URL (success lands in /spa/library,
  * failures stay on /spa/register with the ProblemDetails message).
  */
 export async function registerViaUi(page: Page, login: string) {
   await page.goto('/spa/register');
-  await page.getByLabel('Полное имя').fill('E2E Tester');
-  await page.getByLabel('Дата рождения').fill('1995-01-15');
-  await page.getByLabel('Логин').fill(login);
-  await page.getByLabel('Пароль').fill('e2e-secret-1');
-  await page.getByRole('button', { name: 'Зарегистрироваться' }).click();
+  const face = authFace(page, 'register');
+  await face.getByLabel('Полное имя').fill('E2E Tester');
+  await face.getByLabel('Дата рождения').fill('1995-01-15');
+  await face.getByLabel('Логин').fill(login);
+  await face.getByLabel('Пароль').fill('e2e-secret-1');
+  await face.getByRole('button', { name: 'Зарегистрироваться' }).click();
 }
 
 /** Logs in through the SPA (no waiting; callers assert the outcome). */
 export async function loginViaUi(page: Page, login: string, password = 'e2e-secret-1') {
   await page.goto('/spa/login');
-  await page.getByLabel('Логин').fill(login);
-  await page.getByLabel('Пароль').fill(password);
-  await page.getByRole('button', { name: 'Войти' }).click();
+  const face = authFace(page, 'login');
+  await face.getByLabel('Логин').fill(login);
+  await face.getByLabel('Пароль').fill(password);
+  await face.getByRole('button', { name: 'Войти' }).click();
 }
 
 /**

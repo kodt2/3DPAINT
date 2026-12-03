@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb } from '../src/test/glbfactory';
 import {
+  authFace,
   corruptGlb,
   minimalGlb,
   openViewer,
@@ -77,11 +78,35 @@ test.describe('design screenshots', () => {
     await expect(page).toHaveURL(/\/spa\/library/);
     await page.context().clearCookies();
     await page.goto('/spa/login');
-    await page.getByLabel('Логин').fill(login);
-    await page.getByLabel('Пароль').fill('wrong-password');
-    await page.getByRole('button', { name: 'Войти' }).click();
+    const loginFace = authFace(page, 'login');
+    await loginFace.getByLabel('Логин').fill(login);
+    await loginFace.getByLabel('Пароль').fill('wrong-password');
+    await loginFace.getByRole('button', { name: 'Войти' }).click();
     await expect(page.getByText('Неверный логин или пароль')).toBeVisible();
     await shot(page, 'login-error-desktop');
+
+    // Mid-flip frame (3c.7b-1): stretch the flip transition to 2 s and
+    // capture the card in flight. Measured on the e2e Chromium (stretched
+    // 2000 ms, easing cubic-bezier(0.25, 0.8, 0.25, 1)): 350 ms after the
+    // click the card is at ~94 deg, 600 ms at ~143 deg; shot() adds a ~300 ms
+    // settle, so 240 ms lands the capture at ~540 ms => ~135-140 deg — the
+    // back face (register) clearly receding in perspective, not edge-on and
+    // not settled. The frame is a design reference (angle window ~120-160
+    // deg under run-to-run jitter), not a pixel assertion.
+    await page.goto('/spa/login');
+    await expect(page.getByRole('button', { name: 'Войти' })).toBeVisible();
+    await page.addStyleTag({
+      content: '[data-auth-flip].is-ready { transition-duration: 2000ms !important; }',
+    });
+    await page.getByRole('link', { name: 'Регистрация' }).click();
+    await page.waitForTimeout(240);
+    await shot(page, 'login-flip-mid-desktop');
+    await page.waitForTimeout(1900); // let the flip settle
+    await page.evaluate(() =>
+      Array.from(document.querySelectorAll('style')).forEach((s) => {
+        if (s.textContent?.includes('2000ms')) s.remove();
+      }),
+    );
   });
 
   test('desktop: library states, upload error, viewer', async ({ page }) => {
@@ -131,10 +156,11 @@ test.describe('design screenshots', () => {
     await shot(page, 'login-mobile');
 
     await page.goto('/spa/register');
-    await page.getByLabel('Полное имя').fill('Ирина Соколова');
-    await page.getByLabel('Дата рождения').fill('1995-01-15');
-    await page.getByLabel('Логин').fill('demo_user');
-    await page.getByLabel('Пароль').fill('demo-pass-123');
+    const registerFace = authFace(page, 'register');
+    await registerFace.getByLabel('Полное имя').fill('Ирина Соколова');
+    await registerFace.getByLabel('Дата рождения').fill('1995-01-15');
+    await registerFace.getByLabel('Логин').fill('demo_user');
+    await registerFace.getByLabel('Пароль').fill('demo-pass-123');
     await shot(page, 'register-filled-mobile');
   });
 
