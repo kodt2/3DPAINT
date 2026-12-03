@@ -4,6 +4,34 @@
 > Правило приоритета: при конфликте значения старого дизайна и палитры ТЗ 3c.6
 > **выигрывает старый дизайн** (решение человека). Все конфликты — в §2.
 
+## Статус (3c.7b)
+
+| Подшаг | Этапы | Статус |
+|--------|-------|--------|
+| 3c.7b-1 (ветка `step/3c7b1-tokens-auth`) | P1, P2, P3 | **Выполнен** (2026-12-02) |
+| 3c.7b-2 | P4, P5 | не начат |
+| 3c.7b-3 | P6 | не начат |
+| 3c.7b-4 | P7 (+ P8-проверки) | не начат |
+
+Отклонения от спецификации, принятые в 3c.7b-1 (решения Q1–Q5, 2026-12-01):
+
+- **Один экран вместо двух страниц** (Q5a): `LoginPage.tsx`/`RegisterPage.tsx`
+  заменены одним `features/auth/AuthPage.tsx` — две «границы» (faces) одной
+  glass-карты с 3D-flip; маршруты `/login` и `/register` сохранены, flip меняет
+  адрес через `history.pushState`, `back` разворачивает карту. Механика flip
+  описана в `docs/design/FLIP_PROTOTYPE.md` (crossfade-замена из §3 отменена:
+  ТЗ 3c.7b-1 требует flip с `inert` + синхронизацией адреса).
+- **Токены** (P1): вместо глобальной перезаписи токенов 3c.6 (§2.1) введены
+  скоупированные переменные `--auth-*` в `tokens.css` — остальные экраны SPA
+  не меняются до P4. `--font-display` → Inter (Q3b), `@fontsource/montserrat`
+  удалён из зависимостей.
+- **Social-кнопки** (Q2): G/GH/D перенесены как **неактивные** кнопки с
+  бейджем «Скоро» (`aria-disabled`/`disabled`, вне Tab-порядка) — вариант
+  «декор без действия» реализован без a11y-риска (кнопки честно отключены).
+- **P7 заблокирован до 3c.7b-4**: Q1 закрыт — `auth-object.glb` проектный
+  ассет, использование подтверждено владельцем (реестр в `ASSETS.md`);
+  оптимизация ≤ ~300 KB выполняется в 3c.7b-4.
+
 ## 1. Порядок переноса экранов
 
 | Этап | Что | Зависимости | Оценка |
@@ -36,7 +64,7 @@
 | `--danger` | `#fb7185` | `#ff7b9f` (status auth) / `#ff8e9f` (validation) | `--danger: #ff7b9f` (контраст 7.9:1 — AA ок); `--danger-soft` пересчитать |
 | `--success` | `#34d399` | `#7cf4ca` (status) / `#84ffd2` (badge/ok) | `--success: #7cf4ca` (14.5:1); `--success-bright: #84ffd2` для бейджей |
 | `--text-muted` | `#9aa3bc` | `#9ca4bc` (dashboard) / `#97a0bb` (auth) | Унифицируем в `#9ca4bc` (7.8:1 — AA ок); отклонение от auth-значения зафиксировано |
-| `--font-display` | `Montserrat` | Inter только | **Открытый вопрос Q3**; по умолчанию оставляем Montserrat для hero/заголовков (улучшает, не противоречит «старый дизайн» — там просто не было display-шрифта) |
+| `--font-display` | `Montserrat` | Inter только | **Закрыт (Q3, 2026-12-01): Inter**, Montserrat удалён из проекта (3c.7b-1) |
 
 Без конфликтов (совпадают): `--bg: #0d0d12`, `--accent: #8a2be2`, `--secondary: #00f0ff`,
 `--text: #f1f4ff` (старый `--text-main`), фоновые radial-градиенты (унифицируем по
@@ -63,18 +91,15 @@
 |-----------|----------|------------------------|
 | `frontend/src/styles/tokens.css` | изменить | §2.1 |
 | `frontend/src/index.css` | изменить | glass-поверхности, кнопки-градиенты + shimmer, floating labels, hero-текст, neon-лампы, drawer/drop-zone, pipeline, sidebar, карточки |
-| `features/auth/AuthLayout.tsx` | **создать** | split-layout 60/40, бренд, hero-зона (обёртка для Login/Register) |
-| `features/auth/AuthTabs.tsx` | **создать** | toggle-pill с ARIA tablist (смена `/login`↔`/register` через navigate; flip-анимация заменяется crossfade) |
-| `features/auth/HeroText.tsx` | **создать** | динамический h1/p с fade+blur-сменой (reduced-motion: мгновенно) |
-| `features/auth/LoginPage.tsx` | изменить | обёртка в AuthLayout, floating labels, shimmer-кнопка; **тексты/логика без изменений** |
-| `features/auth/RegisterPage.tsx` | изменить | то же + 3-й режим сцены (если P7 готов) |
+| `features/auth/AuthPage.tsx` | **создать** (3c.7b-1; план AuthLayout/AuthTabs/HeroText отменён) | ОДИН экран (Q5a): split-layout 60/40, бренд + hero, гласс-карта с двумя гранями (login/register) и 3D-flip, синхронизация с адресом (`/login`/`/register`), floating labels, shimmer-кнопки; `LoginPage.tsx`/`RegisterPage.tsx` удалены; hero-текст статичный (сторона задаётся маршрутом) |
+| `features/auth/auth.css` | **создать** (3c.7b-1) | скоуп-стили auth-экрана: flip, грань, подложки, shimmer, floating labels, «Скоро» — `index.css` не раздувать |
 | `features/library/Sidebar.tsx` | **создать** | sidebar: toggle, профиль (локальный SVG-аватар + status-dot), nav «Моя библиотека» (active); мёртвые пункты и order-tracker **не переносить** |
 | `features/library/LibraryPage.tsx` | изменить | каркас grid-обёртки под sidebar; **список/пагинация/delete/статусы — без изменений** |
 | `features/library/LibraryCard.tsx` (вынести из LibraryPage) | вынести + изменить | стиль превью/имени/бейджей; слот `<img alt>` под превью Фазы 6 (уже есть ModelPreview — стилизуем) |
 | `features/upload/UploadPanel.tsx` | изменить | drop-zone-стиль + drag&drop-обработчики (события уже есть: `dragOver`), pipeline-шаги как визуальный слой (aria-live списка очереди сохраняется) |
 | `features/auth/AuthScene.tsx` (P7) | **создать** (lazy) | 3D-сцена входа, §4 |
-| `e2e/design-*.spec.ts` | изменить | новые состояния: табы, drop-zone, pipeline, sidebar-collapsed, reduced-motion |
-| `docs/screenshots/` | добавить | `3c7-*.png` (1280×800, 390×844) |
+| `e2e/design-*.spec.ts` | изменить | новые состояния: flip (прямой заход без анимации, переворот→адрес, «Назад», `inert` на скрытой грани, reduced-motion; 3c.7b-1 — `e2e/auth-flip.spec.ts`), drop-zone, pipeline, sidebar-collapsed, reduced-motion |
+| `docs/screenshots/` | перегенерировать | канонические `3c6-*.png` сохраняют имена (эталон = актуальный дизайн; `make screenshots`); 3c.7b-1 добавляет кадр середины переворота `3c6-login-flip-mid-desktop` (1280×800) |
 
 **Не трогаем** (принято человеком / не в раме): `features/viewer/*` (viewer),
 `features/notfound/*`, `api/*`, `lib/*`, роутинг, тексты пользователей (кроме
@@ -83,9 +108,11 @@
 
 ## 4. 3D-сцена входа (P7) — подход в новых ограничениях
 
-**Актив**: `wwwroot/models/auth-object.glb` из git-истории (`pre-razor-removal`),
-2 меша, 1 PBR-материал, 4 PNG-текстуры (baseColor/occlusion/emissive/normal),
-3.7 MB. **Лицензия неизвестна (Q1) — без ответа человека P7 не стартует.**
+**Актив**: `wwwroot/models/auth-object.glb` из git-истории (blob
+`4a69d0162ee525c032e96f814683d19fb498d9a7`, см. `ASSETS.md`), 2 меша, 1
+PBR-материал, 4 PNG-текстуры (baseColor/occlusion/emissive/normal), 3.7 MB.
+**Q1 закрыт (2026-12-01): ассет проектный, использование подтверждено
+владельцем** — P7 стартует в 3c.7b-4 после оптимизации ≤ ~300 KB.
 
 **Оптимизация** (dev-скрипт, `gltf-transform`, не в рантайме):
 - текстуры: PNG → KTX2 (BasisU) или WebP, 1024px;
@@ -107,12 +134,65 @@
 5. **DPR**: `Math.min(devicePixelRatio, 2)`.
 6. **Unmount**: `cancelAnimationFrame`, dispose геометрий/материалов/рендерера,
    удаление canvas, отписка от событий (исправление legacy-бага `stopScene`).
-7. **Узкие экраны (≤768px)**: live-сцена **не** рендерится — статичный fallback
-   (батарея/перф мобилки); решение зафиксировано здесь, отменить — Q5.
+7. **Узкие экраны (≤768px)**: live-сцена **по умолчанию** + адаптивный
+   менеджер качества (Q2, пересмотрено 2026-12-01) — полная спецификация §4.1.
 8. **Без внешних запросов**: GLB — локальный ассет `frontend/public/models/`.
 9. **Сцена не под blur-слоями** и не под viewer-canvas (viewer другой маршрут).
 10. Режимы (login/register N полей) — портируются из `syncVisualProgress`;
     при reduced-motion — один статичный режим.
+
+### 4.1 Адаптивный менеджер качества (Q2, пересмотрено; реализуется в 3c.7b-4)
+
+Решение человека (2026-12-01): на ≤768px 3D-сцена живая **по умолчанию**, качество
+адаптируется сигналами. Менеджер — чистая машина состояний с подставляемыми
+часами и источником FPS (обязательное требование: unit-тесты на подменяемых
+часах/FPS, без браузера).
+
+**Цепочка состояний**: `full` (DPR = min(devicePixelRatio, 2)) → `degraded`
+(DPR = 1) → `static` (статичный fallback, до конца сессии). Переход в `static`
+безоткатный (нет «мигания»); к live — только новым сеансом.
+
+**Сигналы и пороги** (первоначальные константы; единственное место —
+`frontend/src/features/auth/scene-quality.ts`, создаётся в 3c.7b-4):
+
+| Сигнал | Условие | Действие |
+|--------|---------|----------|
+| FPS-монитор (primary, есть во всех браузерах) | после прогрева ~1 с, скользящее среднее ~2 с | < 40 fps → `degraded` (DPR 1); < 24 fps → `static` до конца сессии |
+| `navigator.getBattery()` (Chromium-only) | `level ≤ 0.15 && !charging` | `static` до конца сессии; подписка на `levelchange`/`chargingchange` |
+| `navigator.connection.saveData` | `true` | `degraded` (DPR 1) |
+| `prefers-reduced-motion: reduce` | включён (и `change`) | `static`, live-сцена не стартует (п.3 §4) |
+| `document.hidden` | `true` | пауза rAF-рендера и FPS-счёта; при `false` — возобновление, FPS-монитор перезапускает прогрев |
+| Тумблер «Эффекты» (UI, 3c.7b-4) | `auto` (по умолчанию) / `on` / `off`; выбор в `localStorage` с try/catch (запись может бросать в private-mode; чтение защищено тем же try/catch), ключ — константа | `on`: авто-даунгрейд отключён, срабатывает только FPS < 24 → `static`; `off`: сразу `static` |
+
+**Проверка по актуальным докам (2026-12-02): есть ли в браузерах прямой API
+«режим энергосбережения включён» — НЕТ**:
+
+- W3C Battery Status API (live-спецификация `w3c.github.io/battery`) — только
+  `BatteryManager.level/charging/chargingTime/dischargingTime`;
+- «Energy Saver Mode» — explainer (issue `w3c/battery#9`, Anssi Kostiainen):
+  предлагает `battery.energySavingMode` + `energysavermodechange`; **не вошёл
+  в спецификацию и не реализован ни одним браузером**; альтернативы из того же
+  explainer (`prefers-energy-saving` media query, HTTP `Save-Energy` client
+  hint, `<meta name="battery-savings">`) тоже не реализованы;
+- «Chrome Energy Saver» / «Edge Efficiency Mode» — настройки самих браузеров,
+  веб-контенту не отдаются.
+
+Следствие: доступные сигналы — только `getBattery` (Chromium) + FPS + `saveData`
++ reduced-motion (таблица выше).
+
+**Ограничения (повторить в ADR 3c.7b-4):**
+
+- Safari/Firefox: `navigator.getBattery` отсутствует — батарея не видна,
+  опора на FPS (primary) + `saveData` + reduced-motion. MDN по Battery Status
+  API: «Limited availability», не Baseline, только secure context.
+- На десктопе без батареи (Chromium) `getBattery()` резолвится `level: 1,
+  charging: true` — сигнал не срабатывает, поведение корректное.
+- FPS-пороги 40/24 — эвристика: на слабом GPU «< 24» может прийти поздно;
+  именно поэтому `static` — безоткатный.
+- При `document.hidden` rAF-монитор не работает (браузер режет кадры) —
+  рендер и счётчик ставятся на паузу (п.4 §4).
+- Менеджер управляет только рендерером сцены (DPR/старт-пауза/статика),
+  не вызывает ре-рендеров React-дерева.
 
 ## 5. Оценка размера бандла
 
@@ -123,7 +203,7 @@
 | auth-3d JS (lazy, новый) | — | ~15–25 KB gzip (сцена) + общий vendor three.js ~160 KB gzip (уже грузится на viewer) | изолирован ✅ |
 | GLB (локальный ассет) | — | ≤ 300 KB (после optimize) | не в JS-бандле ✅ |
 | Фallback PNG | — | ~60–120 KB (webp-альтернатива — ~40 KB) | только при отсутствии WebGL |
-| Шрифты | self-hosted Inter+Montserrat | без изменений | ✅ |
+| Шрифты | self-hosted Inter+Montserrat | Inter только (Q3b: Montserrat удалён в 3c.7b-1; woff2 93.7 kB вместо ~155.7 kB) | ✅ |
 
 Проверка: `npm run build` + `vite-bundle-visualizer`/отчёт — в отчёте 3c.7b.
 
@@ -144,10 +224,10 @@
 
 ## 7. Вопросы к человеку
 
-| # | Вопрос | Варианты | Влияние |
-|---|--------|----------|---------|
-| Q1 | **Лицензия/происхождение `auth-object.glb`** («Spartan_Black_Shader», 3.7 MB, в истории с коммита «all old progress» без атрибуции). Можно ли его использовать в новом SPA? | a) свой/CC0 — переносим; b) коммерческий — покупаем/заменяем; c) неизвестно — заменяем на собственный объект (fallback-икосаэдр legacy как старт) | Блокирует P7 |
-| Q2 | **3D на мобильных (≤768px)**: live-сцена или статичный fallback? | a) fallback (рекомендация, §4.7); b) live с DPR 1 | perf/батарея |
-| Q3 | **Display-шрифт**: оставить Montserrat для hero/заголовков (новый) или чистый Inter (старый)? | a) Montserrat (рекомендация); b) Inter | визуальный |
-| Q4 | **Заглушки старого UI** («Забыли пароль?», social G/GH/D, «Перейти в модуль…», order-tracker «07», rename-input): точно не переносить? | a) reject (рекомендация); b) перенести как декор без действия (a11y-риск) | a11y |
-| Q5 | **Табы vs отдельные страницы** для входа/регистрации: один экран с табами (старый) или два маршрута (новый)? | a) табы (рекомендация — как в старом); b) маршруты + таб-визуал | структура/роутинг |
+| # | Вопрос | Варианты | Влияние | Ответ (2026-12-01) |
+|---|--------|----------|---------|--------------------|
+| Q1 | **Лицензия/происхождение `auth-object.glb`** («Spartan_Black_Shader», 3.7 MB, в истории с коммита «all old progress» без атрибуции). Можно ли его использовать в новом SPA? | a) свой/CC0 — переносим; b) коммерческий — покупаем/заменяем; c) неизвестно — заменяем на собственный объект (fallback-икосаэдр legacy как старт) | Блокирует P7 | **a) — проектный ассет, владелец подтвердил использование** (реестр: `ASSETS.md`) |
+| Q2 | **3D на мобильных (≤768px)**: live-сцена или статичный fallback? | a) fallback (рекомендация, §4.7); b) live с DPR 1 | perf/батарея | **b) live-сцена по умолчанию** + адаптивный менеджер качества (FPS 40/24, getBattery, saveData, reduced-motion, hidden, тумблер «Эффекты») — спецификация §4.1, реализация 3c.7b-4 |
+| Q3 | **Display-шрифт**: оставить Montserrat для hero/заголовков (новый) или чистый Inter (старый)? | a) Montserrat (рекомендация); b) Inter | визуальный | **b) только Inter**, Montserrat удалён (3c.7b-1) |
+| Q4 | **Заглушки старого UI** («Забыли пароль?», social G/GH/D, «Перейти в модуль…», order-tracker «07», rename-input): точно не переносить? | a) reject (рекомендация); b) перенести как декор без действия (a11y-риск) | a11y | **b) social G/GH/D — неактивные кнопки с «Скоро»** (3c.7b-1); остальные заглушки («Забыли пароль?», «Перейти в модуль…», order-tracker, rename-input) — reject |
+| Q5 | **Табы vs отдельные страницы** для входа/регистрации: один экран с табами (старый) или два маршрута (новый)? | a) табы (рекомендация — как в старом); b) маршруты + таб-визуал | структура/роутинг | **a) один экран** с flip-картой; оба маршрута `/login`/`/register` сохранены, flip синхронизирован с адресом (3c.7b-1) |
