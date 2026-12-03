@@ -45,9 +45,17 @@ E2E_MAX_UPLOAD_BYTES := 33554432
 # precedence over infra/.env and apply only to this stand. The S3 filer UI
 # port (a dev convenience) gets its own published port so the stand can run
 # alongside the main stack.
+# The Gateway rate-limit window is ONE sliding window per client shared by
+# login/register/refresh (ADR 0011 §6.3: the path only picks the limit).
+# The suite fires ~160 auth requests per run (SPA auto-refresh on every
+# unauthenticated page load + ~66 logins/registers), so both limits must
+# exceed that total, not just the per-path share. Same values as the
+# e2e-https stand (TD-38, 5.4b).
 COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
     S3_FILER_PORT=$(E2E_FILER_PORT) \
-    RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
+    RATE_LIMIT_REQUESTS_PER_MINUTE=1000 \
+    RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
+    MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
     APP_NETWORK_SUBNET=172.29.0.0/16 \
     WEB_DEV_PORT=18098 AUTH_DEV_PORT=18099 \
