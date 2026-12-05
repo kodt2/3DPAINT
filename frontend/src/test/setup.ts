@@ -7,6 +7,24 @@ afterEach(() => {
   cleanup();
 });
 
+// jsdom has no window.matchMedia; the library sidebar uses it to decide
+// between the static column (desktop) and the drawer (<=768px). The stub
+// always answers false (desktop); individual tests override it with
+// vi.spyOn(window, 'matchMedia') when they need the mobile layout.
+if (typeof window !== 'undefined' && !window.matchMedia) {
+  window.matchMedia = (query: string): MediaQueryList =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }) as MediaQueryList;
+}
+
 // jsdom (without pretendToBeVisual) has no requestAnimationFrame; the auth
 // screen uses it to arm the flip transition and settle the hero text.
 if (typeof window !== 'undefined' && !window.requestAnimationFrame) {

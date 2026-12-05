@@ -3,6 +3,7 @@ import { buildCubeGlb } from '../src/test/glbfactory';
 import {
   authFace,
   corruptGlb,
+  createPendingModel,
   minimalGlb,
   openViewer,
   registerViaUi,
@@ -57,6 +58,15 @@ async function shot(page: Page, name: string) {
   await page.waitForTimeout(300);
   if (WRITE_CANONICAL_SHOTS) {
     await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png` });
+  }
+}
+
+/** Same as shot(), but for the 3c.7b-2 library-shell reference set. */
+async function shot7b2(page: Page, name: string) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(300);
+  if (WRITE_CANONICAL_SHOTS) {
+    await page.screenshot({ path: `../docs/screenshots/3c7b2-${name}.png` });
   }
 }
 
@@ -225,7 +235,11 @@ test.describe('design screenshots', () => {
 
     await page.reload();
     await expect(page.getByRole('heading', { name: name })).toBeVisible();
-    await expect(page.getByText('shot-corrupt.glb')).toBeVisible();
+    // A failed model has no server thumbnail (the object is deleted on
+    // failure): the client-side placeholder shows the file name instead.
+    await expect(
+      page.locator('.library-card:has(.library-card-status-failed) svg text'),
+    ).toHaveText(['GLB', 'shot-corrupt.glb']);
     await expect(page.getByText('Ошибка обработки')).toBeVisible();
     await shot(page, 'library-failed-desktop');
 
@@ -290,6 +304,59 @@ test.describe('design screenshots', () => {
     await shot(page, 'viewer-context-lost-desktop');
   });
 
+  test('3c7b2: library shell — empty, all statuses, error, drawer', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize(DESKTOP);
+
+    const login = uniqueLogin('shot7b2');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+    await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
+    await shot7b2(page, 'library-empty-desktop');
+
+    // The requested model set: one Ready, one Pending, one Failed and a
+    // very long name without spaces (Ready) to stress the card layout.
+    await uploadModel(page, '7b2-ready.glb');
+    await createPendingModel(page, '7b2-pending.glb');
+    await uploadExpectingFailed(page, '7b2-failed.glb', corruptGlb());
+    await uploadModel(
+      page,
+      'extremely-long-file-name-without-any-spaces-whatsoever-for-layout-stress-testing.glb',
+    );
+
+    await page.reload();
+    // Two Ready models (7b2-ready.glb + the long name) carry the badge.
+    await expect(page.getByText('Готово')).toHaveCount(2);
+    await expect(page.getByText('Ожидание загрузки')).toBeVisible();
+    await expect(page.getByText('Ошибка обработки')).toBeVisible();
+    await shot7b2(page, 'library-models-desktop');
+
+    // List error state: the list endpoint answers 500.
+    await page.route('**/api/models*', (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ title: 'Internal Server Error', status: 500 }),
+      }),
+    );
+    await page.reload();
+    // React Query retries the list fetch three times (~7 s of backoff)
+    // before the error state renders.
+    await expect(page.getByText('Не удалось загрузить')).toBeVisible({ timeout: 30_000 });
+    await shot7b2(page, 'library-error-desktop');
+    await page.unroute('**/api/models*');
+
+    // Mobile: the same models and the open drawer.
+    await page.setViewportSize(MOBILE);
+    await page.reload();
+    await expect(page.getByText('Ошибка обработки')).toBeVisible();
+    await shot7b2(page, 'library-models-mobile');
+
+    await page.getByRole('button', { name: 'Открыть меню' }).click();
+    await expect(page.locator('#app-sidebar')).toHaveAttribute('role', 'dialog');
+    await shot7b2(page, 'library-drawer-open-mobile');
+  });
+
   test('upload queue: in-progress item (PUT held)', async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
@@ -312,6 +379,8 @@ test.describe('design screenshots', () => {
     await new Promise((resolve) => setTimeout(resolve, 800));
     await shot(page, 'upload-progress-desktop');
     await page.unroute('**/userdata/**');
-    await expect(page.getByText('Готово', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'Загрузка моделей' }).getByText('Готово', { exact: true }),
+    ).toBeVisible();
   });
 });

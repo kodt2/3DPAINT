@@ -62,15 +62,15 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
   test('uploads a valid GLB, the library shows it, and the viewer opens', async ({ page }) => {
     await registerViaUi(page, uniqueLogin('e2e_up_ok'));
     await expect(page).toHaveURL(/\/spa\/library/);
-    // The queue row also shows the file name; the library card is the
-    // ul.library-grid scope.
+    // The queue row also shows the file name, and the 3c.7b-2 placeholder
+    // (legacy SVG) repeats it inside the card: the card's name is the h2.
     const grid = page.locator('ul.library-grid');
 
     await pickFile(page, 'upload-ok.glb', Buffer.from(buildCubeGlb()));
 
     await expect(page.getByText('Готово').first()).toBeVisible();
     // The panel invalidates the models query: the card appears without a reload.
-    await expect(grid.getByText('upload-ok.glb')).toBeVisible();
+    await expect(grid.getByRole('heading', { name: 'upload-ok.glb' })).toBeVisible();
     await expect(grid.getByRole('link', { name: 'Открыть 3D' })).toBeVisible();
 
     // The uploaded model opens in the viewer (step 5.3 acceptance flow).
@@ -89,9 +89,13 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
 
     // Both cards appear only after both models are finalized: by that time
     // every queue row says «Готово».
-    await expect(grid.getByText('two-a.glb')).toBeVisible();
-    await expect(grid.getByText('two-b.glb')).toBeVisible();
-    expect(await page.getByText('Готово').count()).toBe(2);
+    await expect(grid.getByRole('heading', { name: 'two-a.glb' })).toBeVisible();
+    await expect(grid.getByRole('heading', { name: 'two-b.glb' })).toBeVisible();
+    // Scoped to the queue: the 3c.7b-2 cards also show a «Готово» badge,
+    // so a page-wide count would see 4.
+    expect(
+      await page.getByRole('region', { name: 'Загрузка моделей' }).getByText('Готово').count(),
+    ).toBe(2);
   });
 
   test('rejects an oversized file locally and never creates a model', async ({ page }) => {
@@ -133,7 +137,9 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
     expect(await page.getByRole('button', { name: 'Повторить' }).count()).toBe(0);
     // The model is Failed on the server: the card is visible with the badge.
     const grid = page.locator('ul.library-grid');
-    await expect(grid.getByText('corrupt-upload.glb')).toBeVisible();
+    // A Failed model has no server preview: the placeholder SVG carries the
+    // file name too, so the card's name is the h2.
+    await expect(grid.getByRole('heading', { name: 'corrupt-upload.glb' })).toBeVisible();
     await expect(grid.getByText('Ошибка обработки')).toBeVisible();
   });
 

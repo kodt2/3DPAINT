@@ -1,4 +1,8 @@
 import { expect, type Page } from '@playwright/test';
+import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { E2E_BASE_URL } from '../playwright.config';
 
 /**
@@ -120,6 +124,72 @@ export async function uploadModel(
   fileName: string,
 ): Promise<{ id: string; name: string }> {
   return presignedUpload(page, fileName, minimalGlb());
+}
+
+/**
+ * Starts a presigned upload but never uploads or completes it: the model
+ * row stays in the Pending state (fixture for status-dependent UI tests).
+ * The throwaway stand's Pending quota (MODELS_PENDING_QUOTA) is per-user,
+ * and every test uses a fresh user, so this cannot starve other specs.
+ */
+export async function createPendingModel(
+  page: Page,
+  fileName: string,
+  sizeBytes = 1024,
+): Promise<{ id: string; name: string }> {
+  const create = await page.request.post(`${baseUrl}/api/models`, {
+    headers: await apiHeaders(page),
+    data: {
+      name: fileName,
+      fileName,
+      sizeBytes,
+      contentType: 'model/gltf-binary',
+    },
+  });
+  if (create.status() !== 201) {
+    throw new Error(`presigned create failed: ${create.status()} ${await create.text()}`);
+  }
+  const created = (await create.json()) as { id: string };
+  return { id: created.id, name: fileName };
+}
+
+/**
+ * Sets a model's status directly in the throwaway e2e stand's database.
+ *
+ * Only `Uploaded` and `Processing` need this: they are pipeline-internal
+ * states that the public API cannot produce while the TEMP finalize
+ * (ADR 0021 §5) runs in the same request (a completed upload lands in
+ * Ready within one round trip). The stand is a disposable compose project
+ * torn down after the run (make e2e / make e2e-https / make screenshots),
+ * so this cannot touch real data. The dev DB credentials from infra/.env
+ * are used for the exec; they are never logged.
+ *
+ * The stand is detected from E2E_BASE_URL: an https:// base is the Caddy
+ * TLS stand (project 3dpaint-e2e-https, compose.https.yml + profile https),
+ * anything else is the plain stand (project 3dpaint-e2e).
+ */
+export function setModelStatusDb(modelId: string, status: 'Uploaded' | 'Processing') {
+  // helpers.ts lives in frontend/e2e/; the repo root is two levels up.
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const env: Record<string, string> = {};
+  for (const line of readFileSync(path.join(repoRoot, 'infra', '.env'), 'utf8').split('\n')) {
+    const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
+    if (m) env[m[1]] = m[2];
+  }
+  const { DB_NAME, DB_USER, DB_PASSWORD } = env;
+  if (!DB_NAME || !DB_USER || !DB_PASSWORD) {
+    throw new Error('setModelStatusDb: infra/.env is missing DB_NAME/DB_USER/DB_PASSWORD');
+  }
+  const https = baseUrl.startsWith('https://');
+  const project = https ? '3dpaint-e2e-https' : '3dpaint-e2e';
+  const httpsFiles = https ? ' -f infra/compose.https.yml --profile https' : '';
+  const sql = `UPDATE "Models" SET status='${status}', updated_at=now() WHERE id='${modelId}'`;
+  execSync(
+    `docker compose -p ${project} -f infra/compose.yml -f infra/compose.override.yml ` +
+      `-f infra/compose.e2e.yml${httpsFiles} exec -T db env PGPASSWORD=${DB_PASSWORD} ` +
+      `psql -U ${DB_USER} -d ${DB_NAME} -c ${JSON.stringify(sql)}`,
+    { cwd: repoRoot, stdio: 'pipe' },
+  );
 }
 
 /**
