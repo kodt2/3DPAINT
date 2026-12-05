@@ -67,6 +67,11 @@
     gap: 10px;
   }
   .pair.single { grid-template-columns: 1fr; }
+  .trio {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
   figure { margin: 0; min-width: 0; }
   figure img {
     display: block;
@@ -93,6 +98,7 @@
     align-self: center;
   }
   .tag.old { background: rgba(138, 43, 226, 0.22); color: #d9b8ff; }
+  .tag.mid { background: rgba(251, 191, 36, 0.14); color: #fbbf24; }
   .tag.new { background: rgba(0, 240, 255, 0.14); color: var(--cyan); }
   .tag.none { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
   .no-new {
@@ -116,6 +122,7 @@
   @media (max-width: 900px) {
     .widths { grid-template-columns: 1fr; }
     .pair { grid-template-columns: 1fr; }
+    .trio { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -124,8 +131,9 @@
   <h1>Старый (Razor) vs новый (SPA 3c.6) — сравнение экранов</h1>
   <p>Шаг 3c.7a: разведка и спецификация. Старые кадры — живой legacy-стенд (тег <code>pre-razor-removal</code>),
   новые — скриншоты дизайна 3c.6. Ширина пары: <b>1280×800</b> (desktop) и <b>390×844</b> (mobile).</p>
-  <p>Формат: слева <span class="tag old">OLD</span> — старый дизайн, справа <span class="tag new">NEW</span> — новый.
-  «Нет в новом» — экран/состояние, которого в SPA нет (см. <code>DISCREPANCIES.md</code>).</p>
+  <p>Формат: <span class="tag old">OLD</span> — старый дизайн (Razor), <span class="tag mid">3C.6</span> — промежуточный
+  дизайн 3c.6, <span class="tag new">NEW</span> — текущий (3c.7b-2, «ТЗ → старый»).
+  «Нет» — экран/состояние, которого в данной версии нет (см. <code>DISCREPANCIES.md</code>).</p>
   <nav class="toc" aria-label="Экраны">
     <a href="#s-login">Вход</a>
     <a href="#s-login-error">Вход: ошибка</a>
@@ -138,6 +146,7 @@
     <a href="#s-upload-error">Загрузка: ошибка</a>
     <a href="#s-sidebar">Sidebar: свёрнут</a>
     <a href="#s-new-only">Только в новом</a>
+    <a href="#s-7b2">Библиотека 3c.7b-2 (old/3c.6/new)</a>
   </nav>
 </header>
 <main>
@@ -410,11 +419,82 @@
     </div>
   </section>
 
+  <section id="s-7b2">
+    <h2>12. Библиотека: old / 3c.6 / новое (3c.7b-2)</h2>
+    <p class="note">Шаг 3c.7b-2: каркас библиотеки (sidebar, карточки P4/P5) и возврат глобальных токенов
+    к значениям «ТЗ → старый» (ADR 0022). Слева — legacy, по центру — промежуточный 3c.6, справа — текущий.
+    Кадры: <code>docs/screenshots/3c7b2-*.png</code>.</p>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Пустая библиотека (1280)</h3>
+    <div class="trio">
+      <figure>
+        <img src="../screenshots/legacy/legacy-library-empty-1280.png" alt="Legacy: пустая библиотека">
+        <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c6-library-empty-desktop.png" alt="3c.6: пустая библиотека">
+        <figcaption><span class="tag mid">3C.6</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-empty-desktop.png" alt="3c.7b-2: пустая библиотека">
+        <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Библиотека с моделями (1280)</h3>
+    <div class="trio">
+      <figure>
+        <img src="../screenshots/legacy/legacy-library-cards-1280.png" alt="Legacy: карточки">
+        <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c6-library-with-models-desktop.png" alt="3c.6: карточки">
+        <figcaption><span class="tag mid">3C.6</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-models-desktop.png" alt="3c.7b-2: карточки во всех статусах">
+        <figcaption><span class="tag new">NEW</span><span>1280×800 (5 статусов + длинное имя)</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Mobile: библиотека и drawer (390)</h3>
+    <div class="trio">
+      <figure>
+        <img src="../screenshots/legacy/legacy-library-cards-390.png" alt="Legacy: библиотека, mobile">
+        <figcaption><span class="tag old">OLD</span><span>390×844</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c6-library-with-models-mobile.png" alt="3c.6: библиотека, mobile">
+        <figcaption><span class="tag mid">3C.6</span><span>390×844</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-drawer-open-mobile.png" alt="3c.7b-2: открытый drawer, mobile">
+        <figcaption><span class="tag new">NEW</span><span>390×844 (drawer открыт)</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Ошибка загрузки списка</h3>
+    <div class="trio">
+      <figure>
+        <div class="no-new">Нет в legacy (нет состояния ошибки списка)</div>
+        <figcaption><span class="tag old">OLD</span><span>—</span></figcaption>
+      </figure>
+      <figure>
+        <div class="no-new">Нет кадра в 3c.6 (состояние было, канонического кадра не снимали)</div>
+        <figcaption><span class="tag mid">3C.6</span><span>—</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-error-desktop.png" alt="3c.7b-2: ошибка загрузки списка">
+        <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
 </main>
 <footer>
-  3c.7a · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
-  новое: <code>docs/screenshots/3c6-*.png</code>. Расхождения — <code>DISCREPANCIES.md</code>,
-  план переноса — <code>PORT_PLAN.md</code>, полный инвентарь — <code>LEGACY_UI.md</code>.
+  3c.7a / 3c.7b-2 · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
+  3c.6: <code>docs/screenshots/3c6-*.png</code>; новое (3c.7b-2): <code>docs/screenshots/3c7b2-*.png</code>.
+  Расхождения — <code>DISCREPANCIES.md</code>, план переноса — <code>PORT_PLAN.md</code>, полный инвентарь — <code>LEGACY_UI.md</code>.
 </footer>
 </body>
 </html>

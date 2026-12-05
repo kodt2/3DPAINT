@@ -163,3 +163,76 @@ Inter + Montserrat, фоновый hex-паттерн, без переключа
    В 3c.7b-1 flip — 3D-ротация без анимации blur (подложка неподвижна;
    механика и решение по «миганию» размытия — `docs/design/FLIP_PROTOTYPE.md`).
    3D-сцена (3c.7b-4) не ставится под blur-слои.
+
+## Поправка (3c.7b-2, 2026-12-03)
+
+Шаг 3c.7b-2 (P4/P5, каркас библиотеки) заменил глобальные токены 3c.6
+значениями «ТЗ → старое» (legacy-дизайн — источник истины, см.
+`docs/design/PORT_PLAN.md` §2) и поглотил в глобальные те `--auth-*`
+tokens 3c.7b-1, которые с ними совпали. База (тёмная тема, Inter-only,
+AA, focus, blur-бюджет) сохранена; auth-экран визуально не изменился
+(канонические кадры `3c6-login-*`/`3c6-register-*` перегенерированы и
+сопоставлены с дорежимными — см. отчёт по шагу).
+
+1. **Глобальные токены → значения legacy** (изменения к таблице в §1):
+
+   | Токен | Было (3c.6) | Стало (3c.7b-2) | Контраст (новый) |
+   |---|---|---|---|
+   | `--text` | `#E9ECF5` | `#F1F4FF` | 17.6:1 на `--bg`, 16.2:1 на худшем стекле |
+   | `--text-muted` | `#9AA3BC` | `#9CA4BC` | 7.8:1 / 7.1:1 |
+   | `--glass-border` | `rgba(255,255,255,0.14)` | `rgba(255,255,255,0.11)` | не-текст, ≥ 3:1 к поверхности |
+   | `--danger` | `#FB7185` | `#FF7B9F` | 7.9:1 / 7.3:1 |
+   | `--success` | `#34D399` | `#7CF4CA` (+ `--success-bright` `#84FFD2`) | 14.4:1 / 15.9:1 |
+   | `--warning` | — | `#FBBF24` | 11.6:1 |
+
+   Новые токены (legacy-рецепты, которых в 3c.6 не было): `--bg-gradient`
+   (единый radial `#171726 → --bg`, заменил два свечения 3c.6),
+   `--glass-panel: rgba(255,255,255,0.04)` (sidebar, upload-панель,
+   pagination), `--glass-card: rgba(18,20,30,0.46)` (карточки моделей),
+   `--glass-blur-card: 18px`, `--shadow-panel/card/pop`,
+   `--accent-gradient` / `--accent-cyan-gradient` (legacy-градиенты
+   кнопок — те же значения, что уже использовал auth), `--accent-glow`,
+   `--radius-card: 24px`, `--touch-target: 2.75rem`, `--focus-outline`,
+   `--focus-ring`. И `--accent-bright: #C084FC` — светлый акцент для
+   текста на мягких акцентных подложках: `--accent-strong` (#9C4DFF)
+   на `--accent-soft` даёт 4.06:1 (меньше AA 4.5:1), `--accent-bright`
+   — 6.56:1.
+
+2. **Слияние `--auth-*`**: совпавшие scoped-токены 3c.7b-1 удалены,
+   `auth.css` ссылается на глобальные (`--text`, `--text-muted`,
+   `--glass-card`, `--glass-border`, `--glass-blur-card`, `--radius-card`,
+   `--shadow-card`, `--accent-gradient`, `--accent-cyan-gradient`).
+   Остались только auth-специфичные (flip-механика, hero, toggle,
+   инпуты, glow, «Скоро»-бейдж) — значения не менялись, контрасты
+   прежние (`PORT_PLAN.md` §2.2).
+
+3. **Бюджет blur по экранам** (правило: ≤ 2 статических
+   `backdrop-filter`-слоя, никогда над canvas вьюера):
+   - **library**: ровно 2 — `.app-sidebar` (24px) и `.upload-panel`
+     (24px). Мобильный topbar и карточки — без blur (статичные
+     полупрозрачные подложки).
+   - **auth**: 2 — неподвижная подложка + грань карточки (18px), как в
+     3c.7b-1.
+   - **viewer**: 1 — info-панель; canvas под blur не попадает.
+
+4. **Бейджи статусов карточки** (новый компонент, P5). Контраст текста
+   бейджа на его подложке (подложка — blended на поверхности карточки):
+
+   | Статус | Класс | Текст на подложке |
+   |---|---|---|
+   | Pending | `.library-card-status-pending` | `--warning` — 9.5:1 |
+   | Uploaded | `.library-card-status-uploaded` | `--accent-text` — 12.3:1 |
+   | Processing | `.library-card-status-processing` | `--accent-bright` — 6.6:1 |
+   | Ready | `.library-card-status-ready` | `--success-bright` — 12.6:1 |
+   | Failed | `.library-card-status-failed` | `--danger` — 6.8:1 |
+   | неизвестный | `.library-card-status-unknown` | `--text-muted` — 7.4:1 |
+
+   Проверено axe в `e2e/design-a11y.spec.ts`: библиотека с моделями во
+   всех статусах, ошибка списка, открытый мобильный drawer — 0
+   serious/critical.
+
+5. **Канонические кадры**: добавлены `docs/screenshots/3c7b2-*.png`
+   (empty / models со всеми статусами / error / mobile / drawer,
+   1280×800 и 390×844); `docs/design/compare.html` теперь трёхколоночный
+   (old / 3c.6 / new). Все `3c6-*.png` перегенерированы после замены
+   токенов (пишет только `make screenshots`)
