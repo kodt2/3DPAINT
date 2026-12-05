@@ -1,23 +1,30 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { logout, meQueryKey, useMe } from '../../api/auth';
-import { deleteModel, modelsListKey, useModels, type Model } from '../../api/models';
-import { formatDate, formatSize } from '../../lib/format';
+import { useMe } from '../../api/auth';
+import { modelsListKey, useModels } from '../../api/models';
 import { hiddenModelIds } from '../upload/hidden-model-ids';
-import { modelStatusLabel } from './model-status';
 import { UploadPanel } from '../upload/UploadPanel';
+import { LibraryCard, SKELETON_COUNT, LibrarySkeletonGrid } from './LibraryCard';
+import { Sidebar } from './Sidebar';
+import './library.css';
 
 /**
- * Library screen (step 3c.2): the current user's models with presigned
- * previews, pagination and delete-with-confirmation. Data comes from
- * GET /api/models (owner-scoped in the Models service, ADR 0013).
+ * Library screen (step 3c.2; 3c.7b-2: the legacy "Premium Dark Asset Hub"
+ * shell — a 320px sidebar on desktop, a hamburger + drawer on mobile).
+ *
+ * Data comes from GET /api/models (owner-scoped in the Models service,
+ * ADR 0013). The 3D scene, the upload drawer redesign and the model card
+ * content behavior are out of scope for 3c.7b-2 (steps 3c.7b-3/4).
  */
 export function LibraryPage() {
   const { data: me } = useMe();
   const [page, setPage] = useState(1);
   const models = useModels(page);
   const queryClient = useQueryClient();
+
+  // Mobile drawer state (the hamburger in the topbar opens it; the drawer
+  // closes itself on Esc / backdrop / route change — see Sidebar).
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Step 5.3: models the upload queue is still working on are hidden from
   // the list — the queue row is the only widget for them (no second,
@@ -64,215 +71,112 @@ export function LibraryPage() {
     void queryClient.invalidateQueries({ queryKey: modelsListKey });
   }
 
+  function handleRetry() {
+    void queryClient.invalidateQueries({ queryKey: modelsListKey });
+  }
+
   return (
-    <main className="page">
-      <h1>Библиотека</h1>
-      {me ? <p className="library-greeting">Здравствуйте, {me.login}!</p> : <p>Загрузка…</p>}
-
-      <UploadPanel />
-
-      {models.isPending && <p>Загрузка списка моделей…</p>}
-      {models.isError && (
-        <p role="alert" className="form-error">
-          Не удалось загрузить список моделей.
-        </p>
-      )}
-
-      {models.data && visibleModels.length === 0 && hidden.size === 0 && (
-        <p>У вас пока нет моделей.</p>
-      )}
-
-      {visibleModels.length > 0 && (
-        <ul className="library-grid">
-          {visibleModels.map((model) => (
-            <ModelCard
-              key={model.id}
-              model={model}
-              onPreviewError={handlePreviewError}
-              onDeleted={handleDeleted}
-            />
-          ))}
-        </ul>
-      )}
-
-      {models.data && (models.data.totalPages ?? 0) > 1 && (
-        <nav className="library-pagination" aria-label="Страницы моделей">
-          <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            ← Предыдущая
-          </button>
-          <span>
-            Стр. {models.data.page} из {models.data.totalPages}
-          </span>
+    <div className="app-shell">
+      <Sidebar open={drawerOpen} onOpenChange={setDrawerOpen} />
+      <div className="app-content" inert={drawerOpen}>
+        <header className="app-topbar">
           <button
             type="button"
-            disabled={page >= (models.data.totalPages ?? 1)}
-            onClick={() => setPage((p) => p + 1)}
+            className="app-menu-toggle"
+            aria-label="Открыть меню"
+            aria-expanded={drawerOpen}
+            aria-controls="app-sidebar"
+            onClick={() => setDrawerOpen(true)}
           >
-            Следующая →
+            <svg
+              className="app-menu-toggle-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
           </button>
-        </nav>
-      )}
+          <span className="app-topbar-brand">3DPAINT</span>
+        </header>
+        <main className="page library-page">
+          <div className="library-head">
+            <h1 className="library-title">Библиотека</h1>
+            {me && <p className="library-greeting">Здравствуйте, {me.login}!</p>}
+          </div>
 
-      <LogoutButton />
-    </main>
-  );
-}
+          <UploadPanel />
 
-interface ModelCardProps {
-  model: Model;
-  onPreviewError: () => void;
-  onDeleted: () => void;
-}
+          {models.isPending && <LibrarySkeletonGrid count={SKELETON_COUNT} />}
+          {models.isError && (
+            <div className="library-error" role="alert">
+              <p>Не удалось загрузить список моделей.</p>
+              <button type="button" onClick={handleRetry}>
+                Повторить
+              </button>
+            </div>
+          )}
 
-function ModelCard({ model, onPreviewError, onDeleted }: ModelCardProps) {
-  const [confirming, setConfirming] = useState(false);
-  // Step 5.1 (ADR 0020): the API now reports the model status. v1 models
-  // are Ready (no badge); non-Ready states get a badge so a future
-  // processing pipeline is visible in the library.
-  const statusLabel = modelStatusLabel(model.status);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+          {models.data && visibleModels.length === 0 && hidden.size === 0 && (
+            <div className="library-empty">
+              <svg
+                className="library-empty-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M12 3 3 8l9 5 9-5-9-5Z" />
+                <path d="M3 13l9 5 9-5" />
+              </svg>
+              <p>У вас пока нет моделей.</p>
+            </div>
+          )}
 
-  async function handleDelete() {
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      await deleteModel(model.id ?? '');
-      setConfirming(false);
-      onDeleted();
-    } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : 'Не удалось удалить модель.');
-    } finally {
-      setDeleting(false);
-    }
-  }
+          {visibleModels.length > 0 && (
+            <ul className="library-grid">
+              {visibleModels.map((model) => (
+                <LibraryCard
+                  key={model.id}
+                  model={model}
+                  onPreviewError={handlePreviewError}
+                  onDeleted={handleDeleted}
+                />
+              ))}
+            </ul>
+          )}
 
-  return (
-    <li className="library-card">
-      <ModelPreview
-        url={model.thumbnailUrl}
-        alt={model.name ?? model.id ?? 'model'}
-        onError={onPreviewError}
-      />
-      <h2 className="library-card-name" title={model.name ?? undefined}>
-        {model.name}
-      </h2>
-      <p className="library-card-meta">
-        {formatSize(model.sizeBytes ?? 0)} · {formatDate(model.createdAt ?? '')}
-      </p>
-      {statusLabel && (
-        <p
-          className={
-            model.status === 'Failed'
-              ? 'library-card-status library-card-status-failed'
-              : 'library-card-status'
-          }
-        >
-          {statusLabel}
-        </p>
-      )}
-      <div className="library-card-actions">
-        <Link className="library-open-3d" to={`/models/${model.id}`}>
-          Открыть 3D
-        </Link>
-        {confirming ? (
-          <>
-            <span className="library-confirm-question">Удалить модель?</span>
-            <button type="button" className="danger" onClick={handleDelete} disabled={deleting}>
-              {deleting ? 'Удаление…' : 'Да, удалить'}
-            </button>
-            <button type="button" onClick={() => setConfirming(false)} disabled={deleting}>
-              Отмена
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setConfirming(true);
-              setDeleteError(null);
-            }}
-          >
-            Удалить
-          </button>
-        )}
-        {deleteError && (
-          <p role="alert" className="form-error">
-            {deleteError}
-          </p>
-        )}
+          {models.data && (models.data.totalPages ?? 0) > 1 && (
+            <nav className="library-pagination" aria-label="Страницы моделей">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+              >
+                ← Предыдущая
+              </button>
+              <span>
+                Стр. {models.data.page} из {models.data.totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= (models.data.totalPages ?? 1)}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Следующая →
+              </button>
+            </nav>
+          )}
+        </main>
       </div>
-    </li>
-  );
-}
-
-/**
- * Presigned preview image. Remembers which URL failed: a fresh URL from a
- * refetch (after an expiry retry) is attempted again, a repeated failure of
- * the same URL renders the fallback instead of a broken image.
- */
-function ModelPreview({
-  url,
-  alt,
-  onError,
-}: {
-  url: string | null | undefined;
-  alt: string;
-  onError: () => void;
-}) {
-  const [failedFor, setFailedFor] = useState<string | null>(null);
-
-  if (url === null || url === undefined || failedFor === url) {
-    return (
-      <div className="library-preview-fallback" aria-hidden="true">
-        3D
-      </div>
-    );
-  }
-
-  return (
-    <img
-      className="library-preview"
-      src={url}
-      alt={alt}
-      loading="lazy"
-      onError={() => {
-        setFailedFor(url);
-        onError();
-      }}
-    />
-  );
-}
-
-function LogoutButton() {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  async function handleLogout() {
-    setBusy(true);
-    setFailed(false);
-    try {
-      await logout();
-      queryClient.setQueryData(meQueryKey, null);
-      navigate('/login', { replace: true });
-    } catch {
-      setFailed(true);
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="library-logout">
-      <button type="button" onClick={handleLogout} disabled={busy}>
-        {busy ? 'Выход…' : 'Выйти'}
-      </button>
-      {failed && (
-        <p role="alert" className="form-error">
-          Не удалось завершить сеанс, попробуйте ещё раз.
-        </p>
-      )}
     </div>
   );
 }
