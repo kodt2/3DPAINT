@@ -77,5 +77,30 @@ export default defineConfig({
   },
   // The project name selects the browser; "browser" cannot be set in
   // "use" in current Playwright.
-  projects: [{ name: 'chromium', use: { launchOptions: { args: chromiumArgs } } }],
+  projects: [
+    { name: 'chromium', use: { launchOptions: { args: chromiumArgs } } },
+    {
+      // Step 3c.7b-2a: the headless default hides scrollbars —
+      // `--hide-scrollbars` is in playwright-core's chromiumSwitches for the
+      // headless shell (confirmed against the installed Playwright 1.65.1
+      // source: playwright-core/lib/coreBundle.js, ChromiumSwitches), so
+      // classic-scrollbar layout bugs (15px gutter, 100vw anchors, elements
+      // pinned to the viewport edge) are invisible in the default project.
+      // This project removes that default flag: the classic scrollbars take
+      // real layout space (innerWidth 1280 -> clientWidth 1265) and make the
+      // gutter visible to assertions. Only the viewport-overflow guard and
+      // the 3c7b2a reference frames run here; the rest of the suite is
+      // identical to the default project (the shared overflow spec runs in
+      // both). See ADR 0022 "Поправка 3c.7b-2a".
+      name: 'chromium-classic-scrollbars',
+      use: {
+        browserName: 'chromium',
+        launchOptions: {
+          args: chromiumArgs,
+          ignoreDefaultArgs: ['--hide-scrollbars'],
+        },
+      },
+      testMatch: ['**/viewport-overflow.spec.ts', '**/design-screenshots-3c7b2a.spec.ts'],
+    },
+  ],
 });

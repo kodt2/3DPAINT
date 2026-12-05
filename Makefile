@@ -222,7 +222,7 @@ screenshots: ## Regenerate the canonical docs/screenshots/*.png (explicit comman
 		exit 1; \
 	fi
 	@status=0; \
-	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) E2E_WRITE_SCREENSHOTS=1 npx playwright test e2e/design-screenshots.spec.ts) || status=$$?; \
+	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) E2E_WRITE_SCREENSHOTS=1 npx playwright test e2e/design-screenshots.spec.ts e2e/design-screenshots-3c7b2a.spec.ts) || status=$$?; \
 	$(E2E_DOWN); \
 	exit $$status
 
