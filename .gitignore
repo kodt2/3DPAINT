@@ -378,3 +378,14 @@ backups/
 AGENTS.md
 ARCHITECTURE.md
 IMPLEMENTATION_PLAN.md
+
+# Local run artifacts and scratch files at the repo root (never commit):
+# test/e2e/check-prod run logs, local step plans, backup/inventory/smoke/
+# validate scripts and one-off probes (housekeeping, step 3c.7b-2).
+/.log-*
+/.plan-*.md
+/.backup-*.sh
+/.inventory-*.py
+/.smoke.sh
+/.validate-*.sh
+/.jwtbearer-handler.cs
