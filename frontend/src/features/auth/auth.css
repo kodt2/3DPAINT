@@ -8,11 +8,27 @@
 
 /* ===== Screen layout ===== */
 
+/**
+ * The screen is EXACTLY the viewport — the 3c.7b-2a rule (ADR 0022,
+ * "Поправка 3c.7b-2a"): a fixed `height` (not min-height) with the dvh
+ * cascade (`100vh` fallback for browsers without dvh; dvh follows the iOS
+ * Safari address bar) plus `overflow: clip`. Before the fix the page used
+ * min-height and the decor lamps stuck out of it (right: -50px / bottom:
+ * -100px), which stretched the document and produced BOTH scrollbars at
+ * 100% zoom even though there was nothing to scroll. Clip (not hidden) so
+ * the page never becomes a scroll container itself; the fixed 100dvh box
+ * means the background glow covers the viewport without seams or empty
+ * bands, including during overscroll and resize.
+ */
 .auth-page {
   position: relative;
   display: grid;
   grid-template-columns: 60% 40%;
-  min-height: 100vh;
+  grid-template-rows: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overflow: clip;
 }
 
 /* Legacy .split-layout::before — two radial glows over the whole screen. */
@@ -36,6 +52,11 @@
   justify-content: space-between;
   padding: 2.8rem 3.5rem;
   pointer-events: none;
+  /* 3c.7b-2a: on short windows the brand/hero may not fit — clip inside
+     the column instead of stretching the page (the row is exactly the
+     page height). overflow: clip, not hidden: no scroll container. */
+  overflow: hidden;
+  overflow: clip;
 }
 
 /*
@@ -117,13 +138,25 @@
 .auth-panel {
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   padding: 1.5rem;
   isolation: isolate;
+  /* 3c.7b-2a: horizontal overflow is clipped (decor can never create a
+     horizontal page scrollbar); vertical scrolling is INTERNAL to this
+     column only, and only when the card genuinely does not fit (short
+     windows / high zoom). overscroll-behavior keeps momentum scrolling
+     from chaining to the document. */
+  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-/* Legacy decorative neon lamps behind the card. */
+/* Legacy decorative neon lamps behind the card.
+   3c.7b-2a: the lamps sit INSIDE the panel's clipping box — no negative
+   offsets (before the fix right: -50px / bottom: -100px stretched the
+   document and produced the spurious scrollbars). The 85px blur + 0.55
+   opacity keep the glow soft even with the edges clipped. */
 .auth-panel::before,
 .auth-panel::after {
   content: '';
@@ -139,14 +172,14 @@
 
 .auth-panel::before {
   background: var(--auth-neon-purple);
-  top: -50px;
-  right: -50px;
+  top: 0;
+  right: 0;
 }
 
 .auth-panel::after {
   background: var(--auth-neon-cyan);
-  bottom: -100px;
-  left: -60px;
+  bottom: 0;
+  left: 0;
 }
 
 /*
@@ -156,6 +189,10 @@
  */
 .auth-shell {
   position: relative;
+  /* 3c.7b-2a: margin auto in the panel's flex column — the card is
+     centered when it fits and pinned to the top edge when the panel
+     scrolls (instead of being centered and clipping its top). */
+  margin: auto;
   width: min(460px, 100%);
   border-radius: var(--radius-card);
   border: 1px solid var(--glass-border);
@@ -519,28 +556,29 @@
 
 /* ===== Tablet: single column (legacy <=1024px) ===== */
 
+/* 3c.7b-2a: the rows are EXACTLY 40vh/60vh (= 100vh = the page height),
+   so neither the visual content (brand+hero) nor the card can stretch the
+   page: the visual clips, the panel scrolls internally. (Before the fix
+   the min-height rows grew with the content.) */
 @media (max-width: 1024px) and (min-width: 769px) {
   .auth-page {
     grid-template-columns: 1fr;
+    grid-template-rows: 40vh 60vh;
   }
 
   .auth-visual {
-    min-height: 40vh;
     padding: 2rem;
-  }
-
-  .auth-panel {
-    min-height: 60vh;
   }
 }
 
 /* ===== Mobile: the scene becomes a full-bleed backdrop (legacy <=768px) ===== */
 
+/* 3c.7b-2a: the height comes from the base rule (100vh -> 100dvh
+   cascade) instead of 100svh: dvh follows the iOS address bar, so the
+   screen is exactly the viewport in both address-bar states. */
 @media (max-width: 768px) {
   .auth-page {
     display: block;
-    height: 100svh;
-    overflow: hidden;
   }
 
   .auth-visual {
@@ -551,7 +589,14 @@
     padding: 0;
   }
 
-  .auth-brand {
+  /* 3c.7b-2a: the base rules `.auth-visual > .auth-brand/hero`
+     (specificity 0-2-0) beat these one-class selectors, so on phones the
+     brand/hero were `position: relative` with top/left/bottom/right
+     applied as RELATIVE offsets — the layout accidentally looked right,
+     but the brand box stretched 24px past the viewport right edge and the
+     hero 24px past the left edge (block width = full container). Raise
+     the specificity so the intended absolute positioning wins. */
+  .auth-visual > .auth-brand {
     position: absolute;
     top: 24px;
     left: 24px;
@@ -559,7 +604,7 @@
     transition: opacity 0.3s ease;
   }
 
-  .auth-hero {
+  .auth-visual > .auth-hero {
     position: absolute;
     bottom: 30px;
     left: 50%;
