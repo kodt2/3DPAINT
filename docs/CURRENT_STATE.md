@@ -46,10 +46,22 @@
 
 **Ждёт человека:** (1) принять 3c.7b-2 и слить `step/3c7b2-library-shell` в `main` (пуш — человек); (2) визуально подтвердить скриншоты `docs/screenshots/3c7b2-*.png` + перегенерированные `3c6-*.png` и блок `#s-7b2` в `docs/design/compare.html`. **Стоп по команде человека до 3c.7b-3.**
 
+## 2a. Bugfix 3c.7b-2a (2026-12-05, закоммичена)
+
+Ветка `step/3c7b2a-auth-viewport-fix`, от tip 3c.7b-2 (`d342cbf`). Баг, найденный человеком: на `/spa/login` и `/spa/register` при зуме 100% — горизонтальный и вертикальный скроллбары без содержимого, фон выглядел сломанным; `/spa/library` — нормальный.
+
+- **Корень**: decor-лампы `.auth-panel::before/::after` стояли с отрицательными сдвигами (`top/right: -50px`, `bottom: -100px; left: -60px`) и растягивали документ: при 1280×800 `scrollWidth 1330 / scrollHeight 900`, при 1920×1080 — `1970 / 1180` (CSS-ширина ≥ 769px, все зумы 0.8–1.5). Плюс `body { min-height: 100vh }` без `dvh`-каскада. Тесты были слепы: headless-Chromium в Playwright запускается с `--hide-scrollbars` — скроллбары не занимали layout-пространство (все 80 тестов зелёные).
+- **Фикс** (CSS-only, `features/auth/auth.css` + `styles/index.css`): `.auth-page` — ровно `100vh`/`100dvh` + `overflow: clip`; лампы — **внутри** углов панели; `.auth-panel { overflow-x: clip; overflow-y: auto; overscroll-behavior: contain }` — внутренний вертикальный скролл только когда карточка не помещается (на 1280×400 — 285px скролла, документ 0×0); `.auth-shell { margin: auto }` — карточка по центру, при скролле прижата к верху; `.auth-visual { overflow: clip }` (+ исправлена скрытая специфичность mobile-правил brand/hero); `body` — `100dvh`-каскад. Flip, `inert`, reduced motion, axe — не тронуты.
+- **Страж**: новый Playwright-проект `chromium-classic-scrollbars` (`ignoreDefaultArgs: ['--hide-scrollbars']`) + `e2e/viewport-overflow.spec.ts` (оба проекта): `scrollWidth <= clientWidth`, `scrollHeight <= clientHeight` у `documentElement` и `body` на 1280×800 / 1920×1080 / 390×844 для login, register, SPA-404, «модель не найдена», пустой библиотеки, библиотеки с моделью — в успокоенном состоянии (P5-скелетон при `isPending` — не цель стража). **До фикса: 4 failed; после: 6 passed.**
+- **Кадры**: `docs/screenshots/3c7b2a-{login,register}-{desktop,wide,mobile}.png` (классический проект, `e2e/design-screenshots-3c7b2a.spec.ts`, пишет `make screenshots`) + архивные `3c7b2a-before-*.png` (из git, 3c.7b-2). `compare.html` — раздел 13 с числами. ADR 0022 «Поправка 3c.7b-2a». Все `3c6-*`/`3c7b2-*` перегенерированы: auth-кадры — из-за сдвига ламп (ожидаемо), библиотека — только текст случайных логинов (TD-42).
+- **Проверено (2026-12-05)**: lint/tsc 0; vitest 159 passed; build (index JS 338.84 kB / gzip 106.24 kB — не изменился; CSS-only: +41 B gzip к базе 3c.7b-2); `gen:api:check` ✓; `make test` 81+111; `make e2e` 87 passed / 3 skipped / 0 failed; `make e2e-https` 89 passed / 1 skipped / 0 failed; `make check-prod` PASS. Замеры: 6 размеров × зумы 0.8–1.5 — везде 0×0 перебор; короткие окна — внутренний скролл панели, документ 0×0.
+
+**Ждёт человека:** принять bugfix (слитие `step/3c7b2a-auth-viewport-fix` покрывает и 3c.7b-2 — ветка от её tip); визуально подтвердить кадры `3c7b2a-*` и раздел `#s-7b2a` в `compare.html`. **Стоп до 3c.7b-3.**
+
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)
-- [ ] **3c.7b-2 — merge** (реализована, не закоммичена; ждёт подтверждения человека, §2)
+- [ ] **3c.7b-2 + 3c.7b-2a — merge** (реализованы и закоммичены: `step/3c7b2-library-shell` tip `d342cbf`; bugfix — `step/3c7b2a-auth-viewport-fix` от `d342cbf`, §2/§2a; ждёт подтверждения человека)
 - [ ] 3c.7b-3 (P6: upload drawer + pipeline) — **только по явной команде человека**
 - [ ] 3c.7b-4 (P7: 3D-сцена в вьюере + адаптивный менеджер качества по Q2 + оптимизация `auth-object.glb` ≤ ~300 КБ) — **только по явной команде человека**
 - [ ] Остальные экраны из инвентаря (Фаза 3)
@@ -68,11 +80,12 @@
 - TD-23 (финальная CSRF-модель), TD-25 (in-memory rate limit), TD-29 (Meshopt worker pool без dispose), TD-30 (мёртвый вес сборки ~1.2 МБ)
 - TD-33 (сценарий отката БД — до первого прод-деплоя), TD-34 (квота/алерт на бакет — **предусловие первого прод-деплоя**), TD-35 (`Content-Type` не хранится в S3)
 - TD-37 (мёртвый ключ `Upstream:Monolith` в `gateway/appsettings.json` — чистить вместе с ближайшим gateway-изменением)
-- TD-40 (e2e-флейк `upload.spec.ts:97`, счётчик наблюдений: 1 — не чинить молча, не ослаблять ассерты), TD-41 (`JwksKeyProvider` продублирован в Models/Gateway — изменение = 2 файла + 2 регрессии)
+- TD-40 (e2e-флейк `upload.spec.ts:97`, счётчик наблюдений: 1 — не чинить молча, не ослаблять ассерты), TD-41 (`JwksKeyProvider` продублирован в Models/Gateway — изменение = 2 файла + 2 регрессии), TD-42 (случайные логины в канонических кадрах библиотеки — пиксельный diff только в шапке)
 
 ## 4. Последние значимые действия (новые сверху)
 
-1. **2026-12-03 — 3c.7b-2**: P4/P5 каркас библиотеки + legacy-токены — реализована на `step/3c7b2-library-shell`, **не закоммичена**, ждёт подтверждения человека (§2). Стоп до 3c.7b-3.
+1. **2026-12-05 — 3c.7b-2a (bugfix)**: auth viewport — лампы без отрицательных сдвигов, `.auth-page` ровно `100dvh` + `overflow: clip`, внутренний скролл карточки; страж `viewport-overflow.spec.ts` + классический скроллбар-проект; кадры `3c7b2a-*` + раздел `#s-7b2a` в compare; ADR 0022 «Поправка 3c.7b-2a»; TD-42. Закоммичена на `step/3c7b2a-auth-viewport-fix`, ждёт подтверждения человека (§2a).
+2. **2026-12-03 — 3c.7b-2**: P4/P5 каркас библиотеки + legacy-токены — реализована на `step/3c7b2-library-shell`, закоммичена (7 коммитов, tip `d342cbf`), ждёт подтверждения человека (§2). Стоп до 3c.7b-3.
 2. **2026-12-03 — 3c.7b-1 слита в `main`** (merge `de057f5`): P1 токены + P2/P3 вход/регистрация (одна страница, glass flip, БЕЗ 3D-сцены); ADR 0022 (поправки); `docs/design/ASSETS.md`, `FLIP_PROTOTYPE.md`.
 3. **2026-12-02/03 — TD-39** (`00fdea1`): single-flight JWKS-fetch в Models и Gateway — ложные 401 на холодном JWKS-кэше под параллельной нагрузкой; регрессии `JwksConcurrentColdCacheTests` (оба сервиса). **TD-40** зафиксирован (отдельный UI-флейк `upload.spec.ts:97`). **`de4c007`** — канонические скриншоты пишет только `make screenshots`. **`676fa3a`** — лимиты e2e-стенда 1000/мин (паттерн TD-38).
 4. **2026-12-02 — 3c.7a слита** (`f57e42e`): инвентаризация legacy-дизайна + план переноса P1–P8 (`docs/design/`); ответы человека Q1–Q5 (собственный `auth-object.glb`; 3D на ≤768px живое + адаптивный менеджер; только Inter; мёртвые элементы убрать; один flip-экран).

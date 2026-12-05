@@ -147,6 +147,7 @@
     <a href="#s-sidebar">Sidebar: свёрнут</a>
     <a href="#s-new-only">Только в новом</a>
     <a href="#s-7b2">Библиотека 3c.7b-2 (old/3c.6/new)</a>
+    <a href="#s-7b2a">Auth: фикс viewport (3c.7b-2a)</a>
   </nav>
 </header>
 <main>
@@ -490,10 +491,66 @@
     </div>
   </section>
 
+  <section id="s-7b2a">
+    <h2>13. Auth: фикс viewport (3c.7b-2a)</h2>
+    <p class="note">Баг: на <code>/spa/login</code> и <code>/spa/register</code> при зуме 100% были горизонтальный и вертикальный
+    скроллбары без содержимого (decor-лампы с отрицательными сдвигами растягивали документ: при 1280×800
+    <code>scrollWidth 1330 / scrollHeight 900</code>, при 1920×1080 — <code>1970 / 1180</code>). После фикса документ
+    ровно viewport: <code>1280×800 → 1280×800</code>, <code>1920×1080 → 1920×1080</code>, все размеры и зумы 0.8–1.5 — 0.
+    Внутренний скролл карточки — только если карточка не помещается по вертикали (проверено на окнах 1280×400 и короче).
+    Канонические кадры сняты в проекте с классическими скроллбарами (<code>--hide-scrollbars</code> убран):
+    headless-Chromium по умолчанию скроллбары прячет, поэтому в кадре «до» скроллбар не виден — баг не виден глазом
+    на самом снимке, он виден в замерах. Детали — ADR 0022 «Поправка 3c.7b-2a», страж — <code>e2e/viewport-overflow.spec.ts</code>.</p>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Вход: до / после (1280)</h3>
+    <div class="pair">
+      <figure>
+        <img src="../screenshots/3c7b2a-before-login-desktop.png" alt="До фикса: вход, 1280">
+        <figcaption><span class="tag old">ДО (3C.7B-2)</span><span>1280×800 · scroll 1330×900</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2a-login-desktop.png" alt="После фикса: вход, 1280">
+        <figcaption><span class="tag new">ПОСЛЕ (3C.7B-2A)</span><span>1280×800 · scroll 1280×800</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Регистрация: до / после (1280)</h3>
+    <div class="pair">
+      <figure>
+        <img src="../screenshots/3c7b2a-before-register-desktop.png" alt="До фикса: регистрация, 1280">
+        <figcaption><span class="tag old">ДО (3C.7B-2)</span><span>1280×800 · scroll 1330×900</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2a-register-desktop.png" alt="После фикса: регистрация, 1280">
+        <figcaption><span class="tag new">ПОСЛЕ (3C.7B-2A)</span><span>1280×800 · scroll 1280×800</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">После фикса: wide 1920 и mobile 390</h3>
+    <div class="widths">
+      <div>
+        <div class="pair single">
+          <figure>
+            <img src="../screenshots/3c7b2a-login-wide.png" alt="Вход после фикса, 1920">
+            <figcaption><span class="tag new">ПОСЛЕ</span><span>1920×1080 · scroll 1920×1080</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair single">
+          <figure>
+            <img src="../screenshots/3c7b2a-login-mobile.png" alt="Вход после фикса, 390">
+            <figcaption><span class="tag new">ПОСЛЕ</span><span>390×844 · scroll 390×844</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
 </main>
 <footer>
-  3c.7a / 3c.7b-2 · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
-  3c.6: <code>docs/screenshots/3c6-*.png</code>; новое (3c.7b-2): <code>docs/screenshots/3c7b2-*.png</code>.
+  3c.7a / 3c.7b-2 / 3c.7b-2a · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
+  3c.6: <code>docs/screenshots/3c6-*.png</code>; 3c.7b-2: <code>docs/screenshots/3c7b2-*.png</code>; фикс viewport: <code>docs/screenshots/3c7b2a-*.png</code>.
   Расхождения — <code>DISCREPANCIES.md</code>, план переноса — <code>PORT_PLAN.md</code>, полный инвентарь — <code>LEGACY_UI.md</code>.
 </footer>
 </body>

@@ -1014,9 +1014,73 @@ Paint (6.5) и AI — вне Фазы 3.
 
 ---
 
+## Отчёт: Bugfix 3c.7b-2a — auth viewport: скроллбары без содержимого на /spa/login и /spa/register (2026-12-05)
 
----
+Ветка: `step/3c7b2a-auth-viewport-fix`, от tip 3c.7b-2 (`d342cbf`). Баг найден человеком: на `/spa/login` и `/spa/register` при зуме браузера 100% были **горизонтальный и вертикальный скроллбары, хотя скроллить нечего**, и «фон выглядел сломанным»; `/spa/library` — нормальный. Запреты шага: не чинить отсутствие 3D auth-объекта (плейсхолдер — 3c.7b-4), не чинить ожидаемые 401 для `/api/me` и `/api/auth/refresh` у гостя.
 
+### Корень (замеры, не предположения)
+- **Лампы растягивали документ**: `.auth-panel::before` (`top: -50px; right: -50px`) и `.auth-panel::after` (`bottom: -100px; left: -60px`) — 230px-круги с `blur(85px)`, вынесенные за пределы viewport. Замеры (`documentElement`, headless Chromium): при 1280×800 `scrollWidth 1330` (+50px) и `scrollHeight 900` (+100px); при 1920×1080 — `1970 / 1180`; при CSS-ширине ≥ 769px перебор был на **всех** зумах 0.8–1.5; при CSS-ширине < 769px (mobile) — почти 0 (на 390×844 чистый, кроме редкого `overR=24` у brand). Вертикальный перебор рос до ~560px, когда карточка не помещалась по высоте (1366×768 @ zoom 1.5).
+- **`body { min-height: 100vh }` без `dvh`** — фон не следовал за dynamic viewport (iOS Safari и аналоги).
+- **Слепота тестов**: Playwright запускает headless-Chromium с `--hide-scrollbars` по умолчанию (подтверждено в исходниках Playwright 1.65.1) — скроллбары не занимали layout-пространство, и баг в e2e не проявлялся; все 80 тестов были зелёными.
+
+### Фикс (CSS-only: `frontend/src/features/auth/auth.css`, `frontend/src/index.css`)
+- `.auth-page` — ровно viewport: `height: 100vh; height: 100dvh;` (каскад), `overflow: hidden; overflow: clip;`, desktop-grid `grid-template-rows: 100%`.
+- Лампы — **внутри** углов панели (`top/right: 0`, `bottom/left: 0`); `.auth-panel { overflow-x: hidden; overflow-x: clip; overflow-y: auto; overscroll-behavior: contain }` — внутренний вертикальный скролл **только** когда карточка не помещается; `.auth-shell { margin: auto }` — карточка по центру, когда помещается, и прижата к верху при скролле (не обрезается пополам, как при `align-items: center`).
+- `.auth-visual { overflow: hidden; overflow: clip }` — decor-колонка не вылезает. Заодно исправлен скрытый дефект специфичности: mobile-правила `.auth-brand`/`.auth-hero` (`position: absolute`) в одноимённых single-class правилах проигрывали базовому `.auth-brand { position: relative }` — повышено до `.auth-visual > .auth-brand`/`.auth-visual > .auth-hero`.
+- Мобильный query больше не переопределяет высоту `100svh` — единый dvh-каскад из базовых правил; tablet: `grid-template-rows: 40vh 60vh` (минимальные высоты колонок убраны — они тоже растягивали документ на низких окнах).
+- `body { min-height: 100vh; min-height: 100dvh }` — фон следует за dynamic viewport.
+- Flip, `inert`, reduced motion, адресата `/spa/login` и `/spa/register`, axe — не тронуты.
+
+### Страж (повторение бага падает e2e)
+- Новый Playwright-проект `chromium-classic-scrollbars` (`launchOptions.ignoreDefaultArgs: ['--hide-scrollbars']`) — классические скроллбары занимают layout-пространство.
+- `e2e/viewport-overflow.spec.ts` (запускается в **обоих** проектах): `scrollWidth <= clientWidth` и `scrollHeight <= clientHeight` у `documentElement` и `body` на 1280×800, 1920×1080, 390×844 для `/spa/login`, `/spa/register`, SPA-404, «модель не найдена», пустой библиотеки и библиотеки с моделью — только в **успокоенном** состоянии (дождаться видимости контента). P5-скелетон при `models.isPending` — легитимный переходный рост на низких мобильных окнах, не баг и не цель стража (задокументировано в спеке).
+- **Красный (до фикса)**: 4 failed — `1280x800 /spa/login: documentElement horizontal overflow — scrollWidth 1330 > clientWidth 1280` (и 1920×1080: 1970 > 1920; в обоих проектах), 2 passed (390×844).
+- **Зелёный (после фикса)**: 6 passed в обоих проектах.
+
+### Замеры после фикса
+- 6 размеров (1280×800, 1366×768, 1920×1080, 2560×1440, 390×844, 768×1024) × login/register: `scrollWidth == clientWidth`, `scrollHeight == clientHeight` (перебор 0×0); зумы 0.8/1.0/1.25/1.5 — 32 строки, все 0×0.
+- Короткие окна: 1280×400 — документ 0×0, внутренний скролл панели 285px (скроллится); 1280×500 — 185px; 768×600 — 56px; 390×500 — 156px. Карточка прижимается к верху, не обрезается.
+- Geometry decor-элементов (brand/hero) на mobile: ни одного overrun на 24 комбинациях (4 размера × 6 зумов).
+
+### Кадры и документы
+- `e2e/design-screenshots-3c7b2a.spec.ts` — 6 канонических кадров `docs/screenshots/3c7b2a-{login,register}-{desktop,wide,mobile}.png` (снимаются **только** в классическом проекте, гостевой вид — auth-экран сам по себе). `make screenshots` обновлён: запускает обе screenshot-спеки (12 passed).
+- `docs/screenshots/3c7b2a-before-{login,register}-{desktop,mobile}.png` — архивные кадры «до» (из git, коммит 3c.7b-2); вручную не переснимаются.
+- `docs/design/compare.html` — раздел 13 «Auth: фикс viewport (3c.7b-2a)» с числами замеров (до: 1330×900; после: 1280×800; 1920: 1970×1180 → 1920×1080).
+- ADR 0022 — «Поправка 3c.7b-2a» (корень, фикс, страж, замеры).
+- TECH_DEBT: +TD-42 (случайные логины `uniqueLogin('shot')` в шапке/профиле канонических кадров библиотеки — пиксельный diff только в строке заголовка при каждой `make screenshots`; замечено при регенерации, не чинить молча).
+- Перегенерированные `3c6-*`/`3c7b2-*`: auth-кадры — из-за сдвига ламп (ожидаемо; backdrop-стекло карточки пересэмплировало фоновое свечение), библиотека — только текст случайных логинов (TD-42), `3c7b2-library-models-desktop` и `3c6-library-empty-mobile` — идентичны.
+
+### Проверено (команда → результат)
+| Команда | Результат |
+|---|---|
+| `cd frontend && npx tsc --noEmit` / `npm run lint` | OK / 0 ошибок |
+| `cd frontend && npx vitest run src` | 15 файлов / 159 тестов passed |
+| `cd frontend && npm run build` | ✓; index JS 338.84 kB / gzip 106.24 kB — **не изменился** (фикс CSS-only); CSS 29,159→29,305 B raw, gzip 6,864→6,905 B = **+41 B gzip** к базе 3c.7b-2 (в бюджете ≤ 15 kB); ViewerPage 1012.11 kB / gzip 272.41 kB — без изменений |
+| `cd frontend && npm run gen:api:check` | `schema.ts is up to date` |
+| `make test` | Models 81 + Gateway 111, 0 failed |
+| `make e2e` | **87 passed, 3 skipped, 0 failed** (3 skipped: 2 — https-only тесты `https-viewer.spec.ts` на http-стенде, как в базовой линии; 1 — 3c7b2a-кадры в неклассическом проекте) |
+| `make e2e-https` | **89 passed, 1 skipped, 0 failed** (1 skipped — 3c7b2a-кадры в неклассическом проекте) |
+| `make check-prod` | PASS (production-профиль: порты Caddy, без dev-origins, TLS) |
+| `make screenshots` | 12 passed; 6 `3c7b2a-*` добавлены, `3c6-*`/`3c7b2-*` перегенерированы |
+
+Субагенты: не использовались.
+
+### Не сделано / отложено
+- 3D auth-объект — 3c.7b-4 (запрет шага).
+- 3c.7b-3 (P6) и всё дальше — **стоп по команде человека**.
+- Фикс TD-42 (детерминированные логины в screenshot-спеке) — не по задаче.
+
+### Риски и замечания
+- `overflow: clip` на `.auth-panel` слегка обрезает тень карточки (`--shadow-card` — чёрная на тёмном) — визуально незаметно; альтернатива (`padding` под тень) ломала бы «ровно viewport».
+- Красный/зелёный стража воспроизведены на том же e2e-стенде (`3dpaint-e2e`), без изменения остальных специк.
+
+### Вопросы к человеку
+1. Принять bugfix: слить `step/3c7b2a-auth-viewport-fix` в `main` (покрывает и 3c.7b-2 — ветка от её tip)?
+2. Визуально подтвердить кадры `3c7b2a-*` и раздел `#s-7b2a` в `compare.html`.
+
+### Решения, ждущие подтверждения
+- Слияние `step/3c7b2a-auth-viewport-fix` в `main` (вместе с 3c.7b-2).
+- Дальше — 3c.7b-3 (P6) только по отдельной команде.
 
 ---
 
