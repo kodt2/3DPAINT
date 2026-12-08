@@ -141,8 +141,9 @@
   flex-direction: column;
   padding: 1.5rem;
   isolation: isolate;
-  /* 3c.7b-2a: horizontal overflow is clipped (decor can never create a
-     horizontal page scrollbar); vertical scrolling is INTERNAL to this
+  /* 3c.7b-2a: horizontal overflow is clipped (nothing painted inside the
+     panel can create a horizontal page scrollbar); vertical scrolling is
+     INTERNAL to this
      column only, and only when the card genuinely does not fit (short
      windows / high zoom). overscroll-behavior keeps momentum scrolling
      from chaining to the document. */
@@ -152,34 +153,51 @@
   overscroll-behavior: contain;
 }
 
-/* Legacy decorative neon lamps behind the card.
-   3c.7b-2a: the lamps sit INSIDE the panel's clipping box — no negative
-   offsets (before the fix right: -50px / bottom: -100px stretched the
-   document and produced the spurious scrollbars). The 85px blur + 0.55
-   opacity keep the glow soft even with the edges clipped. */
-.auth-panel::before,
-.auth-panel::after {
+/*
+ * Legacy decorative neon lamps behind the card. 3c.7b-2b: they live on
+ * the FULL-VIEWPORT .auth-lamps layer (the aria-hidden element, first
+ * child of .auth-page), NOT inside .auth-panel. Since 3c.7b-2a the panel
+ * is the scroll container and its left edge is exactly the 60% boundary:
+ * the lamps painted in the panel were cut there into a hard vertical
+ * band (the "seam"; max pixel delta 71 at 1280x800). On the page level
+ * the glow crosses the boundary continuously — it is clipped only by the
+ * page itself, i.e. at the screen edges (no negative offsets, so the
+ * document is not stretched — the 3c.7b-2a invariant holds). Positions
+ * mirror the old panel corners per breakpoint (see the media queries).
+ * z-index 0 + DOM order (before the columns) keeps the lamps behind the
+ * card and the brand/hero text and above the page glow
+ * (.auth-page::before, z-index -1).
+ */
+.auth-lamps {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.auth-lamps::before,
+.auth-lamps::after {
   content: '';
   position: absolute;
   width: 230px;
   height: 230px;
   border-radius: 50%;
   filter: blur(85px);
-  z-index: -1;
   opacity: 0.55;
-  pointer-events: none;
 }
 
-.auth-panel::before {
+/* Desktop: the panel corners are the screen top-right and the bottom of
+   the 60% boundary. */
+.auth-lamps::before {
   background: var(--auth-neon-purple);
   top: 0;
   right: 0;
 }
 
-.auth-panel::after {
+.auth-lamps::after {
   background: var(--auth-neon-cyan);
   bottom: 0;
-  left: 0;
+  left: 60%;
 }
 
 /*
@@ -197,7 +215,10 @@
   border-radius: var(--radius-card);
   border: 1px solid var(--glass-border);
   background: var(--glass-card);
-  box-shadow: var(--shadow-card);
+  /* 3c.7b-2b: the auth-only shadow (70px blur, see --auth-shadow-card)
+     — the global --shadow-card (90px) crossed the 60% boundary and was
+     clipped there into a visible band. */
+  box-shadow: var(--auth-shadow-card);
   -webkit-backdrop-filter: blur(var(--glass-blur-card));
   backdrop-filter: blur(var(--glass-blur-card));
 }
@@ -569,6 +590,16 @@
   .auth-visual {
     padding: 2rem;
   }
+
+  /* 3c.7b-2b: the panel is the bottom 60vh row — its corners are the
+     screen bottom-left and the 40vh line at the right edge. */
+  .auth-lamps::before {
+    top: 40vh;
+  }
+
+  .auth-lamps::after {
+    left: 0;
+  }
 }
 
 /* ===== Mobile: the scene becomes a full-bleed backdrop (legacy <=768px) ===== */
@@ -653,6 +684,13 @@
 
   .auth-social-grid {
     gap: 10px;
+  }
+
+  /* 3c.7b-2b: the panel is the full screen — the lamps sit in the screen
+     corners (cyan bottom-left; purple top-right already matches the
+     base rule). */
+  .auth-lamps::after {
+    left: 0;
   }
 
   /* The legacy focus-within fade: the decoration steps aside while the
