@@ -93,6 +93,10 @@ export function AuthPage() {
 
   return (
     <main className="auth-page">
+      {/* 3c.7b-2b: the neon lamps live on this full-viewport layer, not in
+          the clipped .auth-panel — their glow crosses the 60% boundary
+          continuously instead of being cut into a vertical seam. */}
+      <div className="auth-lamps" aria-hidden="true" />
       <div className="auth-visual">
         {/* 3c.7b-4: the Three.js scene (auth-object.glb) mounts here. */}
         <div className="auth-scene" data-auth-scene aria-hidden="true" />

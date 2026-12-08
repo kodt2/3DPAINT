@@ -1,0 +1,647 @@
+/*
+ * Library screen (step 3c.2; 3c.7b-2: the legacy "Premium Dark Asset Hub"
+ * shell — sidebar + asset cards, docs/design/LEGACY_UI.md §3).
+ *
+ * Blur budget on this screen (ADR 0022, "Поправка (3c.7b-2)"): exactly two
+ * static backdrop-filter layers — the sidebar (.app-sidebar) and the
+ * upload panel (index.css .upload-panel). The mobile topbar and the model
+ * cards are translucent without blur.
+ */
+
+/* ===== App shell ===== */
+
+.app-shell {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.app-content {
+  min-width: 0;
+}
+
+.app-topbar {
+  display: none;
+}
+
+/* ===== Sidebar (legacy .sidebar) ===== */
+
+.app-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.375rem 1rem;
+  border-right: 1px solid var(--glass-border);
+  background: var(--glass-panel);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-panel);
+}
+
+.sidebar-profile {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 0.25rem;
+}
+
+.sidebar-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--accent-gradient);
+  box-shadow: var(--accent-glow);
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.sidebar-status-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--secondary);
+  box-shadow: 0 0 14px var(--secondary);
+}
+
+.sidebar-profile-meta {
+  min-width: 0;
+}
+
+.sidebar-name {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-login {
+  margin: 0.1rem 0 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.69rem 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text);
+  font-size: 0.925rem;
+  text-decoration: none;
+  transition:
+    border-color 0.28s ease,
+    box-shadow 0.28s ease,
+    background-color 0.28s ease;
+}
+
+.sidebar-nav-item:hover,
+.sidebar-nav-item[aria-current='page'] {
+  border-color: rgba(138, 43, 226, 0.8);
+  box-shadow: 0 0 20px rgba(138, 43, 226, 0.24);
+}
+
+.sidebar-nav-item[aria-current='page'] {
+  background: var(--accent-soft);
+}
+
+.sidebar-nav-icon {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  color: var(--accent-text);
+}
+
+.sidebar-footer {
+  margin-top: auto;
+}
+
+.sidebar-logout {
+  width: 100%;
+  padding: 0.55rem 1.1rem;
+}
+
+/* Drawer-only controls (hidden on desktop). */
+.sidebar-head {
+  display: none;
+}
+
+.sidebar-close {
+  display: none;
+  place-items: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  padding: 0;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+/* ===== Main content ===== */
+
+.library-page {
+  max-width: none;
+  padding: 1.375rem;
+}
+
+.library-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 0.9rem;
+}
+
+.library-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.library-greeting {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+/* ===== Model cards (legacy .asset-card) =====
+   The grid is a plain (non-blur) surface: cards are translucent without
+   backdrop-filter (ADR 0022 blur budget). */
+
+/* The 16.5rem minimum keeps the card content wide enough for the actions
+   row to stay on one line (legacy grid used minmax(280px, 1fr)); at 1280 px
+   with the 320 px sidebar that yields 3 columns, not 4 squeezed ones. */
+.library-grid {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16.5rem, 1fr));
+  gap: 1rem;
+}
+
+.library-card {
+  display: grid;
+  align-content: start;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-card);
+  box-shadow: var(--shadow-card);
+  transition:
+    border-color var(--transition),
+    box-shadow var(--transition),
+    background-color var(--transition);
+}
+
+/* Hover lift: transform only when the user has not asked for reduced
+   motion (step 3c.7b-2 requirement); the border/shadow highlight stays. */
+@media (prefers-reduced-motion: no-preference) {
+  .library-card:hover {
+    transform: translateY(-2px);
+  }
+}
+
+.library-card:hover {
+  border-color: var(--glass-border-strong);
+  background: rgba(24, 26, 38, 0.55);
+  box-shadow: var(--shadow-pop);
+}
+
+/* Fixed 16:10 preview slot: no layout shift while the image loads, and
+   the skeleton/placeholder fill exactly the same box. */
+.library-preview-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  border: 1px solid var(--glass-border);
+  background: rgba(13, 13, 18, 0.5);
+}
+
+.library-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.library-preview-skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04),
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.04)
+  );
+  background-size: 220% 100%;
+  animation: library-shimmer 1.6s linear infinite;
+}
+
+@keyframes library-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.library-preview-fallback {
+  position: absolute;
+  inset: 0;
+}
+
+/* The placeholder reproduces the legacy server SVG
+   (services/models/Services/FileStorageService.cs, TEMP until Phase 6). */
+.library-placeholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.library-card-name {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5; /* mirrored by .library-skeleton-line */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-card-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  line-height: 1.5; /* mirrored by .library-skeleton-line-short */
+}
+
+/* Status badges (step 5.1, restyled 3c.7b-2 after the legacy badges).
+   The class is per status so each state is distinct (legacy: green
+   «Ready for Print», orange «Processing», red «Failed»). */
+.library-card-status {
+  margin: 0;
+  padding: 0.1rem 0.55rem;
+  width: fit-content;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+}
+
+.library-card-status-pending {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.1);
+  color: var(--warning);
+}
+
+.library-card-status-uploaded {
+  border-color: rgba(0, 240, 255, 0.35);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.library-card-status-ready {
+  /* legacy .badge.ready: #84ffd2 / border rgba(132,255,210,.45) */
+  border-color: rgba(132, 255, 210, 0.45);
+  background: rgba(124, 244, 202, 0.1);
+  color: var(--success-bright);
+}
+
+.library-card-status-unknown {
+  background: var(--glass);
+  color: var(--text-muted);
+}
+
+.library-card-status-processing {
+  /* --accent-strong fails 4.5:1 on --accent-soft (measured 4.06); the
+     lighter --accent-bright passes with margin (≈ 6.6:1). */
+  border-color: rgba(156, 77, 255, 0.5);
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+.library-card-status-failed {
+  border-color: rgba(255, 123, 159, 0.5);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.library-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* The actions must stay on ONE row even in the narrowest 4-column grid cell
+   (1280 px viewport ≈ 190 px of card content): both controls share the link
+   metrics, and the row height is the global button min-height (2.25rem),
+   mirrored by .library-skeleton-actions. */
+.library-card-actions .library-open-3d,
+.library-card-actions button {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+/* The card «Открыть 3D» is the primary button (legacy gradient). */
+.library-open-3d {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--accent-gradient);
+  box-shadow: var(--accent-glow);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  transition:
+    transform var(--transition),
+    box-shadow var(--transition),
+    filter var(--transition);
+}
+
+.library-open-3d:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.1);
+  box-shadow: var(--accent-glow), 0 14px 34px rgba(138, 43, 226, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-open-3d:hover {
+    transform: none;
+  }
+}
+
+.library-card-actions .danger {
+  border-color: rgba(255, 123, 159, 0.55);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.library-card-actions .danger:hover:not(:disabled) {
+  background: rgba(255, 107, 107, 0.2);
+  border-color: var(--danger);
+}
+
+.library-confirm-question {
+  font-weight: 600;
+}
+
+/* ===== Empty / loading / error states ===== */
+
+.library-empty {
+  margin: 2rem auto;
+  padding: 1.75rem 1.5rem;
+  max-width: 34rem;
+  text-align: center;
+  border: 1px dashed var(--glass-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--glass-panel);
+  color: var(--text-muted);
+}
+
+.library-empty-icon {
+  display: block;
+  margin: 0 auto 0.75rem;
+  width: 3rem;
+  height: 3rem;
+  color: var(--text-faint);
+}
+
+.library-loading {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16.5rem, 1fr)); /* = .library-grid */
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+/* The skeleton mirrors a loaded card metric-for-metric (same grid gap,
+   padding, preview slot and line heights) so swapping in the real cards
+   causes no layout shift (checked by e2e: identical bounding boxes). */
+.library-skeleton-card {
+  display: grid;
+  align-content: start;
+  gap: 0.45rem; /* = .library-card */
+  padding: 0.85rem; /* = .library-card */
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-card);
+}
+
+.library-skeleton {
+  border-radius: 0.5rem;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05),
+    rgba(255, 255, 255, 0.12) 50%,
+    rgba(255, 255, 255, 0.05)
+  );
+  background-size: 220% 100%;
+  animation: library-shimmer 1.6s linear infinite;
+}
+
+.library-skeleton-preview {
+  width: 100%;
+  aspect-ratio: 16 / 10; /* = .library-preview-wrap */
+  border: 1px solid var(--glass-border);
+  border-radius: 0.75rem;
+}
+
+/* 1rem * 1.5 = the .library-card-name line box. */
+.library-skeleton-line {
+  height: 1.5rem;
+  width: 75%;
+}
+
+/* 0.9rem * 1.5 = the .library-card-meta line box. */
+.library-skeleton-line-short {
+  height: 1.35rem;
+  width: 45%;
+}
+
+/* 0.8rem * 1.5 + padding + border = a .library-card-status pill. */
+.library-skeleton-badge {
+  height: calc(0.8rem * 1.5 + 0.2rem + 2px);
+  width: 6.5rem;
+  border-radius: var(--radius-pill);
+}
+
+/* The card actions row: the global button min-height wins over the
+   compact padding (2.25rem), so this box must match it. */
+.library-skeleton-actions {
+  height: 2.25rem;
+  width: 8rem;
+  border-radius: var(--radius-sm);
+}
+
+@media (pointer: coarse) {
+  .library-skeleton-actions {
+    height: var(--touch-target); /* = the coarse-pointer button min-height */
+  }
+}
+
+.library-error {
+  margin-top: 1.5rem;
+  padding: 1.5rem;
+  text-align: center;
+  border: 1px solid rgba(255, 123, 159, 0.45);
+  border-radius: var(--radius-lg);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ===== Pagination (legacy pill, glass-panel without blur) ===== */
+
+.library-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1.5rem;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 0.5rem 1rem;
+  width: fit-content;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  background: var(--glass-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.library-pagination button {
+  padding: 0.35rem 0.9rem;
+}
+
+.library-pagination button:disabled {
+  cursor: default;
+}
+
+/* ===== Mobile (≤768px): the sidebar becomes a drawer ===== */
+
+@media (max-width: 768px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--glass-border);
+    /* Solid-ish glass without backdrop-filter: the blur budget on this
+       screen is spent on the sidebar and the upload panel. */
+    background: var(--glass-strong);
+  }
+
+  .app-menu-toggle {
+    display: grid;
+    place-items: center;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    padding: 0;
+  }
+
+  .app-menu-toggle-icon {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+
+  .app-topbar-brand {
+    font-size: 0.95rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+  }
+
+  .app-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    display: none;
+    width: min(320px, 85vw);
+    border-right: 1px solid var(--glass-border);
+  }
+
+  .app-sidebar-open {
+    display: flex;
+    animation: sidebar-slide-in 0.25s ease;
+  }
+
+  @keyframes sidebar-slide-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+
+  .sidebar-head {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .sidebar-close {
+    display: grid;
+  }
+
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: block;
+    border: 0;
+    padding: 0;
+    width: 100%;
+    background: rgba(5, 5, 10, 0.6);
+  }
+
+  .library-page {
+    padding: 1rem 0.75rem;
+  }
+
+  .library-grid,
+  .library-loading {
+    grid-template-columns: 1fr;
+  }
+}

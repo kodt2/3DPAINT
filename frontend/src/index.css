@@ -18,7 +18,11 @@ html {
 
 body {
   margin: 0;
+  /* 3c.7b-2a: dvh cascade — the background follows the dynamic viewport
+     (iOS Safari address bar), so the grid/glow never leaves an empty band
+     below the page when the address bar hides. */
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -27,8 +31,9 @@ body {
 }
 
 /*
- * Decorative background layer: two soft glows + a seamless hexagonal grid
- * (SVG data-URI; the only URL in the bundle — an XML namespace, no
+ * Decorative background layer (3c.7b-2: unified with the legacy auth body
+ * — a single radial from the soft #171726 tone) + a seamless hexagonal
+ * grid (SVG data-URI; the only URL in the bundle — an XML namespace, no
  * network request). pointer-events: none, behind everything.
  */
 body::before {
@@ -38,8 +43,7 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(42rem 30rem at 12% -8%, var(--bg-glow-1), transparent 65%),
-    radial-gradient(46rem 34rem at 108% 112%, var(--bg-glow-2), transparent 65%),
+    var(--bg-gradient),
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5'><g fill='none' stroke='rgba(192,132,252,0.05)' stroke-width='1'><path d='M14 0 28 8.08 28 24.25 14 32.33 0 24.25 0 8.08Z'/><path d='M0 24.25 14 32.33 14 48.5 0 56.6 -14 48.5 -14 32.33Z'/><path d='M28 24.25 42 32.33 42 48.5 28 56.6 14 48.5 14 32.33Z'/></g></svg>");
 }
 
@@ -155,7 +159,9 @@ input[type='checkbox'] {
 }
 
 /* Auth screens (3c.7b-1): the flipping card lives in
-   features/auth/auth.css (the legacy design port). */
+   features/auth/auth.css (the legacy design port).
+   Library screen (3c.7b-2): the app shell (sidebar + mobile drawer) and
+   the model cards live in features/library/library.css. */
 
 /* SPA 404 (step 3c.6, ADR 0022) */
 .notfound-card {
@@ -216,157 +222,18 @@ input[type='checkbox'] {
   color: var(--text-muted);
 }
 
-/* ===== Library (step 3c.2) ===== */
-
-.library-grid {
-  list-style: none;
-  margin: 1.5rem 0 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
-  gap: 1rem;
-}
-
-.library-card {
-  display: grid;
-  gap: 0.45rem;
-  padding: 0.85rem;
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
-  box-shadow: var(--shadow-panel);
-  transition:
-    transform var(--transition),
-    border-color var(--transition),
-    box-shadow var(--transition);
-}
-
-.library-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--glass-border-strong);
-  box-shadow: var(--shadow-pop);
-}
-
-.library-preview,
-.library-preview-fallback {
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  border-radius: var(--radius-sm);
-}
-
-.library-preview-fallback {
-  display: grid;
-  place-items: center;
-  font-family: var(--font-display);
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: var(--text-faint);
-  border: 1px dashed var(--glass-border-strong);
-  background: rgba(13, 13, 18, 0.4);
-}
-
-.library-card-name {
-  margin: 0;
-  font-size: 1rem;
-  overflow-wrap: anywhere;
-}
-
-.library-card-meta {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-/* Model status badge (step 5.1): shown only for non-Ready statuses. */
-.library-card-status {
-  margin: 0;
-  padding: 0.1rem 0.55rem;
-  width: fit-content;
-  border: 1px solid var(--glass-border-strong);
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-size: 0.8rem;
-}
-
-.library-card-status-failed {
-  border-color: rgba(255, 155, 155, 0.45);
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.library-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-}
-
-.library-card-actions button {
-  padding: 0.35rem 0.7rem;
-}
-
-.library-card-actions .danger {
-  border-color: rgba(255, 155, 155, 0.55);
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.library-card-actions .danger:hover:not(:disabled) {
-  background: rgba(255, 107, 107, 0.2);
-  border-color: var(--danger);
-}
-
-.library-confirm-question {
-  font-weight: 600;
-}
-
-.library-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1rem;
-  margin-top: 1.5rem;
-  padding: 0.6rem 1.25rem;
-  width: fit-content;
-  margin-left: auto;
-  margin-right: auto;
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-pill);
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
-}
-
-.library-pagination button {
-  padding: 0.35rem 0.9rem;
-}
-
-.library-pagination button:disabled {
-  cursor: default;
-}
-
-.library-logout {
-  margin-top: 1.5rem;
-}
-
-.library-logout button {
-  padding: 0.55rem 1.1rem;
-}
-
-/* ===== Upload panel (step 3c.4) ===== */
+/* ===== Upload panel (step 3c.4; 3c.7b-2: legacy glass-panel recipe) =====
+   The upload panel is one of the two static backdrop-blur layers of the
+   library screen (ADR 0022 blur budget; the other is the sidebar). */
 
 .upload-panel {
   margin: 0 0 1.5rem;
   padding: 1.1rem 1.25rem;
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
+  border-radius: var(--radius-lg);
+  background: var(--glass-panel);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
   box-shadow: var(--shadow-panel);
 }
 
@@ -493,7 +360,7 @@ input[type='checkbox'] {
   transition: width 0.2s ease;
 }
 
-/* ===== 3D viewer (step 3c.3) ===== */
+/* ===== 3D viewer (step 3c.3; 3c.7b-2: common tokens only, no logic) ===== */
 
 .viewer-page {
   display: flex;
@@ -642,13 +509,26 @@ input[type='checkbox'] {
   font-variant-numeric: tabular-nums;
 }
 
-.library-open-3d {
+/* The «← В библиотеку» return links: the common ghost button style.
+   (The card «Открыть 3D» button lives in features/library/library.css.) */
+.viewer-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   text-decoration: none;
   font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--accent-text);
+  font-weight: 500;
+  color: var(--text);
+  background: var(--glass-panel);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  padding: 0.4rem 0.85rem;
+  transition:
+    background-color var(--transition),
+    border-color var(--transition);
 }
 
-.library-open-3d:hover {
-  text-decoration: underline;
+.viewer-back:hover {
+  background: var(--accent-soft);
+  border-color: var(--glass-border-strong);
 }

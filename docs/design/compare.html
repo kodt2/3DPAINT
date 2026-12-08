@@ -67,6 +67,11 @@
     gap: 10px;
   }
   .pair.single { grid-template-columns: 1fr; }
+  .trio {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
   figure { margin: 0; min-width: 0; }
   figure img {
     display: block;
@@ -93,6 +98,7 @@
     align-self: center;
   }
   .tag.old { background: rgba(138, 43, 226, 0.22); color: #d9b8ff; }
+  .tag.mid { background: rgba(251, 191, 36, 0.14); color: #fbbf24; }
   .tag.new { background: rgba(0, 240, 255, 0.14); color: var(--cyan); }
   .tag.none { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
   .no-new {
@@ -116,6 +122,7 @@
   @media (max-width: 900px) {
     .widths { grid-template-columns: 1fr; }
     .pair { grid-template-columns: 1fr; }
+    .trio { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -124,8 +131,9 @@
   <h1>Старый (Razor) vs новый (SPA 3c.6) — сравнение экранов</h1>
   <p>Шаг 3c.7a: разведка и спецификация. Старые кадры — живой legacy-стенд (тег <code>pre-razor-removal</code>),
   новые — скриншоты дизайна 3c.6. Ширина пары: <b>1280×800</b> (desktop) и <b>390×844</b> (mobile).</p>
-  <p>Формат: слева <span class="tag old">OLD</span> — старый дизайн, справа <span class="tag new">NEW</span> — новый.
-  «Нет в новом» — экран/состояние, которого в SPA нет (см. <code>DISCREPANCIES.md</code>).</p>
+  <p>Формат: <span class="tag old">OLD</span> — старый дизайн (Razor), <span class="tag mid">3C.6</span> — промежуточный
+  дизайн 3c.6, <span class="tag new">NEW</span> — текущий (3c.7b-2, «ТЗ → старый»).
+  «Нет» — экран/состояние, которого в данной версии нет (см. <code>DISCREPANCIES.md</code>).</p>
   <nav class="toc" aria-label="Экраны">
     <a href="#s-login">Вход</a>
     <a href="#s-login-error">Вход: ошибка</a>
@@ -138,6 +146,9 @@
     <a href="#s-upload-error">Загрузка: ошибка</a>
     <a href="#s-sidebar">Sidebar: свёрнут</a>
     <a href="#s-new-only">Только в новом</a>
+    <a href="#s-7b2">Библиотека 3c.7b-2 (old/3c.6/new)</a>
+    <a href="#s-7b2a">Auth: фикс viewport (3c.7b-2a)</a>
+    <a href="#s-7b2b">Auth: фикс шва на границе 60% (3c.7b-2b)</a>
   </nav>
 </header>
 <main>
@@ -410,11 +421,186 @@
     </div>
   </section>
 
+  <section id="s-7b2">
+    <h2>12. Библиотека: old / 3c.6 / новое (3c.7b-2)</h2>
+    <p class="note">Шаг 3c.7b-2: каркас библиотеки (sidebar, карточки P4/P5) и возврат глобальных токенов
+    к значениям «ТЗ → старый» (ADR 0022). Слева — legacy, по центру — промежуточный 3c.6, справа — текущий.
+    Кадры: <code>docs/screenshots/3c7b2-*.png</code>.</p>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Пустая библиотека (1280)</h3>
+    <div class="trio">
+      <figure>
+        <img src="../screenshots/legacy/legacy-library-empty-1280.png" alt="Legacy: пустая библиотека">
+        <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c6-library-empty-desktop.png" alt="3c.6: пустая библиотека">
+        <figcaption><span class="tag mid">3C.6</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-empty-desktop.png" alt="3c.7b-2: пустая библиотека">
+        <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Библиотека с моделями (1280)</h3>
+    <div class="trio">
+      <figure>
+        <img src="../screenshots/legacy/legacy-library-cards-1280.png" alt="Legacy: карточки">
+        <figcaption><span class="tag old">OLD</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c6-library-with-models-desktop.png" alt="3c.6: карточки">
+        <figcaption><span class="tag mid">3C.6</span><span>1280×800</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-models-desktop.png" alt="3c.7b-2: карточки во всех статусах">
+        <figcaption><span class="tag new">NEW</span><span>1280×800 (5 статусов + длинное имя)</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Mobile: библиотека и drawer (390)</h3>
+    <div class="trio">
+      <figure>
+        <img src="../screenshots/legacy/legacy-library-cards-390.png" alt="Legacy: библиотека, mobile">
+        <figcaption><span class="tag old">OLD</span><span>390×844</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c6-library-with-models-mobile.png" alt="3c.6: библиотека, mobile">
+        <figcaption><span class="tag mid">3C.6</span><span>390×844</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-drawer-open-mobile.png" alt="3c.7b-2: открытый drawer, mobile">
+        <figcaption><span class="tag new">NEW</span><span>390×844 (drawer открыт)</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Ошибка загрузки списка</h3>
+    <div class="trio">
+      <figure>
+        <div class="no-new">Нет в legacy (нет состояния ошибки списка)</div>
+        <figcaption><span class="tag old">OLD</span><span>—</span></figcaption>
+      </figure>
+      <figure>
+        <div class="no-new">Нет кадра в 3c.6 (состояние было, канонического кадра не снимали)</div>
+        <figcaption><span class="tag mid">3C.6</span><span>—</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2-library-error-desktop.png" alt="3c.7b-2: ошибка загрузки списка">
+        <figcaption><span class="tag new">NEW</span><span>1280×800</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="s-7b2a">
+    <h2>13. Auth: фикс viewport (3c.7b-2a)</h2>
+    <p class="note">Баг: на <code>/spa/login</code> и <code>/spa/register</code> при зуме 100% были горизонтальный и вертикальный
+    скроллбары без содержимого (decor-лампы с отрицательными сдвигами растягивали документ: при 1280×800
+    <code>scrollWidth 1330 / scrollHeight 900</code>, при 1920×1080 — <code>1970 / 1180</code>). После фикса документ
+    ровно viewport: <code>1280×800 → 1280×800</code>, <code>1920×1080 → 1920×1080</code>, все размеры и зумы 0.8–1.5 — 0.
+    Внутренний скролл карточки — только если карточка не помещается по вертикали (проверено на окнах 1280×400 и короче).
+    Канонические кадры сняты в проекте с классическими скроллбарами (<code>--hide-scrollbars</code> убран):
+    headless-Chromium по умолчанию скроллбары прячет, поэтому в кадре «до» скроллбар не виден — баг не виден глазом
+    на самом снимке, он виден в замерах. Детали — ADR 0022 «Поправка 3c.7b-2a», страж — <code>e2e/viewport-overflow.spec.ts</code>.</p>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Вход: до / после (1280)</h3>
+    <div class="pair">
+      <figure>
+        <img src="../screenshots/3c7b2a-before-login-desktop.png" alt="До фикса: вход, 1280">
+        <figcaption><span class="tag old">ДО (3C.7B-2)</span><span>1280×800 · scroll 1330×900</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2a-login-desktop.png" alt="После фикса: вход, 1280">
+        <figcaption><span class="tag new">ПОСЛЕ (3C.7B-2A)</span><span>1280×800 · scroll 1280×800</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Регистрация: до / после (1280)</h3>
+    <div class="pair">
+      <figure>
+        <img src="../screenshots/3c7b2a-before-register-desktop.png" alt="До фикса: регистрация, 1280">
+        <figcaption><span class="tag old">ДО (3C.7B-2)</span><span>1280×800 · scroll 1330×900</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2a-register-desktop.png" alt="После фикса: регистрация, 1280">
+        <figcaption><span class="tag new">ПОСЛЕ (3C.7B-2A)</span><span>1280×800 · scroll 1280×800</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">После фикса: wide 1920 и mobile 390</h3>
+    <div class="widths">
+      <div>
+        <div class="pair single">
+          <figure>
+            <img src="../screenshots/3c7b2a-login-wide.png" alt="Вход после фикса, 1920">
+            <figcaption><span class="tag new">ПОСЛЕ</span><span>1920×1080 · scroll 1920×1080</span></figcaption>
+          </figure>
+        </div>
+      </div>
+      <div>
+        <div class="pair single">
+          <figure>
+            <img src="../screenshots/3c7b2a-login-mobile.png" alt="Вход после фикса, 390">
+            <figcaption><span class="tag new">ПОСЛЕ</span><span>390×844 · scroll 390×844</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-7b2b">
+    <h2>14. Auth: фикс шва на границе 60% (3c.7b-2b)</h2>
+    <p class="note">Баг: после фикса viewport (3c.7b-2a) <code>.auth-panel</code> стала контейнером внутреннего скролла
+    (<code>overflow: clip</code>), и её левый край — ровно граница 60%: всё, что рисовалось в панели, обрезалось там.
+    Neon-лампы (<code>.auth-panel::before/::after</code>) и тень карточки (<code>--shadow-card</code>, blur 90px) были внутри
+    панели — на 1280×800 это читалось как вертикальная полоса на x=768 (макс. пиксельная разница 71 из 765;
+    A/B: выключить cyan-лампу → 16, выключить всё декор → 4, т.е. именно обрезка создавала шов).
+    Фикс (CSS-only): лампы переехали на полновьюпортный слой <code>.auth-lamps</code> (ария-hidden, обрезаются только краями
+    экрана — свечение проходит через границу непрерывно), тень карточки — auth-only токен blur 70px (hover 78px,
+    глобальный <code>--shadow-card</code> не тронут — им пользуются карточки библиотеки). Остаточная разница после фикса:
+    20 (в нижней половине карточки, тень обрывается на 70px-размытии — согласованный trade-off варианта (b)),
+    таблёт 40vh-линия — 13 (уровень фона). Страж — <code>e2e/auth-seam.spec.ts</code> (структурные инварианты: лампы
+    на <code>.auth-lamps</code>, а не в панели; blur тени ≤70px, ≤78px на hover). Детали — ADR 0022 «Поправка 3c.7b-2b».</p>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Вход: до / после (1280)</h3>
+    <div class="pair">
+      <figure>
+        <img src="../screenshots/3c7b2b-before-login-desktop.png" alt="До фикса: вход, 1280, шов на границе">
+        <figcaption><span class="tag old">ДО (3C.7B-2A)</span><span>1280×800 · шов x=768, Δ71</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2a-login-desktop.png" alt="После фикса: вход, 1280">
+        <figcaption><span class="tag new">ПОСЛЕ (3C.7B-2B)</span><span>1280×800 · Δ20</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">Регистрация: до / после (1280)</h3>
+    <div class="pair">
+      <figure>
+        <img src="../screenshots/3c7b2b-before-register-desktop.png" alt="До фикса: регистрация, 1280, шов на границе">
+        <figcaption><span class="tag old">ДО (3C.7B-2A)</span><span>1280×800 · шов x=768, Δ71</span></figcaption>
+      </figure>
+      <figure>
+        <img src="../screenshots/3c7b2a-register-desktop.png" alt="После фикса: регистрация, 1280">
+        <figcaption><span class="tag new">ПОСЛЕ (3C.7B-2B)</span><span>1280×800 · Δ20</span></figcaption>
+      </figure>
+    </div>
+
+    <h3 style="font-size:14px;color:var(--muted);margin:14px 0 8px">После фикса: mobile 390</h3>
+    <div class="pair single">
+      <figure>
+        <img src="../screenshots/3c7b2a-login-mobile.png" alt="Вход после фикса, 390">
+        <figcaption><span class="tag new">ПОСЛЕ</span><span>390×844 · шва нет (панель = весь экран)</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
 </main>
 <footer>
-  3c.7a · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
-  новое: <code>docs/screenshots/3c6-*.png</code>. Расхождения — <code>DISCREPANCIES.md</code>,
-  план переноса — <code>PORT_PLAN.md</code>, полный инвентарь — <code>LEGACY_UI.md</code>.
+  3c.7a / 3c.7b-2 / 3c.7b-2a / 3c.7b-2b · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
+  3c.6: <code>docs/screenshots/3c6-*.png</code>; 3c.7b-2: <code>docs/screenshots/3c7b2-*.png</code>; фикс viewport: <code>docs/screenshots/3c7b2a-*.png</code>;
+  фикс шва: <code>docs/screenshots/3c7b2b-*.png</code>.
+  Расхождения — <code>DISCREPANCIES.md</code>, план переноса — <code>PORT_PLAN.md</code>, полный инвентарь — <code>LEGACY_UI.md</code>.
 </footer>
 </body>
 </html>

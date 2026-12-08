@@ -99,13 +99,13 @@ Gateway (catch-all на Models убран).
 
 **Дизайн-система (с шага 3c.6, ADR 0022).** Тёмная glassmorphism-тема
 (фон `#0D0D12`, primary `#8A2BE2`, secondary `#00F0FF`, blur панелей 24 px,
-без переключателя темы), self-hosted шрифты Inter/Montserrat
-(`@fontsource`, подмножества `latin` + `cyrillic`, `font-display: swap`,
-без внешних доменов), hex-паттерн фона на `body::before`, видимый
-`:focus-visible`, тач-мишени ≥ 44 px на `pointer: coarse` (проверка на
-мобильном 390 px в e2e). Единственный источник значений —
-**`frontend/src/styles/tokens.css`** (CSS-переменные: палитра с
-задокументированным контрастом WCAG AA, включая семантические
+без переключателя темы), self-hosted шрифт Inter (`@fontsource`,
+подмножества `latin` + `cyrillic`, `font-display: swap`, без внешних
+доменов; Montserrat удалён в 3c.7b-1, решение Q3), hex-паттерн фона на
+`body::before`, видимый `:focus-visible`, тач-мишени ≥ 44 px на
+`pointer: coarse` (проверка на мобильном 390 px в e2e). Единственный
+источник значений — **`frontend/src/styles/tokens.css`** (CSS-переменные:
+палитра с задокументированным контрастом WCAG AA, включая семантические
 `--success`/`--warning`/`--danger`, типографика, радиусы, тени, blur,
 focus-кольцо); `frontend/src/index.css` собирает тему из этих токенов, а в
 компонентах цвета не пишутся. Чтобы поменять палитру/типографику — правьте
@@ -113,8 +113,32 @@ focus-кольцо); `frontend/src/index.css` собирает тему из э�
 (axe, WCAG 2.0/2.1 A+AA, Tab-ордер, focus-кольцо, мобильные тач-мишени);
 референсные скриншоты темы и состояний (login/register/library/upload/
 viewer/ошибки/«Модель не найдена»/SPA 404, 1280×800 и 390×844) —
-`docs/screenshots/3c6-*.png` (генерируются
-`frontend/e2e/design-screenshots.spec.ts`).
+`docs/screenshots/3c6-*.png`, `docs/screenshots/3c7b2-*.png`,
+`docs/screenshots/3c7b2a-*.png` и архивные «до»-кадры
+`docs/screenshots/3c7b2b-before-*.png` (генерируются
+`frontend/e2e/design-screenshots.spec.ts` и
+`frontend/e2e/design-screenshots-3c7b2a.spec.ts`). Страж от переполнения
+viewport (скроллбары без содержимого) —
+`frontend/e2e/viewport-overflow.spec.ts`; снимает кадры и проверяет
+overflow в том числе в проекте `chromium-classic-scrollbars` (headless-
+Chromium по умолчанию запускается с `--hide-scrollbars` и скроллбары
+прячет — без классического проекта баг в e2e невидим). Страж от «шва»
+на границе 60% auth-экрана (лампы на полновьюпортном слое `.auth-lamps`,
+a не в обрезаемой панели; blur тени карточки ≤70px / ≤78px на hover) —
+`frontend/e2e/auth-seam.spec.ts`.
+
+**Каркас библиотеки (с шага 3c.7b-2, ADR 0022 «Поправка 3c.7b-2»).**
+Глобальные токены переведены на значения legacy-дизайна («ТЗ → старый»,
+`docs/design/PORT_PLAN.md`), совпавшие `--auth-*` токены 3c.7b-1 слиты в
+глобальные. Экран библиотеки: слева glass-sidebar (профиль: имя/логин/
+инициалы-аватар, навигация «Библиотека», «Выйти»), на ≤768px —
+slide-in-drawer (hamburger, focus trap, Esc, возврат фокуса, `inert` на
+контенте). Карточки моделей: превью в фиксированном слоте 16:10 (skeleton
+пока грузится, SVG-placeholder в стиле legacy при отсутствии/ошибке —
+слот готов к превью Фазы 6), имя с truncation, размер/дата, бейджи всех 5
+статусов, «Открыть 3D»/«Удалить» (инлайн-подтверждение). Бюджет blur:
+на экране библиотеки ровно 2 статических `backdrop-filter`-слоя (sidebar и
+upload-панель). Сравнение old / 3c.6 / new — `docs/design/compare.html`
 
 **SPA 404 (с шага 3c.6, ADR 0022).** Незаписанная SPA-ссылка больше не
 тихо редиректит на index: catch-all роут рендерит экран «Страница не
@@ -198,9 +222,11 @@ tестового стенда: свой compose-проект `3dpaint-e2e`, с�
 (лимит входа 10/60 с может сработать при повторных прогонах).
 
 **`make screenshots`** — тот же одноразовый стенд, но гоняет только
-`design-screenshots.spec.ts` и **перегенерирует канонические скриншоты**
-`docs/screenshots/3c6-*.png` (единственная команда, которой разрешено в них
-писать). Обычный `make e2e` скриншоты не трогает — после прогона
+`design-screenshots.spec.ts` и `design-screenshots-3c7b2a.spec.ts` (плюс
+пропускает кадры 3c7b2a в неклассическом проекте) и
+**перегенерирует канонические скриншоты** `docs/screenshots/3c6-*.png`,
+`3c7b2-*.png`, `3c7b2a-*.png` (единственная команда, которой разрешено в
+них писать). Обычный `make e2e` скриншоты не трогает — после прогона
 `git status` остаётся чистым.
 
 **`make e2e-short`** (шаг 4.3b) — отдельный одноразовый стенд с токенами

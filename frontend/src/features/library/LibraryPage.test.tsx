@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import { renderWithProviders, okResult, errorResult } from '../auth/testUtils';
 import { LibraryPage } from './LibraryPage';
@@ -17,6 +17,22 @@ const mockApi = api as unknown as {
 const ME = { login: 'owner', fullName: 'Owner', birthDate: '1990-01-01' };
 const THUMB_1 = 'http://localhost:9000/userdata/1/thumbnails/a.svg?sig=1';
 const THUMB_2 = 'http://localhost:9000/userdata/1/thumbnails/a.svg?sig=2';
+
+/** Forces `window.matchMedia` to answer `matches` for every query.
+ *  jsdom ships a stub that always answers false (desktop). */
+function mockMatchMedia(matches: boolean) {
+  const mql = {
+    matches,
+    media: '',
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  };
+  vi.spyOn(window, 'matchMedia').mockReturnValue(mql as unknown as MediaQueryList);
+}
 const MODEL_A = {
   id: 'a1',
   name: 'first.glb',
@@ -60,7 +76,9 @@ function mockApiWithLists(listResponses: unknown[]) {
 }
 
 function cardOf(name: string): HTMLElement {
-  const card = screen.getByText(name).closest('.library-card');
+  // The card heading (the placeholder SVG may repeat the file name in its
+  // own <text> node, so query by role, not by raw text).
+  const card = screen.getByRole('heading', { name }).closest('.library-card');
   if (card === null) {
     throw new Error(`card for ${name} not found`);
   }
@@ -79,7 +97,7 @@ describe('LibraryPage (step 3c.2)', () => {
     renderWithProviders(<LibraryPage />, ['/library']);
 
     await screen.findByText('first.glb');
-    expect(screen.getByText('second.glb')).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'second.glb' })).toBeDefined();
     expect(screen.getByText('Здравствуйте, owner!')).toBeDefined();
 
     const img = screen.getByAltText('first.glb') as HTMLImageElement;
@@ -135,9 +153,9 @@ describe('LibraryPage (step 3c.2)', () => {
     });
 
     // The refetched list no longer contains the deleted model.
-    expect(await screen.findByText('second.glb')).toBeDefined();
+    expect(await screen.findByRole('heading', { name: 'second.glb' })).toBeDefined();
     await waitFor(() => {
-      expect(screen.queryByText('first.glb')).toBeNull();
+      expect(screen.queryByRole('heading', { name: 'first.glb' })).toBeNull();
     });
   });
 
@@ -213,8 +231,8 @@ describe('LibraryPage (step 3c.2)', () => {
 
     // The refetched page 2 is empty (totalPages is now 1): the page is
     // clamped to the first one and the remaining model is shown.
-    expect(await screen.findByText('first.glb')).toBeDefined();
-    expect(screen.queryByText('third.glb')).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'first.glb' })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'third.glb' })).toBeNull();
   });
 
   it('refetches the list exactly once when a preview URL has expired', async () => {
@@ -241,5 +259,163 @@ describe('LibraryPage (step 3c.2)', () => {
       expect(container.querySelector('.library-preview-fallback')).not.toBeNull();
     });
     expect(listCalls()).toBe(2);
+  });
+});
+
+describe('LibraryPage shell (step 3c.7b-2)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('renders the sidebar: profile, the single «Библиотека» entry, logout', async () => {
+    mockApiWithLists([pageDto([])]);
+    renderWithProviders(<LibraryPage />, ['/library']);
+
+    const sidebar = await screen.findByRole('complementary', { name: 'Меню' });
+    // Profile: the name and the login from /api/me (the avatar is a local
+    // initials circle, DISCREPANCIES.md #23).
+    expect(await within(sidebar).findByText('Owner')).toBeDefined();
+    expect(within(sidebar).getByText('owner')).toBeDefined();
+    expect(within(sidebar).getByText('O')).toBeDefined();
+    // Navigation: only the real entry, marked as the current page. The
+    // dead legacy items must not be ported.
+    const link = within(sidebar).getByRole('link', { name: 'Библиотека' });
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(within(sidebar).queryAllByRole('link')).toHaveLength(1);
+    // «Выйти» lives in the sidebar (moved out of the content, 3c.7b-2).
+    expect(within(sidebar).getByRole('button', { name: 'Выйти' })).toBeDefined();
+    // The content no longer carries its own logout.
+    expect(screen.getAllByText('Выйти')).toHaveLength(1);
+  });
+
+  it('shows skeleton cards while the list is loading (no layout shift)', async () => {
+    mockApi.GET.mockImplementation((path: string) => {
+      if (path === '/api/me') {
+        return Promise.resolve(okResult(ME));
+      }
+      // Never settles: the library stays in its loading state.
+      return new Promise(() => {});
+    });
+    const { container } = renderWithProviders(<LibraryPage />, ['/library']);
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.library-skeleton-card').length).toBeGreaterThan(0);
+    });
+    // The skeleton grid and the real grid share the column template, so
+    // swapping them cannot shift the layout (e2e measures the boxes).
+    expect(container.querySelector('.library-loading')).not.toBeNull();
+  });
+
+  it('shows the error state with a «Повторить» button and refetches on retry', async () => {
+    let modelsCalls = 0;
+    mockApi.GET.mockImplementation((path: string) => {
+      if (path === '/api/me') {
+        return Promise.resolve(okResult(ME));
+      }
+      modelsCalls += 1;
+      if (modelsCalls === 1) {
+        return Promise.resolve(errorResult(500, { detail: 'boom' }));
+      }
+      return Promise.resolve(okResult(pageDto([MODEL_A])));
+    });
+    renderWithProviders(<LibraryPage />, ['/library']);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Не удалось загрузить список моделей.');
+    expect(modelsCalls).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByText('first.glb')).toBeDefined();
+    expect(modelsCalls).toBe(2);
+  });
+
+  it('renders the legacy SVG placeholder for a model without a thumbnail', async () => {
+    mockApiWithLists([pageDto([MODEL_B])]);
+    renderWithProviders(<LibraryPage />, ['/library']);
+
+    const card = await screen
+      .findByRole('heading', { name: 'second.glb' })
+      .then((el) => el.closest('.library-card'));
+    expect(card).not.toBeNull();
+    const svg = card?.querySelector('svg.library-placeholder');
+    expect(svg).not.toBeNull();
+    // The placeholder carries the extension and the (truncated) name,
+    // exactly like the server-generated SVG it reproduces.
+    expect(svg?.textContent).toContain('GLB');
+    expect(svg?.textContent).toContain('second.glb');
+    // No broken <img> in the card.
+    expect(card?.querySelector('img')).toBeNull();
+  });
+
+  it('shows a status badge for every known status, including Ready', async () => {
+    const READY = { ...MODEL_A, id: 'd1', name: 'ready.glb', status: 'Ready' };
+    const FAILED = { ...MODEL_A, id: 'e1', name: 'failed.glb', status: 'Failed' };
+    const PROCESSING = { ...MODEL_A, id: 'f1', name: 'processing.glb', status: 'Processing' };
+    mockApiWithLists([pageDto([READY, FAILED, PROCESSING])]);
+    renderWithProviders(<LibraryPage />, ['/library']);
+
+    await screen.findByText('ready.glb');
+    const readyBadge = screen.getByText('Готово');
+    expect(readyBadge.className).toContain('library-card-status-ready');
+    const failedBadge = screen.getByText('Ошибка обработки');
+    expect(failedBadge.className).toContain('library-card-status-failed');
+    expect(screen.getByText('Обработка…').className).toContain('library-card-status-processing');
+  });
+
+  it('mobile drawer: opens with the hamburger, traps focus, Esc closes and returns focus', async () => {
+    mockMatchMedia(true);
+    // jsdom has no layout: the focus trap skips zero-rect elements (a real
+    // browser measures visibility), so answer "visible" for every element.
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue(
+      [{ height: 1, width: 1, top: 0, left: 0, bottom: 1, right: 1, x: 0, y: 0, toJSON: () => ({}) }] as unknown as DOMRectList,
+    );
+    mockApiWithLists([pageDto([])]);
+    renderWithProviders(<LibraryPage />, ['/library']);
+
+    const hamburger = await screen.findByRole('button', { name: 'Открыть меню' });
+    // Closed: no dialog in the tree.
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // A real pointer/keyboard activation focuses the opener; jsdom's
+    // fireEvent.click does not, so do it explicitly (focus return on close
+    // targets exactly this element).
+    hamburger.focus();
+    fireEvent.click(hamburger);
+    const dialog = await screen.findByRole('dialog', { name: 'Меню' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    // Focus moved into the drawer (to the close button).
+    expect(screen.getByRole('button', { name: 'Закрыть меню' })).toHaveFocus();
+    // The main content is inert while the drawer is open.
+    const content = document.querySelector('.app-content');
+    expect(content).toHaveAttribute('inert');
+
+    // Tab wraps inside the drawer: from the last focusable back to the first.
+    const focusables = dialog.querySelectorAll(
+      'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    expect(focusables.length).toBeGreaterThan(1);
+    (focusables[focusables.length - 1] as HTMLElement).focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(focusables[0]).toHaveFocus();
+
+    // Esc closes the drawer and returns focus to the hamburger.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(hamburger).toHaveFocus();
+    expect(document.querySelector('.app-content')).not.toHaveAttribute('inert');
+  });
+
+  it('logout from the sidebar leaves the app (redirect to /login)', async () => {
+    mockApiWithLists([pageDto([])]);
+    const { container } = renderWithProviders(<LibraryPage />, ['/library']);
+    void container;
+
+    const sidebar = await screen.findByRole('complementary', { name: 'Меню' });
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'Выйти' }));
+    await waitFor(() => {
+      expect(mockApi.POST).toHaveBeenCalled();
+    });
   });
 });

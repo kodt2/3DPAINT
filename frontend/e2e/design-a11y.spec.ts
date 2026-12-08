@@ -2,16 +2,20 @@ import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { buildCubeGlb } from '../src/test/glbfactory';
 import {
+  corruptGlb,
+  createPendingModel,
   openViewer,
   registerViaUi,
+  setModelStatusDb,
   uniqueLogin,
+  uploadExpectingFailed,
   uploadGlbBuffer,
   uploadModel,
   waitForDrawn,
 } from './helpers';
 
 /**
- * Design-system accessibility (step 3c.6, ADR 0022).
+ * Design-system accessibility (steps 3c.6 + 3c.7b-2, ADR 0022).
  *
  * Two families of checks:
  *   1. axe-core (WCAG 2.0/2.1 A+AA) on the five main screens — zero
@@ -134,6 +138,67 @@ function expectSubsequence(seq: string[], expected: string[], label: string) {
   }
 }
 
+/**
+ * 3c.7b-2: the library shell — sidebar/drawer and model card states.
+ * Every test uses a unique login; the «all statuses» test drives the real
+ * backend states (see the setModelStatusDb comment in helpers.ts).
+ */
+test.describe('axe: library shell (3c.7b-2)', () => {
+  test('library with models in every status', async ({ page }) => {
+    test.setTimeout(120_000);
+    const login = uniqueLogin('a11y_status');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    const ready = await uploadModel(page, 'st-ready.glb');
+    await uploadExpectingFailed(page, 'st-failed.glb', corruptGlb());
+    await createPendingModel(page, 'st-pending.glb');
+    // Uploaded/Processing are pipeline-internal states: set them directly in
+    // the throwaway stand's DB (helpers.setModelStatusDb).
+    const uploaded = await uploadModel(page, 'st-uploaded.glb');
+    setModelStatusDb(uploaded.id, 'Uploaded');
+    const processing = await uploadModel(page, 'st-processing.glb');
+    setModelStatusDb(processing.id, 'Processing');
+
+    await page.reload();
+    await expect(page.getByRole('heading', { name: ready.name })).toBeVisible();
+    for (const badge of ['Готово', 'Ошибка обработки', 'Ожидание загрузки', 'Загружено', 'Обработка…']) {
+      await expect(page.getByText(badge)).toBeVisible();
+    }
+    await expect(await seriousViolations(page)).toEqual([]);
+  });
+
+  test('library list error state', async ({ page }) => {
+    const login = uniqueLogin('a11y_err');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    await page.route('**/api/models*', (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ title: 'Internal Server Error', status: 500 }),
+      }),
+    );
+    await page.reload();
+    // React Query retries the failed list fetch three times before the error
+    // state appears (~7 s of backoff), so give the assertion real time.
+    await expect(page.getByText('Не удалось загрузить')).toBeVisible({ timeout: 30_000 });
+    await expect(await seriousViolations(page)).toEqual([]);
+  });
+
+  test('mobile: the open drawer is an accessible dialog', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const login = uniqueLogin('a11y_drawer');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    await page.getByRole('button', { name: 'Открыть меню' }).click();
+    await expect(page.locator('#app-sidebar')).toHaveAttribute('role', 'dialog');
+    await expect(await seriousViolations(page)).toEqual([]);
+  });
+});
+
 test.describe('keyboard Tab order', () => {
   test('login form: fields, submit, switch link; hidden face and «Скоро» are skipped', async ({
     page,
@@ -153,16 +218,18 @@ test.describe('keyboard Tab order', () => {
     expect(seq.filter((s) => s.includes('скоро'))).toEqual([]);
   });
 
-  test('library upload panel: browse button, file input, logout', async ({ page }) => {
+  test('library: sidebar first (nav, logout), then the upload panel', async ({ page }) => {
     const login = uniqueLogin('a11y');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByRole('button', { name: 'Выбрать файлы (GLB)' })).toBeVisible();
+    // 3c.7b-2: the sidebar (nav «Библиотека», «Выйти») precedes the main
+    // content, so it must come first in the Tab order.
     const seq = await tabSequence(page, 8);
     expectSubsequence(
       seq,
-      ['Выбрать файлы (GLB)', 'Файлы для загрузки (GLB)', 'Выйти'],
-      'upload panel tab order',
+      ['Библиотека', 'Выйти', 'Выбрать файлы (GLB)', 'Файлы для загрузки (GLB)'],
+      'library tab order',
     );
   });
 

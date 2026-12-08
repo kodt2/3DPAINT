@@ -2,19 +2,36 @@
  * 3DPAINT design tokens (step 3c.6, ADR 0022).
  *
  * Single source of truth for the visual layer: colors, typography, radii,
- * shadows, blur. index.css (and any future component styles) must reference
- * these variables instead of raw values — to retheme the app, edit this
- * file only (see README, "Внешний вид: токены").
+ * shadows, blur. index.css (and any feature component styles) must
+ * reference these variables instead of raw values — to retheme the app,
+ * edit this file only (see README, "Внешний вид: токены").
  *
  * Palette (product decision, 2026-11-30): deep near-black background
- * #0D0D12, primary purple #8A2BE2, secondary cyan #00F0FF, glass panels
- * with a 24 px backdrop blur.
+ * #0D0D12, primary purple #8A2BE2, secondary cyan #00F0FF, glass panels.
+ *
+ * 3c.7b-2 (2026-12-02): the global tokens are now the legacy values
+ * ("ТЗ → старое", docs/design/PORT_PLAN.md): text #F1F4FF, muted #9CA4BC,
+ * glass borders rgba(255,255,255,0.11), danger #FF7B9F, success #7CF4CA,
+ * background radial gradient unified with the legacy auth screen. The
+ * 3c.7b-1 --auth-* tokens that coincide with these were merged away; the
+ * remaining --auth-* tokens cover the flip mechanism and auth-only
+ * surfaces (hero, toggle, inputs, glows).
+ *
+ * Glass surfaces (3c.7b-2): the two legacy dashboard recipes —
+ *   --glass-panel (sidebar, upload panel, pagination): rgba(255,255,255,0.04);
+ *   --glass-card (model cards, auth card): rgba(18,20,30,0.46).
+ * Blur budget (ADR 0022): no more than 2 static backdrop-filter layers per
+ * screen, never over the viewer canvas — per-screen layer list: ADR 0022,
+ * "Поправка (3c.7b-2)".
  *
  * Contrast (WCAG 2.1 AA, measured against --bg and the worst-case blended
- * glass surface, see ADR 0022):
- *   --text 15.7:1, --text-muted 8.1:1, --text-faint 5.0:1;
+ * glass surface — glass over the brightest background glow #171726; see
+ * ADR 0022):
+ *   --text 17.6:1 / 16.2:1, --text-muted 7.8:1 / 7.1:1,
+ *   --text-faint 5.0:1 / 4.6:1;
  *   --accent-text (cyan) 13.8:1; --accent-strong 4.5:1;
- *   --success 10.1:1, --warning 11.6:1, --danger 7.2:1;
+ *   --danger 7.9:1 / 7.3:1; --success 14.4:1, --success-bright 15.9:1,
+ *   --warning 11.6:1;
  *   white on --accent 6.0:1, white on --accent-hover 7.2:1.
  *   --accent itself is 3.25:1 — it is reserved for large display text,
  *   button/progress backgrounds and other non-text uses (>= 3:1).
@@ -23,48 +40,68 @@
 :root {
   color-scheme: dark;
 
-  /* --- background --- */
+  /* --- background ---
+     3c.7b-2: unified with the legacy auth body (a single radial from the
+     old #171726 soft tone to --bg); the 3c.6 two-glow variant is replaced. */
   --bg: #0d0d12;
-  --bg-glow-1: rgba(138, 43, 226, 0.16); /* top-left purple glow */
-  --bg-glow-2: rgba(0, 240, 255, 0.07); /* bottom-right cyan glow */
+  --bg-gradient: radial-gradient(80% 120% at 10% 0%, #171726 0%, var(--bg) 55%);
   --hex-line: rgba(192, 132, 252, 0.05); /* hexagonal pattern (decorative) */
 
-  /* --- glass surfaces --- */
+  /* --- glass surfaces ---
+     --glass / --glass-strong: dark translucent fills (buttons, overlays,
+     viewer info panel). --glass-panel / --glass-card: the two legacy
+     dashboard recipes (see header). */
   --glass: rgba(23, 23, 31, 0.55);
   --glass-strong: rgba(28, 28, 38, 0.78);
-  --glass-border: rgba(192, 132, 252, 0.16);
-  --glass-border-strong: rgba(192, 132, 252, 0.3);
-  --glass-blur: 24px;
-  --shadow-panel: 0 12px 40px rgba(4, 4, 10, 0.45);
+  --glass-panel: rgba(255, 255, 255, 0.04); /* legacy dashboard .glass-panel */
+  --glass-card: rgba(18, 20, 30, 0.46); /* legacy auth .glass-card / model card */
+  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-border-strong: rgba(255, 255, 255, 0.18);
+  --glass-blur: 24px; /* sidebar, upload panel, viewer info (static layers) */
+  --glass-blur-card: 18px; /* legacy auth card blur */
+  --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 22px 44px rgba(0, 0, 0, 0.3);
+  --shadow-card: 0 35px 90px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --shadow-pop: 0 18px 56px rgba(4, 4, 10, 0.55);
 
-  /* --- text --- */
-  --text: #e9ecf5;
-  --text-muted: #9aa3bc;
+  /* --- text ---
+     3c.7b-2: legacy values (auth --text-main / dashboard --text-muted). */
+  --text: #f1f4ff;
+  --text-muted: #9ca4bc;
   --text-faint: #837f99;
 
   /* --- accent (brand purple) + secondary (cyan) --- */
   --accent: #8a2be2; /* primary button background; white text = 6.0:1 */
   --accent-hover: #7a24c9; /* darker on hover; white text = 7.2:1 */
-  --accent-strong: #9c4dff; /* focus ring, progress fill, >= 4.5:1 */
+  --accent-strong: #9c4dff;
+  /* Light accent for text on soft-accent fills (AA-contrast on the
+     processing badge); --accent-strong itself fails 4.5:1 there. */
+  --accent-bright: #c084fc; /* focus ring, progress fill, >= 4.5:1 */
   --accent-text: #00f0ff; /* links and accent text, 13.8:1 on --bg */
   --accent-soft: rgba(138, 43, 226, 0.14);
   --secondary: #00f0ff; /* secondary brand color (cyan) */
+  /* Button gradients of the legacy design (3c.7b-2; the auth buttons were
+     already using these exact values). */
+  --accent-gradient: linear-gradient(135deg, #6a1ed0, #8a2be2);
+  --accent-cyan-gradient: linear-gradient(135deg, #0095b8, #00f0ff);
+  --accent-glow: 0 10px 30px rgba(138, 43, 226, 0.35);
+  --accent-cyan-glow: 0 10px 30px rgba(0, 149, 184, 0.35);
 
-  /* --- semantic --- */
-  --danger: #fb7185; /* error text on dark surfaces */
-  --danger-soft: rgba(251, 113, 133, 0.12);
-  --success: #34d399;
+  /* --- semantic ---
+     3c.7b-2: legacy validation/ready colors (#FF8E9F / #84FFD2). */
+  --danger: #ff7b9f;
+  --danger-soft: rgba(255, 123, 159, 0.12);
+  --success: #7cf4ca;
+  --success-bright: #84ffd2; /* legacy "Ready for Print" badge text */
   --warning: #fbbf24;
 
-  /* --- viewer --- */
-  /* The canvas is full-bleed and blends into the page background; the
+  /* --- viewer ---
+     The canvas is full-bleed and blends into the page background; the
      WebGL scene background (ModelScene) must match --bg. */
   --viewer-bg: #0d0d12;
   --viewer-border: rgba(192, 132, 252, 0.14);
 
-  /* --- typography --- */
-  /* 3c.7b-1 (Q3): Inter only — Montserrat is removed, headings use Inter. */
+  /* --- typography ---
+     3c.7b-1 (Q3): Inter only — Montserrat is removed, headings use Inter. */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Inter', system-ui, sans-serif;
 
@@ -72,6 +109,7 @@
   --radius-sm: 0.375rem;
   --radius-md: 0.625rem;
   --radius-lg: 1rem;
+  --radius-card: 24px; /* legacy .glass-card radius (auth card, model card) */
   --radius-pill: 999px;
 
   /* --- interaction --- */
@@ -82,27 +120,19 @@
 
   /*
    * --- auth screen (3c.7b-1, P1) ---
-   * Tokens of the legacy design (Views/Shared/_AuthLayout.cshtml, inventory:
-   * docs/design/LEGACY_UI.md). Scoped to the auth screen on purpose: the rest
-   * of the SPA keeps the 3c.6 tokens. Where a value coincides with a global
-   * token the global one is referenced; otherwise the legacy value wins (old
-   * design is the source of truth — decisions Q1–Q5, 2026-12-01).
+   * Values of the legacy design (Views/Shared/_AuthLayout.cshtml,
+   * inventory: docs/design/LEGACY_UI.md). The tokens that coincide with
+   * global ones were merged into the globals in 3c.7b-2 (--text,
+   * --text-muted, --glass-card, --glass-border, --glass-blur-card,
+   * --radius-card, --shadow-card, --accent-gradient, --accent-cyan-gradient);
+   * what remains here is the flip mechanism and auth-only surfaces.
    */
   --auth-neon-cyan: var(--secondary); /* #00F0FF, legacy --neon-cyan */
   --auth-neon-purple: var(--accent); /* #8A2BE2, legacy --neon-purple */
-  --auth-text: #f1f4ff; /* legacy --text-main (brighter than --text) */
-  --auth-text-muted: #97a0bb; /* legacy --text-muted */
-  --auth-glass-bg: rgba(18, 20, 30, 0.46); /* legacy --glass-bg */
-  --auth-glass-border: rgba(255, 255, 255, 0.11); /* legacy --glass-border */
-  --auth-glass-blur: 18px; /* legacy backdrop-filter on .glass-card */
-  --auth-glass-shadow: 0 35px 90px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --auth-radius-card: 24px; /* legacy .glass-card */
   --auth-radius-input: 12px;
   --auth-input-bg: rgba(10, 12, 20, 0.58);
   --auth-input-bg-focus: rgba(9, 11, 18, 0.75);
   --auth-input-border: rgba(255, 255, 255, 0.16);
-  --auth-btn-purple: linear-gradient(135deg, #6a1ed0, var(--auth-neon-purple));
-  --auth-btn-cyan: linear-gradient(135deg, #0095b8, var(--auth-neon-cyan));
   --auth-social-bg: rgba(255, 255, 255, 0.03);
   --auth-social-border: rgba(255, 255, 255, 0.12);
   /* Card flip — values of the legacy #authBox.flipping transition */
@@ -117,7 +147,14 @@
   --auth-brand-glow: rgba(0, 240, 255, 0.45); /* legacy .brand-logo */
   --auth-hero-gradient: linear-gradient(92deg, #ffffff 5%, #dce4ff 48%, #9bb9ff 100%);
   --auth-hero-glow: rgba(111, 142, 255, 0.18);
-  --auth-glass-shadow-hover: 0 38px 100px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  /* 3c.7b-2b: auth-only card shadow — the same shape as the global
+     --shadow-card, but a 70px blur (hover 78px, the same ratio). At the
+     narrowest desktop width (1280px) the card sits 26px from the 60%
+     boundary and .auth-panel (the scroll container since 3c.7b-2a) clips
+     there, so the 90px blur was cut into a visible vertical band. The
+     global token is shared with the library cards and stays untouched. */
+  --auth-shadow-card: 0 35px 70px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --auth-glass-shadow-hover: 0 38px 78px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   --auth-toggle-bg: rgba(255, 255, 255, 0.03);
   --auth-toggle-border: rgba(255, 255, 255, 0.07);
   --auth-toggle-pill-bg: linear-gradient(120deg, rgba(138, 43, 226, 0.45), rgba(0, 240, 255, 0.22));
@@ -125,13 +162,11 @@
   --auth-focus-ring: rgba(0, 240, 255, 0.5); /* legacy input:focus */
   --auth-focus-glow: rgba(138, 43, 226, 0.2);
   --auth-label-floated: #cbd6ff; /* legacy floated label color */
-  --auth-btn-purple-glow: 0 10px 30px rgba(138, 43, 226, 0.35);
-  --auth-btn-cyan-glow: 0 10px 30px rgba(0, 149, 184, 0.35);
+  --auth-btn-loader-border: rgba(255, 255, 255, 0.35);
+  --auth-btn-sweep-highlight: rgba(255, 255, 255, 0.25);
+  --auth-divider-line: rgba(255, 255, 255, 0.25);
+  --auth-badge-bg: #15151f; /* «Скоро» badge on the social buttons */
   /* Dark text on the cyan button: the legacy white text fails WCAG AA on
      the gradient; #06222b passes (11.7:1 on #00F0FF, 4.7:1 on #0095b8). */
   --auth-btn-cyan-text: #06222b;
-  --auth-btn-sweep-highlight: rgba(255, 255, 255, 0.25);
-  --auth-btn-loader-border: rgba(255, 255, 255, 0.35);
-  --auth-divider-line: rgba(255, 255, 255, 0.25);
-  --auth-badge-bg: #15151f; /* «Скоро» badge on the social buttons */
 }
