@@ -1,7 +1,7 @@
 # Текущее состояние системы (3DPAINT)
 
-> **Обновлено: 2026-12-03.** Активная ветка: `step/3c7b2-library-shell` (от `main` tip `de057f5` — merge 3c.7b-1).
-> Дерево **грязное**: 3c.7b-2 реализована, **не закоммичена** — ждёт подтверждения человека (§2).
+> **Обновлено: 2026-12-08.** Активная ветка: `main` (tip — merge `5c11719` = 3c.7b-2 + 3c.7b-2a + 3c.7b-2b, 2026-12-08). Дерево чистое.
+> Дальше — 3c.7b-3 (P6) — **только по явной команде человека**.
 > Пошаговое детальное состояние до компактирования (разделы 0–30) — `docs/history/current-state-20261203-snapshot.md`.
 > План и открытые задачи — `IMPLEMENTATION_PLAN.md`; техдолг — `docs/TECH_DEBT.md`; ADR — `docs/adr/`; правила работы — `AGENTS.md`.
 
@@ -17,11 +17,11 @@
   - `services/processing`, `services/ai`, RabbitMQ — **ещё не созданы** (Фазы 6+).
 - Загрузка — **только presigned** (`create` → PUT в S3 из браузера → `complete`; ADR 0021 §11); multipart удалён в 5.5.
 - **TEMP (до Фазы 6):** после `complete` модель сразу в `Ready` без обработки; превью — SVG-заглушка (TD-18), реальных превью/GLB-конвертации нет.
-- Фазы 0–2, 4, 5 — завершены; **Фаза 3 (frontend) — в работе**: 3c.7b-1 слита, **3c.7b-2 в работе (не закоммичена, §2)**; 3c.7b-3/3c.7b-4 — только по явной команде человека. Фазы 6+ — не начаты.
+- Фазы 0–2, 4, 5 — завершены; **Фаза 3 (frontend) — в работе**: 3c.7b-1 слита (`de057f5`), **3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты (merge `5c11719`, 2026-12-08, §2/§2a/§2b)**; 3c.7b-3/3c.7b-4 — только по явной команде человека. Фазы 6+ — не начаты.
 
-## 2. Текущий шаг: 3c.7b-2 (2026-12-03, не закоммичена)
+## 2. 3c.7b-2 (2026-12-03, слита в main 2026-12-08)
 
-Ветка `step/3c7b2-library-shell`, от `main` tip `de057f5`. Область — **только внешний вид и каркас библиотеки**: P4 (sidebar/drawer) + P5 (карточка модели). Поведение, API, тексты, роутинг, 3D-сцена вьюера и upload-панель (P6/P7) — **не тронуты**. Контрольный `main` — worktree `/tmp/3c6-main-ctrl`.
+Ветка `step/3c7b2-library-shell`, от `main` tip `de057f5`. Область — **только внешний вид и каркас библиотеки**: P4 (sidebar/drawer) + P5 (карточка модели). Поведение, API, тексты, роутинг, 3D-сцена вьюера и upload-панель (P6/P7) — **не тронуты**. Ветка слита в `main` 2026-12-08 (merge `5c11719`, вместе с 3c.7b-2a + 3c.7b-2b).
 
 Сделано (детали — `docs/history/phase-3-frontend.md`):
 
@@ -44,9 +44,9 @@
 | `make check-prod` | PASS |
 | `make screenshots` | 11 passed; 5 `3c7b2-*` добавлены, 22 `3c6-*` перегенерированы (смена глобальных токенов) |
 
-**Ждёт человека:** (1) принять 3c.7b-2 и слить `step/3c7b2-library-shell` в `main` (пуш — человек); (2) визуально подтвердить скриншоты `docs/screenshots/3c7b2-*.png` + перегенерированные `3c6-*.png` и блок `#s-7b2` в `docs/design/compare.html`. **Стоп по команде человека до 3c.7b-3.**
+**Статус (2026-12-08):** человек принял — слита в `main` (merge `5c11719`, вместе с 3c.7b-2a + 3c.7b-2b); пуш — за человеком.
 
-## 2a. Bugfix 3c.7b-2a (2026-12-05, закоммичена)
+## 2a. Bugfix 3c.7b-2a (2026-12-05, слита в main 2026-12-08)
 
 Ветка `step/3c7b2a-auth-viewport-fix`, от tip 3c.7b-2 (`d342cbf`). Баг, найденный человеком: на `/spa/login` и `/spa/register` при зуме 100% — горизонтальный и вертикальный скроллбары без содержимого, фон выглядел сломанным; `/spa/library` — нормальный.
 
@@ -56,9 +56,9 @@
 - **Кадры**: `docs/screenshots/3c7b2a-{login,register}-{desktop,wide,mobile}.png` (классический проект, `e2e/design-screenshots-3c7b2a.spec.ts`, пишет `make screenshots`) + архивные `3c7b2a-before-*.png` (из git, 3c.7b-2). `compare.html` — раздел 13 с числами. ADR 0022 «Поправка 3c.7b-2a». Все `3c6-*`/`3c7b2-*` перегенерированы: auth-кадры — из-за сдвига ламп (ожидаемо), библиотека — только текст случайных логинов (TD-42).
 - **Проверено (2026-12-05)**: lint/tsc 0; vitest 159 passed; build (index JS 338.84 kB / gzip 106.24 kB — не изменился; CSS-only: +41 B gzip к базе 3c.7b-2); `gen:api:check` ✓; `make test` 81+111; `make e2e` 87 passed / 3 skipped / 0 failed; `make e2e-https` 89 passed / 1 skipped / 0 failed; `make check-prod` PASS. Замеры: 6 размеров × зумы 0.8–1.5 — везде 0×0 перебор; короткие окна — внутренний скролл панели, документ 0×0.
 
-**Ждёт человека:** принять bugfix (слитие `step/3c7b2a-auth-viewport-fix` покрывает и 3c.7b-2 — ветка от её tip); визуально подтвердить кадры `3c7b2a-*` и раздел `#s-7b2a` в `compare.html`. **Стоп до 3c.7b-3.**
+**Статус (2026-12-08):** человек принял — слита в `main` (merge `5c11719`).
 
-## 2b. Bugfix 3c.7b-2b (2026-12-08, закоммичена)
+## 2b. Bugfix 3c.7b-2b (2026-12-08, слита в main)
 
 Ветка `step/3c7b2b-auth-seam-fix`, от tip 3c.7b-2a (`5f9a3e5`). Баг, найденный человеком: на экране входа/регистрации на границе 60% (левый край панели с карточкой) видна вертикальная полоса-шов — фон справа от границы выглядит «чужим» (подозревали `.auth-scene`; он пустой и прозрачный — не причём).
 
@@ -69,12 +69,12 @@
 - **Кадры**: `docs/screenshots/3c7b2b-before-{login,register}-{desktop,mobile}.png` — архивные «до» (из git, кадры 3c.7b-2a со швом); `3c6-*`/`3c7b2-*`/`3c7b2a-*` перегенерированы фиксированным билдом (`make screenshots`: auth-кадры — переезд ламп, библиотека — случайные логины, TD-42). `compare.html` — раздел 14. ADR 0022 «Поправка 3c.7b-2b».
 - **Проверено (2026-12-08)**: см. таблицу ниже в отчёте шага (`docs/history/phase-3-frontend.md`); бандл к базе 3c.7b-2a: CSS +212 B raw / +36 B gzip, index JS +59 B raw / +12 B gzip, ViewerPage без изменений.
 
-**Ждёт человека:** принять bugfix (слитие `step/3c7b2b-auth-seam-fix` покрывает 3c.7b-2 + 3c.7b-2a + 3c.7b-2b — ветка от tip 3c.7b-2a); визуально подтвердить кадры `3c7b2b-*` и раздел `#s-7b2b` в `compare.html`. **Стоп до 3c.7b-3.**
+**Статус (2026-12-08):** человек принял («багфикс принят, проблема решена») — слита в `main` (merge `5c11719`).
 
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)
-- [ ] **3c.7b-2 + 3c.7b-2a + 3c.7b-2b — merge** (реализованы и закоммичены: `step/3c7b2-library-shell` tip `d342cbf`; bugfix'ы — `step/3c7b2a-auth-viewport-fix` от `d342cbf` (tip `5f9a3e5`), `step/3c7b2b-auth-seam-fix` от `5f9a3e5`; §2/§2a/§2b; ждёт подтверждения человека)
+- [x] **3c.7b-2 + 3c.7b-2a + 3c.7b-2b — слиты в `main`** (merge `5c11719`, 2026-12-08, человек подтвердил; §2/§2a/§2b)
 - [ ] 3c.7b-3 (P6: upload drawer + pipeline) — **только по явной команде человека**
 - [ ] 3c.7b-4 (P7: 3D-сцена в вьюере + адаптивный менеджер качества по Q2 + оптимизация `auth-object.glb` ≤ ~300 КБ) — **только по явной команде человека**
 - [ ] Остальные экраны из инвентаря (Фаза 3)
@@ -97,26 +97,27 @@
 
 ## 4. Последние значимые действия (новые сверху)
 
-1. **2026-12-08 — 3c.7b-2b (bugfix)**: шов на границе 60% — лампы переехали из `.auth-panel` на полновьюпортный слой `.auth-lamps` (обрезает только экран), тень карточки — auth-only `--auth-shadow-card` blur 70px (hover 78px; глобальный `--shadow-card` не тронут); страж `e2e/auth-seam.spec.ts`; кадры `3c7b2b-before-*` + перегенерация `3c6-*`/`3c7b2-*`/`3c7b2a-*`; раздел `#s-7b2b` в compare; ADR 0022 «Поправка 3c.7b-2b». Закоммичена на `step/3c7b2b-auth-seam-fix`, ждёт подтверждения человека (§2b).
-2. **2026-12-05 — 3c.7b-2a (bugfix)**: auth viewport — лампы без отрицательных сдвигов, `.auth-page` ровно `100dvh` + `overflow: clip`, внутренний скролл карточки; страж `viewport-overflow.spec.ts` + классический скроллбар-проект; кадры `3c7b2a-*` + раздел `#s-7b2a` в compare; ADR 0022 «Поправка 3c.7b-2a»; TD-42. Закоммичена на `step/3c7b2a-auth-viewport-fix`, ждёт подтверждения человека (§2a).
-3. **2026-12-03 — 3c.7b-2**: P4/P5 каркас библиотеки + legacy-токены — реализована на `step/3c7b2-library-shell`, закоммичена (7 коммитов, tip `d342cbf`), ждёт подтверждения человека (§2). Стоп до 3c.7b-3.
-4. **2026-12-03 — 3c.7b-1 слита в `main`** (merge `de057f5`): P1 токены + P2/P3 вход/регистрация (одна страница, glass flip, БЕЗ 3D-сцены); ADR 0022 (поправки); `docs/design/ASSETS.md`, `FLIP_PROTOTYPE.md`.
-3. **2026-12-02/03 — TD-39** (`00fdea1`): single-flight JWKS-fetch в Models и Gateway — ложные 401 на холодном JWKS-кэше под параллельной нагрузкой; регрессии `JwksConcurrentColdCacheTests` (оба сервиса). **TD-40** зафиксирован (отдельный UI-флейк `upload.spec.ts:97`). **`de4c007`** — канонические скриншоты пишет только `make screenshots`. **`676fa3a`** — лимиты e2e-стенда 1000/мин (паттерн TD-38).
-4. **2026-12-02 — 3c.7a слита** (`f57e42e`): инвентаризация legacy-дизайна + план переноса P1–P8 (`docs/design/`); ответы человека Q1–Q5 (собственный `auth-object.glb`; 3D на ≤768px живое + адаптивный менеджер; только Inter; мёртвые элементы убрать; один flip-экран).
-5. **2026-12-02 — 4.3c.1** (5 коммитов, `step/4-3c1-remove-auth-code`, слито): legacy-auth-код удалён из монолита (`AuthApiController`, `AccountService`, `PasswordService`, `JwtService`, HS256-ветка, `/api/me`, `JWT_*`-env); тег отката `pre-auth-cleanup`; `User`/`Person` заморожены.
-6. **2026-12-02 — 4.3c.2a** (5 коммитов, `step/4-3c2a-data-prep`, слито): подготовка данных — read-only: бэкапы обеих БД с проверкой restore, инвентаризация сирот (24 строки / 48 объектов S3), `orphan-cleanup.py` (dry-run по умолчанию), drop-миграция `DropUsersAndPersons` **создана, не применена**, репетиция на копии (ADR 0018 §16).
-7. **2026-12-01 — 4.3b** (слито, merge `1acbcdc`): Gateway маршрутизирует `/api/auth/**` + точный `/api/me` → Auth (order 0); refresh-лимит 30/мин (`RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE`); E2E: полный цикл/lockout/короткий токен (`make e2e-short`)/IDOR; rollback `pre-auth-switch` проверен живьём.
-8. **2026-12-01 — 3c.6 слита** (`58e105e`): дизайн-система «тёмное стекло» (ADR 0022) — только внешний вид; токены `src/styles/tokens.css`, axe/a11y, 21 референсный скриншот.
-9. **2026-11-30/01 — 5.5** (слито, merge `df5f9e1`): multipart-загрузка удалена (`/api/files*`, `UserFilesController`); API body-лимит — фиксированные 1 МБ (Gateway `ApiBodyLimitMiddleware` pre-check до YARP + Models); единственный путь загрузки — presigned; ADR 0021 §11 (TD-13/22/28/32 закрыты).
-10. **2026-11-30 — TD-36** (`828c6b0`): Models Bearer при холодном JWKS-кэше (ложный 401) — `OnMessageReceived` читает Bearer явно; регрессия `JwksBearerColdCacheTests`. **TD-38** (`1a15336`): флейк e2e-https — лимиты стенда 1000/мин + `E2E_EXPECT_TIMEOUT_MS` (15 с для https-прогона).
-11. **2026-11-29 — 5.0–5.4**: монолит → `services/models` .NET 10 (ADR 0019); сущность `Model` + статус-машина (ADR 0020, миграция `20261129005535_ModelsTargetEntity`); presigned-загрузка (ADR 0021, `MODELS_PENDING_EXPIRY_HOURS`); SPA на presigned; Gateway валидирует JWT по JWKS (TD-31 закрыт, ADR 0011 §7).
-12. **2026-11-28 — 4.3c.2b**: применено `DropUsersAndPersons` (пин `MONOLITH_MIGRATE_TARGET`, бэкап #2, dry-run, apply 24 строки/48 объектов, live smoke, проверенный rollback; ADR 0018 §17). **Бэкапы `~/backups/3dpaint/20261128-161732` и `20261128-202108` хранить 30 дней (до ~2026-12-28), затем можно удалять.** Фаза 4 завершена.
-13. **2026-11-27 — 4.3a / 4.3a.1**: монолит принимает RS256 от Auth (JWKS, троттлинг неизвестного `kid` 30 с, 401-не-500), owner — строка из `sub`; ключи Auth — GUID (`Guid.CreateVersion7()`).
-14. **2026-11-26 — 4.0 / 4.1 / 4.2**: гигиена монолита; `services/auth` (Identity, JWT RS256 15 мин + JWKS, refresh-cookie `rt`); refresh-ротация (семейства, атомарный claim, grace 60 с, отзыв семейства), lockout 5/15 (тот же 401), SPA single-flight 401.
-15. **2026-11-25 — 3d.2 / H / 3c.5 / 3d.0 / 3d.1**: Razor удалён — монолит API-only (ADR 0017, тег `pre-razor-removal`); Caddy TLS-контур (профиль `https`, `TLS_MODE=lan|prod`, ADR 0016, `make e2e-https`) + фиксы Gateway (`ClientKeyResolver` IPv4-mapped-канонизация, `SlidingWindowCounter` ms→ticks); локальные декодеры Draco/Meshopt/KTX2 (ADR 0014 §2); смоук-сьюит + `make check-prod`; корневой редирект `/` → `/spa/`.
-16. **2026-11-24 — 3c.1 / 3c.1a / 3c.2 / 3c.3 / 3c.4**: экраны входа/регистрации + JSON auth API; rate limit 10/мин (in-memory); `GET/DELETE /api/models` + SPA-библиотека + `make e2e`; 3D-вьюер `/spa/models/:id`; временный экран загрузки + `MAX_UPLOAD_BYTES` (100 MiB) + GLB-валидация (ADR 0015).
-17. **2026-11-23 — 3a / 3b.0**: каркас SPA (React 19 + Vite 7), маршруты Gateway, OpenAPI + `gen:api`; CSRF: Origin-проверка + JSON-only, OpenAPI dev-only (ADR 0011 §6).
-18. **2026-11-22 — Фазы 0–2**: baseline (чек-лист 15 сценариев, TD-1–TD-15), монорепозиторий (`legacy/monolith`, `infra/`, `Makefile`), Gateway на YARP; 2.1 — .NET 10 (ADR 0012); 3.0 — публичный S3-эндпоинт (TD-3).
+1. **2026-12-08 — 3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты в `main`** (merge `5c11719`): человек принял каркас библиотеки (P4/P5) и оба auth-bugfix'а («багфикс принят, проблема решена»); пуш — за человеком. Стоп до 3c.7b-3 — только по явной команде.
+2. **2026-12-08 — 3c.7b-2b (bugfix)**: шов на границе 60% — лампы переехали из `.auth-panel` на полновьюпортный слой `.auth-lamps` (обрезает только экран), тень карточки — auth-only `--auth-shadow-card` blur 70px (hover 78px; глобальный `--shadow-card` не тронут); страж `e2e/auth-seam.spec.ts`; кадры `3c7b2b-before-*` + перегенерация `3c6-*`/`3c7b2-*`/`3c7b2a-*`; раздел `#s-7b2b` в compare; ADR 0022 «Поправка 3c.7b-2b». Закоммичена на `step/3c7b2b-auth-seam-fix`, ждёт подтверждения человека (§2b).
+3. **2026-12-05 — 3c.7b-2a (bugfix)**: auth viewport — лампы без отрицательных сдвигов, `.auth-page` ровно `100dvh` + `overflow: clip`, внутренний скролл карточки; страж `viewport-overflow.spec.ts` + классический скроллбар-проект; кадры `3c7b2a-*` + раздел `#s-7b2a` в compare; ADR 0022 «Поправка 3c.7b-2a»; TD-42. Закоммичена на `step/3c7b2a-auth-viewport-fix`, ждёт подтверждения человека (§2a).
+4. **2026-12-03 — 3c.7b-2**: P4/P5 каркас библиотеки + legacy-токены — реализована на `step/3c7b2-library-shell`, закоммичена (7 коммитов, tip `d342cbf`), ждёт подтверждения человека (§2). Стоп до 3c.7b-3.
+5. **2026-12-03 — 3c.7b-1 слита в `main`** (merge `de057f5`): P1 токены + P2/P3 вход/регистрация (одна страница, glass flip, БЕЗ 3D-сцены); ADR 0022 (поправки); `docs/design/ASSETS.md`, `FLIP_PROTOTYPE.md`.
+6. **2026-12-02/03 — TD-39** (`00fdea1`): single-flight JWKS-fetch в Models и Gateway — ложные 401 на холодном JWKS-кэше под параллельной нагрузкой; регрессии `JwksConcurrentColdCacheTests` (оба сервиса). **TD-40** зафиксирован (отдельный UI-флейк `upload.spec.ts:97`). **`de4c007`** — канонические скриншоты пишет только `make screenshots`. **`676fa3a`** — лимиты e2e-стенда 1000/мин (паттерн TD-38).
+7. **2026-12-02 — 3c.7a слита** (`f57e42e`): инвентаризация legacy-дизайна + план переноса P1–P8 (`docs/design/`); ответы человека Q1–Q5 (собственный `auth-object.glb`; 3D на ≤768px живое + адаптивный менеджер; только Inter; мёртвые элементы убрать; один flip-экран).
+8. **2026-12-02 — 4.3c.1** (5 коммитов, `step/4-3c1-remove-auth-code`, слито): legacy-auth-код удалён из монолита (`AuthApiController`, `AccountService`, `PasswordService`, `JwtService`, HS256-ветка, `/api/me`, `JWT_*`-env); тег отката `pre-auth-cleanup`; `User`/`Person` заморожены.
+9. **2026-12-02 — 4.3c.2a** (5 коммитов, `step/4-3c2a-data-prep`, слито): подготовка данных — read-only: бэкапы обеих БД с проверкой restore, инвентаризация сирот (24 строки / 48 объектов S3), `orphan-cleanup.py` (dry-run по умолчанию), drop-миграция `DropUsersAndPersons` **создана, не применена**, репетиция на копии (ADR 0018 §16).
+10. **2026-12-01 — 4.3b** (слито, merge `1acbcdc`): Gateway маршрутизирует `/api/auth/**` + точный `/api/me` → Auth (order 0); refresh-лимит 30/мин (`RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE`); E2E: полный цикл/lockout/короткий токен (`make e2e-short`)/IDOR; rollback `pre-auth-switch` проверен живьём.
+11. **2026-12-01 — 3c.6 слита** (`58e105e`): дизайн-система «тёмное стекло» (ADR 0022) — только внешний вид; токены `src/styles/tokens.css`, axe/a11y, 21 референсный скриншот.
+12. **2026-11-30/01 — 5.5** (слито, merge `df5f9e1`): multipart-загрузка удалена (`/api/files*`, `UserFilesController`); API body-лимит — фиксированные 1 МБ (Gateway `ApiBodyLimitMiddleware` pre-check до YARP + Models); единственный путь загрузки — presigned; ADR 0021 §11 (TD-13/22/28/32 закрыты).
+13. **2026-11-30 — TD-36** (`828c6b0`): Models Bearer при холодном JWKS-кэше (ложный 401) — `OnMessageReceived` читает Bearer явно; регрессия `JwksBearerColdCacheTests`. **TD-38** (`1a15336`): флейк e2e-https — лимиты стенда 1000/мин + `E2E_EXPECT_TIMEOUT_MS` (15 с для https-прогона).
+14. **2026-11-29 — 5.0–5.4**: монолит → `services/models` .NET 10 (ADR 0019); сущность `Model` + статус-машина (ADR 0020, миграция `20261129005535_ModelsTargetEntity`); presigned-загрузка (ADR 0021, `MODELS_PENDING_EXPIRY_HOURS`); SPA на presigned; Gateway валидирует JWT по JWKS (TD-31 закрыт, ADR 0011 §7).
+15. **2026-11-28 — 4.3c.2b**: применено `DropUsersAndPersons` (пин `MONOLITH_MIGRATE_TARGET`, бэкап #2, dry-run, apply 24 строки/48 объектов, live smoke, проверенный rollback; ADR 0018 §17). **Бэкапы `~/backups/3dpaint/20261128-161732` и `20261128-202108` хранить 30 дней (до ~2026-12-28), затем можно удалять.** Фаза 4 завершена.
+16. **2026-11-27 — 4.3a / 4.3a.1**: монолит принимает RS256 от Auth (JWKS, троттлинг неизвестного `kid` 30 с, 401-не-500), owner — строка из `sub`; ключи Auth — GUID (`Guid.CreateVersion7()`).
+17. **2026-11-26 — 4.0 / 4.1 / 4.2**: гигиена монолита; `services/auth` (Identity, JWT RS256 15 мин + JWKS, refresh-cookie `rt`); refresh-ротация (семейства, атомарный claim, grace 60 с, отзыв семейства), lockout 5/15 (тот же 401), SPA single-flight 401.
+18. **2026-11-25 — 3d.2 / H / 3c.5 / 3d.0 / 3d.1**: Razor удалён — монолит API-only (ADR 0017, тег `pre-razor-removal`); Caddy TLS-контур (профиль `https`, `TLS_MODE=lan|prod`, ADR 0016, `make e2e-https`) + фиксы Gateway (`ClientKeyResolver` IPv4-mapped-канонизация, `SlidingWindowCounter` ms→ticks); локальные декодеры Draco/Meshopt/KTX2 (ADR 0014 §2); смоук-сьюит + `make check-prod`; корневой редирект `/` → `/spa/`.
+19. **2026-11-24 — 3c.1 / 3c.1a / 3c.2 / 3c.3 / 3c.4**: экраны входа/регистрации + JSON auth API; rate limit 10/мин (in-memory); `GET/DELETE /api/models` + SPA-библиотека + `make e2e`; 3D-вьюер `/spa/models/:id`; временный экран загрузки + `MAX_UPLOAD_BYTES` (100 MiB) + GLB-валидация (ADR 0015).
+20. **2026-11-23 — 3a / 3b.0**: каркас SPA (React 19 + Vite 7), маршруты Gateway, OpenAPI + `gen:api`; CSRF: Origin-проверка + JSON-only, OpenAPI dev-only (ADR 0011 §6).
+21. **2026-11-22 — Фазы 0–2**: baseline (чек-лист 15 сценариев, TD-1–TD-15), монорепозиторий (`legacy/monolith`, `infra/`, `Makefile`), Gateway на YARP; 2.1 — .NET 10 (ADR 0012); 3.0 — публичный S3-эндпоинт (TD-3).
 
 ## 5. Ключевые рабочие факты
 
@@ -147,6 +148,8 @@
 
 ## 7. Последние результаты проверок
 
+**2026-12-08 (3c.7b-2b, §2b; слиянное дерево = `448ef97`, merge `5c11719`):** lint/tsc 0; vitest 159 passed; build ✓; `gen:api:check` ✓; `make test` — Models 81 + Gateway 111 (0 failed); `make e2e` — 89 passed / 3 skipped; `make e2e-https` — 91 passed / 1 skipped; `make check-prod` — PASS; `make screenshots` — 12 passed / 1 skipped.
+
 **2026-12-03 (3c.7b-2, §2):** `make test` — Models 81 + Gateway 111 (0 failed); `make e2e` — 80/80; `make e2e-https` — 82/82; `make check-prod` — PASS; frontend — 159 vitest, lint/tsc/build ✓, axe 0 violations, blur-бюджет ≤ 2 ✓.
 
 **2026-11-30 (5.5, merge `df5f9e1`):** `make test` — Models 78/78, Gateway 110/110 (+5 `ApiBodyLimitTests`); `make test-auth` — 32/32; `make e2e` — 43 passed, 2 skipped; `make e2e-short` — 1/1; `make e2e-https` — 45/45 (413 проходит и через Caddy); `make check-prod` — PASS; frontend 146 тестов; `gen:api` — схема пересобрана (−`/api/files*`).
@@ -155,6 +158,6 @@
 
 ## 8. Следующий шаг
 
-1. **3c.7b-2**: человек визуально подтверждает (`docs/design/compare.html#s-7b2` + `docs/screenshots/3c7b2-*.png`) и сливает `step/3c7b2-library-shell` в `main`.
-2. **3c.7b-3** (P6: upload drawer + pipeline) — **только по явной команде человека**.
+1. **3c.7b-3** (P6: upload drawer + pipeline) — **только по явной команде человека** (3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты в `main`, merge `5c11719`, 2026-12-08).
+2. **3c.7b-4** (P7: 3D-сцена в вьюере + `auth-object.glb`) и остальные экраны Фазы 3 — **только по явной команде человека**.
 3. После закрытия Фазы 3 — **Фаза 6** (RabbitMQ + Processing Worker) по `IMPLEMENTATION_PLAN.md`.
