@@ -113,15 +113,19 @@ focus-кольцо); `frontend/src/index.css` собирает тему из э�
 (axe, WCAG 2.0/2.1 A+AA, Tab-ордер, focus-кольцо, мобильные тач-мишени);
 референсные скриншоты темы и состояний (login/register/library/upload/
 viewer/ошибки/«Модель не найдена»/SPA 404, 1280×800 и 390×844) —
-`docs/screenshots/3c6-*.png`, `docs/screenshots/3c7b2-*.png` и
-`docs/screenshots/3c7b2a-*.png` (генерируются
+`docs/screenshots/3c6-*.png`, `docs/screenshots/3c7b2-*.png`,
+`docs/screenshots/3c7b2a-*.png` и архивные «до»-кадры
+`docs/screenshots/3c7b2b-before-*.png` (генерируются
 `frontend/e2e/design-screenshots.spec.ts` и
 `frontend/e2e/design-screenshots-3c7b2a.spec.ts`). Страж от переполнения
 viewport (скроллбары без содержимого) —
 `frontend/e2e/viewport-overflow.spec.ts`; снимает кадры и проверяет
 overflow в том числе в проекте `chromium-classic-scrollbars` (headless-
 Chromium по умолчанию запускается с `--hide-scrollbars` и скроллбары
-прячет — без классического проекта баг в e2e невидим).
+прячет — без классического проекта баг в e2e невидим). Страж от «шва»
+на границе 60% auth-экрана (лампы на полновьюпортном слое `.auth-lamps`,
+a не в обрезаемой панели; blur тени карточки ≤70px / ≤78px на hover) —
+`frontend/e2e/auth-seam.spec.ts`.
 
 **Каркас библиотеки (с шага 3c.7b-2, ADR 0022 «Поправка 3c.7b-2»).**
 Глобальные токены переведены на значения legacy-дизайна («ТЗ → старый»,
@@ -218,7 +222,8 @@ tестового стенда: свой compose-проект `3dpaint-e2e`, с�
 (лимит входа 10/60 с может сработать при повторных прогонах).
 
 **`make screenshots`** — тот же одноразовый стенд, но гоняет только
-`design-screenshots.spec.ts` и `design-screenshots-3c7b2a.spec.ts` и
+`design-screenshots.spec.ts` и `design-screenshots-3c7b2a.spec.ts` (плюс
+пропускает кадры 3c7b2a в неклассическом проекте) и
 **перегенерирует канонические скриншоты** `docs/screenshots/3c6-*.png`,
 `3c7b2-*.png`, `3c7b2a-*.png` (единственная команда, которой разрешено в
 них писать). Обычный `make e2e` скриншоты не трогает — после прогона
