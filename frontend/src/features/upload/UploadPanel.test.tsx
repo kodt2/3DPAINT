@@ -1,237 +1,150 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { formatSize } from '../../lib/format';
 import { renderWithProviders } from '../auth/testUtils';
-import { hiddenModelIds } from './hidden-model-ids';
+import type { UploadItem } from './upload-queue';
+import { UploadContextTestProvider, type UploadContextValue } from './upload-context';
 import { UploadPanel } from './UploadPanel';
 
-type Entry = {
-  file: File;
-  resolve: () => void;
-  reject: (err: unknown) => void;
-  abort: () => void;
-  phase: (p: 'prepare' | 'uploading' | 'checking') => void;
-  progress: (loaded: number, total: number) => void;
-  modelId: (id: string) => void;
-};
+/**
+ * UploadPanel (step 3c.7b-3) no longer owns the queue — it is a view of the
+ * page-level UploadProvider, so these tests inject a context value directly.
+ * Queue mechanics (concurrency, cancel, retry, phases) stay covered by
+ * upload-queue.test.ts; here only the rendering and the a11y contract are
+ * checked.
+ */
+function item(id: string, status: UploadItem['status'], fileName = 'model.glb'): UploadItem {
+  return { id, fileName, sizeBytes: 2048, status };
+}
 
-const h = vi.hoisted(() => {
-  const started: Entry[] = [];
-  class PresignedUploadError extends Error {
-    kind: 'http' | 'network';
-    phase: 'prepare' | 'uploading' | 'checking';
-    status?: number;
-    detail?: string;
-    modelId?: string;
-    retryable: boolean;
-    expiredLink: boolean;
-    canceled: boolean;
-    constructor(init: {
-      kind: 'http' | 'network';
-      phase: 'prepare' | 'uploading' | 'checking';
-      status?: number;
-      detail?: string;
-      modelId?: string;
-      retryable?: boolean;
-      expiredLink?: boolean;
-      canceled?: boolean;
-    }) {
-      super(init.detail ?? `${init.kind} ${init.phase}`);
-      this.name = 'PresignedUploadError';
-      this.kind = init.kind;
-      this.phase = init.phase;
-      this.status = init.status;
-      this.detail = init.detail;
-      this.modelId = init.modelId;
-      this.retryable = init.retryable ?? false;
-      this.expiredLink = init.expiredLink ?? false;
-      this.canceled = init.canceled ?? false;
-    }
-  }
-  return { started, PresignedUploadError };
-});
+function makeValue(
+  items: UploadItem[],
+  overrides: Partial<UploadContextValue> = {},
+): UploadContextValue {
+  const activeStates = new Set(['preparing', 'uploading', 'checking']);
+  return {
+    items,
+    activeCount: items.filter((entry) => activeStates.has(entry.status.state)).length,
+    stageById: new Map(),
+    addFiles: () => undefined,
+    cancel: () => undefined,
+    retry: () => undefined,
+    modelIdOf: () => undefined,
+    config: undefined,
+    configPending: false,
+    configError: false,
+    ...overrides,
+  };
+}
 
-vi.mock('./presigned-upload-client', () => ({
-  PresignedUploadError: h.PresignedUploadError,
-  startPresignedUpload: (
-    file: File,
-    callbacks?: {
-      onPhase?: (p: 'prepare' | 'uploading' | 'checking') => void;
-      onProgress?: (p: { loaded: number; total: number }) => void;
-      onModelId?: (id: string) => void;
-    },
-  ) => {
-    const entry: Entry = {
-      file,
-      resolve: () => undefined,
-      reject: () => undefined,
-      abort: () => undefined,
-      phase: (p) => callbacks?.onPhase?.(p),
-      progress: (loaded, total) => callbacks?.onProgress?.({ loaded, total }),
-      modelId: (id) => callbacks?.onModelId?.(id),
-    };
-    entry.abort = () => entry.reject(new h.PresignedUploadError({ kind: 'http', phase: 'uploading', canceled: true }));
-    h.started.push(entry);
-    return {
-      done: new Promise<void>((resolve, reject) => {
-        entry.resolve = resolve;
-        entry.reject = (err: unknown) => reject(err);
+function renderPanel(value: UploadContextValue) {
+  return renderWithProviders(
+    <UploadContextTestProvider value={value}>
+      <UploadPanel />
+    </UploadContextTestProvider>,
+  );
+}
+
+describe('UploadPanel (step 3c.7b-3)', () => {
+  it('asks the user to wait while GET /api/config is in flight', () => {
+    renderPanel(makeValue([], { configPending: true }));
+
+    expect(screen.getByText('Подготовка загрузки…')).toBeTruthy();
+  });
+
+  it('reports a failed config fetch in an alert', () => {
+    renderPanel(makeValue([], { configError: true }));
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Не удалось получить настройки загрузки.');
+  });
+
+  it('shows the empty-queue hint', () => {
+    renderPanel(makeValue([]));
+
+    expect(screen.getByText(/Очередь пуста/)).toBeTruthy();
+  });
+
+  it('renders a row per queue item: name, size, stage strip and cancel', () => {
+    renderPanel(
+      makeValue([
+        item('a', { state: 'queued' }, 'a.glb'),
+        item('b', { state: 'uploading', progress: 0.42 }, 'b.glb'),
+        item('c', { state: 'checking' }, 'c.glb'),
+        item('d', { state: 'done' }, 'd.glb'),
+        item('e', { state: 'canceled' }, 'e.glb'),
+      ]),
+    );
+
+    expect(screen.getByText('a.glb')).toBeTruthy();
+    // Every row shows its own size; all five share 2048 bytes here.
+    expect(screen.getAllByText(formatSize(2048)).length).toBeGreaterThan(0);
+    expect(screen.getByText('Загрузка 42%')).toBeTruthy();
+    expect(screen.getByText('Отменено')).toBeTruthy();
+    // queued + uploading + checking rows offer «Отменить», settled ones do not.
+    expect(screen.getAllByRole('button', { name: 'Отменить' })).toHaveLength(3);
+  });
+
+  it('exposes the upload progress as a progressbar with percent text', () => {
+    renderPanel(makeValue([item('b', { state: 'uploading', progress: 0.42 }, 'b.glb')]));
+
+    const bar = screen.getByRole('progressbar');
+    expect(bar.getAttribute('aria-valuenow')).toBe('42');
+    expect(bar.getAttribute('aria-valuemin')).toBe('0');
+    expect(bar.getAttribute('aria-valuemax')).toBe('100');
+    expect(bar.getAttribute('aria-valuetext')).toBe('Загрузка 42%');
+    expect(bar.getAttribute('aria-label')).toBe('Загрузка b.glb');
+  });
+
+  it('links a finished upload to the viewer when the model id is known', () => {
+    renderPanel(
+      makeValue([item('d', { state: 'done' }, 'd.glb')], {
+        modelIdOf: (id) => (id === 'd' ? 'model-1' : undefined),
       }),
-      abort: () => entry.abort(),
-    };
-  },
-}));
-
-vi.mock('../../api/config', () => ({
-  appConfigQueryKey: ['appConfig'],
-  getAppConfig: vi.fn(() =>
-    Promise.resolve({ maxUploadBytes: 10_000, allowedUploadExtensions: ['.glb'] }),
-  ),
-}));
-
-function pickFiles(name: string, size = 10) {
-  const input = screen.getByLabelText('Файлы для загрузки (GLB)') as HTMLInputElement;
-  const file = new File([new Uint8Array(size)], name);
-  fireEvent.change(input, { target: { files: [file] } });
-  return file;
-}
-
-async function openDropzone() {
-  await waitFor(() => {
-    expect(screen.getByRole('button', { name: 'Выбрать файлы (GLB)' })).toBeTruthy();
-  });
-}
-
-beforeEach(() => {
-  h.started.length = 0;
-  hiddenModelIds.set(new Set());
-});
-
-describe('UploadPanel (presigned flow)', () => {
-  it('uploads a valid GLB and shows the done state', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
-
-    pickFiles('model.glb');
-    await waitFor(() => expect(h.started.length).toBe(1));
-    h.started[0].resolve();
-    await waitFor(() => expect(screen.getByText('Готово')).toBeTruthy());
-    expect(h.started.length).toBe(1);
-    expect(h.started[0].file.name).toBe('model.glb');
-  });
-
-  it('walks through the phases: preparation, progress percent, checking', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
-
-    pickFiles('model.glb', 100);
-    await waitFor(() => expect(h.started.length).toBe(1));
-
-    await waitFor(() => expect(screen.getByText('Подготовка…')).toBeTruthy());
-    h.started[0].phase('uploading');
-    await waitFor(() => expect(screen.getByText('Загрузка… 0%')).toBeTruthy());
-    h.started[0].progress(50, 100);
-    await waitFor(() => expect(screen.getByText('Загрузка… 50%')).toBeTruthy());
-    h.started[0].phase('checking');
-    await waitFor(() => expect(screen.getByText('Проверка…')).toBeTruthy());
-
-    h.started[0].resolve();
-    await waitFor(() => expect(screen.getByText('Готово')).toBeTruthy());
-  });
-
-  it('rejects a non-GLB file locally, without any upload', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
-
-    pickFiles('model.stl');
-    await waitFor(() =>
-      expect(screen.getByText('Допускается только формат .glb.')).toBeTruthy(),
-    );
-    expect(h.started.length).toBe(0);
-    // A client-side rejection offers no retry.
-    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
-  });
-
-  it('rejects an oversized file locally and names the limit', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
-
-    pickFiles('big.glb', 20_000);
-    await waitFor(() => expect(screen.getByText(/лимит/)).toBeTruthy());
-    expect(h.started.length).toBe(0);
-  });
-
-  it('lets the user cancel a queued file', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
-
-    pickFiles('a.glb');
-    pickFiles('b.glb');
-    pickFiles('c.glb'); // the third waits: max 2 in flight
-    await waitFor(() => expect(screen.getByText('В очереди')).toBeTruthy());
-
-    const cancelButtons = screen.getAllByRole('button', { name: 'Отменить' });
-    fireEvent.click(cancelButtons[cancelButtons.length - 1]);
-    await waitFor(() => expect(screen.getByText('Отменено')).toBeTruthy());
-    expect(h.started.length).toBe(2);
-  });
-
-  it('offers a retry for a 500 and re-uploads on click', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
-
-    pickFiles('model.glb');
-    await waitFor(() => expect(h.started.length).toBe(1));
-    h.started[0].reject(
-      new h.PresignedUploadError({ kind: 'http', phase: 'checking', status: 500, retryable: true }),
     );
 
-    await waitFor(() =>
-      expect(screen.getByText('Сервер временно недоступен. Попробуйте ещё раз.')).toBeTruthy(),
-    );
-    expect(h.started.length).toBe(1);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    await waitFor(() => expect(h.started.length).toBe(2));
+    const link = screen.getByRole('link', { name: 'Открыть' });
+    expect(link.getAttribute('href')).toBe('/spa/models/model-1');
   });
 
-  it('aborts a preparing upload on Отменить', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
+  it('shows the server message and a retry only for retryable failures', () => {
+    renderPanel(
+      makeValue([
+        item('f', { state: 'error', message: 'Квота исчерпана.', retryable: true }, 'f.glb'),
+        item('g', { state: 'error', message: 'Допускается только формат .glb.', retryable: false }, 'g.glb'),
+      ]),
+      );
 
-    pickFiles('model.glb');
-    await waitFor(() => expect(h.started.length).toBe(1));
-    await waitFor(() => expect(screen.getByText('Подготовка…')).toBeTruthy());
-
-    fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
-    await waitFor(() => expect(screen.getByText('Отменено')).toBeTruthy());
+    expect(screen.getByText('Квота исчерпана.')).toBeTruthy();
+    expect(screen.getByText('Допускается только формат .glb.')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Повторить' })).toHaveLength(1);
   });
 
-  it('aborts an uploading file on Отменить', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
+  it('throttles the polite status region to one update per second', () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(
+        <UploadContextTestProvider value={makeValue([item('b', { state: 'uploading', progress: 0.1 })])}>
+          <UploadPanel />
+        </UploadContextTestProvider>,
+      );
+      const status = screen.getByRole('status');
+      expect(status.textContent).toContain('Загрузка');
 
-    pickFiles('model.glb');
-    await waitFor(() => expect(h.started.length).toBe(1));
-    h.started[0].phase('uploading');
-    await waitFor(() => expect(screen.getByText(/Загрузка…/)).toBeTruthy());
+      // A newer message arrives inside the same second: it must wait.
+      rerender(
+        <UploadContextTestProvider value={makeValue([item('b', { state: 'checking' })])}>
+          <UploadPanel />
+        </UploadContextTestProvider>,
+      );
+      expect(status.textContent).toContain('Загрузка');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
-    await waitFor(() => expect(screen.getByText('Отменено')).toBeTruthy());
-  });
-
-  it('publishes the in-flight model id as hidden for the library list', async () => {
-    renderWithProviders(<UploadPanel />);
-    await openDropzone();
-
-    pickFiles('model.glb');
-    await waitFor(() => expect(h.started.length).toBe(1));
-    h.started[0].modelId('model-1');
-
-    await waitFor(() =>
-      expect(hiddenModelIds.current.has('model-1')).toBe(true),
-    );
-
-    h.started[0].resolve();
-    await waitFor(() => expect(hiddenModelIds.current.size).toBe(0));
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(status.textContent).toContain('Проверка');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
