@@ -145,6 +145,72 @@ public sealed class GatewayTests : IDisposable
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
 
+    // --- Step 6.0: /health/ready requires the Auth JWKS -------------------
+
+    [Fact]
+    public async Task Health_ready_returns_503_until_the_jwks_was_observed()
+    {
+        // A JWKS endpoint that is never reachable (port 1 on loopback): the
+        // gateway cannot authenticate a single request yet, so it must not
+        // report ready even though the API upstream answers 200.
+        using var factory = CreateFactory(_upstream.Url, _upstream.Url)
+            .WithWebHostBuilder(builder =>
+                builder.UseSetting("AuthJwks:Url", "http://127.0.0.1:1/.well-known/jwks.json"));
+        var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_ready_returns_200_once_the_jwks_is_served()
+    {
+        await using var jwks = JwksTestServer.Start(JwksTestServer.BuildJwks(TestAuth.Key, TestAuth.Kid));
+        using var factory = CreateFactory(_upstream.Url, _upstream.Url)
+            .WithWebHostBuilder(builder => builder.UseSetting("AuthJwks:Url", jwks.Url));
+        var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/health/ready");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_ready_returns_503_when_the_jwks_has_no_keys()
+    {
+        // A well-formed 200 answer without keys is not a usable JWKS.
+        await using var jwks = JwksTestServer.Start("{\"keys\":[]}");
+        using var factory = CreateFactory(_upstream.Url, _upstream.Url)
+            .WithWebHostBuilder(builder => builder.UseSetting("AuthJwks:Url", jwks.Url));
+        var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/health/ready");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_ready_stays_200_after_the_jwks_disappears_after_first_success()
+    {
+        var jwks = JwksTestServer.Start(JwksTestServer.BuildJwks(TestAuth.Key, TestAuth.Kid));
+        using var factory = CreateFactory(_upstream.Url, _upstream.Url)
+            .WithWebHostBuilder(builder => builder.UseSetting("AuthJwks:Url", jwks.Url));
+        var client = factory.CreateClient();
+
+        using var first = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        // Auth goes away AFTER a successful fetch: readiness must stay 200.
+        // The gateway keeps validating against the keys it already loaded;
+        // an outage after the first success is a degraded, not an unready,
+        // state (the latch — step 6.0).
+        await jwks.DisposeAsync();
+
+        using var second = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+    }
+
     private static string ReadCorrelationId(HttpResponseMessage response)
     {
         Assert.True(response.Headers.TryGetValues(CorrelationIdMiddleware.HeaderName, out var values),

@@ -65,6 +65,19 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 `make test` + проверка чистоты дерева; компактный вывод, полный лог в `.tmp/`)
 и `make verify-full` (+ `make test-auth`, `make e2e`, `make e2e-https`, `make check-prod`).
 
+**События и брокер (Фаза 6, шаг 6.0, ADR 0023).** RabbitMQ (`vhost 3dpaint`)
+поднимается вместе со стеком: AMQP-порты наружу не публикуются, management UI —
+только в dev-профиле и только на loopback (`RABBITMQ_MGMT_PORT`); в prod-профиле
+портов нет (`make check-prod`). Сервисные пользователи (`models`, `processing`)
+имеют наименьшие права (только свои очереди/обменники), пароли — из `infra/.env`
+(образец: `infra/env/.env.example`); определения рендерятся one-shot сервисом
+`rabbitmq-defs` из `infra/rabbitmq/definitions.template.json`, значения — из env
+(секретов в репозитории нет). Контракты событий — источник истины:
+`contracts/events/*.schema.json` (JSON Schema) + примеры; C#-модели —
+`contracts/dotnet` (`ThreePaint.Contracts.Events`). Топология, права,
+retry/DLQ-политика и семантика `/health/ready` (JWKS получен хотя бы раз +
+апстримы отвечают) — **ADR 0023**.
+
 ### Бэкапы данных (шаг 4.3c.2b, ADR 0018 §17)
 
 Перед разрушительной зачисткой (удаление legacy-таблиц `Users`/`Persons`

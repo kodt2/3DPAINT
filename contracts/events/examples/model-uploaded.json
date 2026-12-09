@@ -1,0 +1,12 @@
+{
+  "eventId": "bcc06f53-c176-4550-a88d-a989687fcd8d",
+  "correlationId": "bcc06f53-c176-4550-a88d-a989687fcd8d",
+  "occurredAt": "2026-12-09T10:15:30.482Z",
+  "schemaVersion": 1,
+  "modelId": "180bb60b-2bf8-428b-a42e-290be0fea6e8",
+  "ownerId": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57",
+  "objectKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/original/helmet.stl",
+  "originalFileName": "helmet.stl",
+  "sizeBytes": 2541872,
+  "contentType": "model/stl"
+}

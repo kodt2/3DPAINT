@@ -1,7 +1,7 @@
 # Текущее состояние системы (3DPAINT)
 
-> **Обновлено: 2026-12-09.** Активная ветка: `step/3c7b3-upload-drawer` (от `main` tip `490682f`); дерево чистое.
-> Шаг 3c.7b-3 (P6) реализован, закоммичен локально и проверен (`make verify-full` = PASS) — **не слит**, ждёт человека (§2c).
+> **Обновлено: 2026-12-09.** Активная ветка: `step/6.0-broker-contracts` (от `main` tip `ac0731b`); 3c.7b-3 слита человеком (merge `ac0731b`). Дерево чистое.
+> Шаг **6.0** (контракты событий + RabbitMQ + готовность Gateway) выполнен и закоммичен локально — **не слит**, ждёт человека (§2d). 6.1 — следующий шаг, только по команде человека.
 > Пошаговое детальное состояние до компактирования (разделы 0–30) — `docs/history/current-state-20261203-snapshot.md`.
 > План и открытые задачи — `IMPLEMENTATION_PLAN.md`; техдолг — `docs/TECH_DEBT.md`; ADR — `docs/adr/`; правила работы — `AGENTS.md`.
 
@@ -17,7 +17,7 @@
   - `services/processing`, `services/ai`, RabbitMQ — **ещё не созданы** (Фазы 6+).
 - Загрузка — **только presigned** (`create` → PUT в S3 из браузера → `complete`; ADR 0021 §11); multipart удалён в 5.5.
 - **TEMP (до Фазы 6):** после `complete` модель сразу в `Ready` без обработки; превью — SVG-заглушка (TD-18), реальных превью/GLB-конвертации нет.
-- Фазы 0–2, 4, 5 — завершены; **Фаза 3 (frontend) — в работе**: 3c.7b-1 слита (`de057f5`), 3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты (merge `5c11719`), **3c.7b-3 (P6) реализована и закоммичена в `step/3c7b3-upload-drawer` (§2c), ждёт слияния человеком**; 3c.7b-4 отложен до после Фазы 6. Фазы 6+ — не начаты.
+- Фазы 0–2, 4, 5 — завершены; **Фаза 3 (frontend)** — 3c.7b-3 слита (`ac0731b`), 3c.7b-4 (P7: 3D-сцена) отложен до после Фазы 6; **Фаза 6 (RabbitMQ + Processing) — в работе**: шаг **6.0** (контракты событий, брокер, права, готовность Gateway) выполнен (§2d, не слит); 6.1 — по команде человека. Фазы 6.5/7 — не начаты.
 
 ## 2. 3c.7b-2 (2026-12-03, слита в main 2026-12-08)
 
@@ -90,11 +90,30 @@
 
 **Ждёт человека:** принять и слить `step/3c7b3-upload-drawer` в `main` (пуш — человек); визуально подтвердить кадры `3c7b3-*` и раздел `#s-7b3` в `compare.html`. 3c.7b-4 — до после Фазы 6.
 
+## 2d. Шаг 6.0 (контракты событий + RabbitMQ + готовность Gateway) (2026-12-09, закоммичен, не слит)
+
+Ветка `step/6.0-broker-contracts` (от `main` tip `ac0731b`). Область — инфраструктура Фазы 6 без потребителей: контракты событий, брокер и права, семантика готовности Gateway, чистка одноразовых инструментов. Поведение приложения не меняется (ни один сервис пока не публикует и не читает события).
+
+- **Контракты (источник истины — JSON Schema)**: `contracts/events/{model-uploaded,model-processed,model-processing-failed}.schema.json` (draft 2020-12, `additionalProperties: false`, общие поля `eventId`/`correlationId`/`occurredAt`/`schemaVersion` + payload из ARCHITECTURE §7.1) + валидные примеры в `contracts/events/examples/`; C#-записи в `contracts/dotnet` (`ThreePaint.Contracts.Events`, точные camelCase-имена через `[JsonPropertyName]`, `BoundingBox(min,max)`).
+- **Брокер**: `rabbitmq:3.13-management` в `infra/compose.yml` (AMQP 5672 НЕ публикуется), management UI — только dev-override и только loopback (`RABBITMQ_MGMT_PORT`); в prod-профиле портов нет (`make check-prod` это проверяет). Definitions рендерятся one-shot сервисом `rabbitmq-defs` из шаблона значениями из `infra/.env` — пароли в репозиторий не попадают.
+- **Права (наименьшие)**: `admin` (тег `administrator`, UI/ops), `models` и `processing` — без тегов, configure/write/read только на свои очереди и event-обменники; `guest` выключен. Проверено живьём: импорт definitions (4 очереди, 5 bindings, политика `dlq-retention`), vhost `3dpaint`, DLX-привязки, 401 на management API для сервисного пользователя.
+- **Готовность Gateway**: `/health/ready` = апстримы отвечают И JWKS Auth был получен хотя бы раз (проверка `auth-jwks`, **латируется** — недоступность Auth после первого успеха не даёт 503); `/health/live` без зависимостей; стенды ждут именно `/health/ready` (+4 теста, Gateway 115).
+- **Чистка**: `tools/orphan-cleanup.py` и harness удалены ещё в 5.5 (подтверждено проверкой); устаревшая формулировка «`DropUsersAndPersons` создана, не применена» в §4 исправлена (применена в 4.3c.2b).
+- **ADR 0023** — топология (vhost, обменники по типу события, очереди инбоксов и DLQ, права, retry 3 попытки + DLQ без delayed-плагина, raw JSON, Outbox-требование) + семантика готовности.
+- **Проверено (2026-12-09)**: `make test` — Models 81 + Gateway **115** (0 failed); контракты — .NET-сборка без предупреждений + round-trip сериализации; брокер — живые проверки через management API (см. выше); `make verify-full` — PASS (см. §7).
+
+**Ждёт человека:** принять и слить `step/6.0-broker-contracts` в `main`. 6.1 (Outbox + консьюмеры + фейковый процессор + SPA-polling) — только по команде человека.
+
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)
 - [x] **3c.7b-2 + 3c.7b-2a + 3c.7b-2b — слиты в `main`** (merge `5c11719`, 2026-12-08, человек подтвердил; §2/§2a/§2b)
 - [ ] **3c.7b-3 — merge** (реализована и закоммичена: `step/3c7b3-upload-drawer`, `make verify-full` = PASS, §2c; ждёт подтверждения человека)
+
+### Фаза 6 (RabbitMQ + Processing)
+- [ ] **6.0 — merge** (контракты событий + брокер + права + готовность Gateway; `step/6.0-broker-contracts`, §2d; ждёт подтверждения человека)
+- [ ] 6.1 (Outbox Models + консьюмеры + retry/DLQ + retry-эндпоинт + фейковый процессор + таймаут + флаг + SPA-polling/стадия «Обработка») — **только по команде человека**
+- [ ] 6.2/6.3 (настоящий Processing: превью/GLB, лимиты и песочница, сжатая геометрия) — план сдаётся в конце 6.1
 - [ ] 3c.7b-4 (P7: 3D-сцена в вьюере + адаптивный менеджер качества по Q2 + оптимизация `auth-object.glb` ≤ ~300 КБ) — **отложен до после Фазы 6; только по явной команде человека**
 - [ ] 3c.7b-4 (P7: 3D-сцена в вьюере + адаптивный менеджер качества по Q2 + оптимизация `auth-object.glb` ≤ ~300 КБ) — **только по явной команде человека**
 - [ ] Остальные экраны из инвентаря (Фаза 3)
@@ -117,6 +136,7 @@
 
 ## 4. Последние значимые действия (новые сверху)
 
+1. **2026-12-09 — 6.0 (контракты + брокер + готовность)**: JSON Schema + примеры + C#-записи событий (`contracts/events`, `contracts/dotnet`); RabbitMQ в compose (dev — management UI только на loopback, prod — без портов), определения рендерятся one-shot из шаблона значениями из `infra/.env`, права `models`/`processing` — только свои очереди и обменники; `/health/ready` Gateway теперь требует полученный JWKS (латируется); ADR 0023. Закоммичен на `step/6.0-broker-contracts`; брокер проверен живьём; ждёт слияния человеком (§2d).
 1. **2026-12-09 — 3c.7b-3 (P6, upload drawer)**: очередь переехала на уровень страницы (`UploadProvider`), панель стала drawer'ом (справа / bottom-sheet) с drop-zone, глобальным DnD-оверлеем и pipeline из 4 стадий; триггер «Загрузить» в сайдбаре/шапке со счётчиком; axe-фиксы (бейдж вне кнопки, контраст отменённой строки), `.app-shell { overflow: clip }`, мёртвый CSS убран, ссылка на вьюер без лишнего `/spa`; страж'и `upload-drawer.spec.ts` + overflow/axe; кадры `3c7b3-*` + раздел 15 compare; TD-42 закрыт, TD-43 зафиксирован; ADR 0022 «Поправка 3c.7b-3». Закоммичен на `step/3c7b3-upload-drawer`; `make verify-full` = PASS; ждёт слияния человеком (§2c).
 1. **2026-12-08 — 3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты в `main`** (merge `5c11719`): человек принял каркас библиотеки (P4/P5) и оба auth-bugfix'а («багфикс принят, проблема решена»); пуш — за человеком. Стоп до 3c.7b-3 — только по явной команде.
 2. **2026-12-08 — 3c.7b-2b (bugfix)**: шов на границе 60% — лампы переехали из `.auth-panel` на полновьюпортный слой `.auth-lamps` (обрезает только экран), тень карточки — auth-only `--auth-shadow-card` blur 70px (hover 78px; глобальный `--shadow-card` не тронут); страж `e2e/auth-seam.spec.ts`; кадры `3c7b2b-before-*` + перегенерация `3c6-*`/`3c7b2-*`/`3c7b2a-*`; раздел `#s-7b2b` в compare; ADR 0022 «Поправка 3c.7b-2b». Закоммичена на `step/3c7b2b-auth-seam-fix`, ждёт подтверждения человека (§2b).
@@ -126,7 +146,7 @@
 6. **2026-12-02/03 — TD-39** (`00fdea1`): single-flight JWKS-fetch в Models и Gateway — ложные 401 на холодном JWKS-кэше под параллельной нагрузкой; регрессии `JwksConcurrentColdCacheTests` (оба сервиса). **TD-40** зафиксирован (отдельный UI-флейк `upload.spec.ts:97`). **`de4c007`** — канонические скриншоты пишет только `make screenshots`. **`676fa3a`** — лимиты e2e-стенда 1000/мин (паттерн TD-38).
 7. **2026-12-02 — 3c.7a слита** (`f57e42e`): инвентаризация legacy-дизайна + план переноса P1–P8 (`docs/design/`); ответы человека Q1–Q5 (собственный `auth-object.glb`; 3D на ≤768px живое + адаптивный менеджер; только Inter; мёртвые элементы убрать; один flip-экран).
 8. **2026-12-02 — 4.3c.1** (5 коммитов, `step/4-3c1-remove-auth-code`, слито): legacy-auth-код удалён из монолита (`AuthApiController`, `AccountService`, `PasswordService`, `JwtService`, HS256-ветка, `/api/me`, `JWT_*`-env); тег отката `pre-auth-cleanup`; `User`/`Person` заморожены.
-9. **2026-12-02 — 4.3c.2a** (5 коммитов, `step/4-3c2a-data-prep`, слито): подготовка данных — read-only: бэкапы обеих БД с проверкой restore, инвентаризация сирот (24 строки / 48 объектов S3), `orphan-cleanup.py` (dry-run по умолчанию), drop-миграция `DropUsersAndPersons` **создана, не применена**, репетиция на копии (ADR 0018 §16).
+9. **2026-12-02 — 4.3c.2a** (5 коммитов, `step/4-3c2a-data-prep`, слито): подготовка данных — read-only: бэкапы обеих БД с проверкой restore, инвентаризация сирот (24 строки / 48 объектов S3), `orphan-cleanup.py` (dry-run по умолчанию; инструмент и harness удалены как одноразовые в 5.5), drop-миграция `DropUsersAndPersons` **создана; применена в 4.3c.2b**, репетиция на копии (ADR 0018 §16).
 10. **2026-12-01 — 4.3b** (слито, merge `1acbcdc`): Gateway маршрутизирует `/api/auth/**` + точный `/api/me` → Auth (order 0); refresh-лимит 30/мин (`RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE`); E2E: полный цикл/lockout/короткий токен (`make e2e-short`)/IDOR; rollback `pre-auth-switch` проверен живьём.
 11. **2026-12-01 — 3c.6 слита** (`58e105e`): дизайн-система «тёмное стекло» (ADR 0022) — только внешний вид; токены `src/styles/tokens.css`, axe/a11y, 21 референсный скриншот.
 12. **2026-11-30/01 — 5.5** (слито, merge `df5f9e1`): multipart-загрузка удалена (`/api/files*`, `UserFilesController`); API body-лимит — фиксированные 1 МБ (Gateway `ApiBodyLimitMiddleware` pre-check до YARP + Models); единственный путь загрузки — presigned; ADR 0021 §11 (TD-13/22/28/32 закрыты).
@@ -169,6 +189,8 @@
 
 ## 7. Последние результаты проверок
 
+**2026-12-09 (6.0, §2d):** `make test` — Models 81 + Gateway **115** (0 failed); контракты — .NET-сборка без предупреждений + round-trip сериализации всех трёх записей; брокер — живая проверка (импорт definitions: 4 очереди, 5 bindings, политика; 3 пользователя; management API → 401 сервисному пользователю); `make check-prod` — PASS (включая «rabbitmq publishes no ports in the production profile»); `make verify-full` — PASS.
+
 **2026-12-09 (3c.7b-3, §2c; `make verify-full` = PASS):** lint 0 / `tsc -b` ✓; vitest **169 passed** (17 файлов); `npm run build` ✓ (index JS 345.80 kB / gzip 107.98 kB; CSS 34.30 kB / gzip 7.59 kB; ViewerPage без изменений); `gen:api:check` ✓; `make test` — Models 81 + Gateway 111 (0 failed); `make test-auth` — 32; `make e2e` — **99 passed / 3 skipped**; `make e2e-https` — **101 passed / 1 skipped**; `make check-prod` — PASS; `make screenshots` — 12 passed / 1 skipped. Бандл к 3c.7b-2b: +2.3 kB gzip (≤15 kB).
 
 **2026-12-08 (3c.7b-2b, §2b; слиянное дерево = `448ef97`, merge `5c11719`):** lint/tsc 0; vitest 159 passed; build ✓; `gen:api:check` ✓; `make test` — Models 81 + Gateway 111 (0 failed); `make e2e` — 89 passed / 3 skipped; `make e2e-https` — 91 passed / 1 skipped; `make check-prod` — PASS; `make screenshots` — 12 passed / 1 skipped.
@@ -181,6 +203,6 @@
 
 ## 8. Следующий шаг
 
-1. **Слияние 3c.7b-3** человеком (`step/3c7b3-upload-drawer` → `main`; пуш — за человеком).
-2. **3c.7b-4** (P7: 3D-сцена вьюера + адаптивный менеджер качества + `auth-object.glb` ≤ ~300 КБ) — **отложен до после Фазы 6**, только по явной команде.
-3. Затем **Фаза 6** (RabbitMQ + Processing Worker) по `IMPLEMENTATION_PLAN.md`.
+1. **Слияние 6.0** человеком (`step/6.0-broker-contracts` → `main`; пуш — за человеком).
+2. **6.1** (Outbox Models + консьюмеры + retry/DLQ + retry-эндпоинт + фейковый процессор + таймаут + `MODELS_FINALIZE_WITHOUT_PROCESSOR` + SPA-polling/стадия «Обработка») — **только по команде человека**.
+3. **6.2/6.3** (настоящий Processing и рендер превью) — план сдаётся в конце 6.1.

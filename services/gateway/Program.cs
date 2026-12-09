@@ -81,8 +81,22 @@ builder.Services.AddSingleton<UpstreamHealthCheck>(sp =>
 builder.Services
     .AddHttpClient(UpstreamHealthCheck.ClientName)
     .ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(2));
+// Auth JWKS readiness (step 6.0): not ready until the Auth JWKS document has
+// been observed at least once; the result is latched (see JwksReadyState).
+// The probe never feeds token validation — JwksKeyProvider stays the one
+// validation path (TD-39 single-flight preserved).
+builder.Services.AddSingleton<JwksReadyState>();
+builder.Services.AddSingleton<JwksReadyHealthCheck>(sp =>
+    new JwksReadyHealthCheck(
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient(JwksReadyHealthCheck.ClientName),
+        ReadAuthJwksOptions(sp.GetRequiredService<IConfiguration>()).Url,
+        sp.GetRequiredService<JwksReadyState>()));
+builder.Services
+    .AddHttpClient(JwksReadyHealthCheck.ClientName)
+    .ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(2));
 builder.Services.AddHealthChecks()
-    .AddCheck<UpstreamHealthCheck>(UpstreamHealthCheck.Name, tags: new[] { UpstreamHealthCheck.Tag });
+    .AddCheck<UpstreamHealthCheck>(UpstreamHealthCheck.Name, tags: new[] { UpstreamHealthCheck.Tag })
+    .AddCheck<JwksReadyHealthCheck>(JwksReadyHealthCheck.Name, tags: new[] { JwksReadyHealthCheck.Tag });
 
 // Route scheme (ADR 0011, updated in steps 3d.2 and 4.3b). Only explicit
 // routes exist (no catch-all): the Razor UI was removed from the Models
@@ -389,7 +403,14 @@ app.UseMiddleware<LegacyRazorRedirectMiddleware>();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks(
     "/health/ready",
-    new HealthCheckOptions { Predicate = registration => registration.Tags.Contains(UpstreamHealthCheck.Tag) });
+    new HealthCheckOptions
+    {
+        // Ready = the API upstream answers 200 AND the Auth JWKS has been
+        // observed at least once (latched afterwards, step 6.0).
+        Predicate = registration =>
+            registration.Tags.Contains(UpstreamHealthCheck.Tag)
+            || registration.Tags.Contains(JwksReadyHealthCheck.Tag),
+    });
 
 app.MapReverseProxy();
 

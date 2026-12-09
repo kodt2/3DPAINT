@@ -18,3 +18,8 @@ services:
     ports:
       # Auth OpenAPI document (the `AUTH_SWAGGER_URL` source for gen:api).
       - "127.0.0.1:${AUTH_DEV_PORT:-18096}:8080"
+  rabbitmq:
+    ports:
+      # Management UI only (step 6.0, ADR 0023): dev convenience, loopback
+      # binding. The AMQP port (5672) is NEVER published, not even in dev.
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"

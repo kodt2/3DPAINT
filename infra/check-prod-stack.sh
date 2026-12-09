@@ -146,6 +146,18 @@ else
   bad "auth publishes $AUTH_PORTS port(s) in the production profile (internal only, ADR 0018)"
 fi
 
+# --- 2d. RabbitMQ must not be reachable from outside -----------------------
+# The broker is internal-only (step 6.0, ADR 0023): services talk to it over
+# the compose network. The management UI exists ONLY in the dev override and
+# only on loopback, so in the production profile the service must publish no
+# ports at all (AMQP 5672 included).
+RABBIT_PORTS="$(printf '%s' "$CONFIG_JSON" | jq '.services.rabbitmq.ports // [] | length')"
+if [[ "$RABBIT_PORTS" == "0" ]]; then
+  ok "rabbitmq (step 6.0) publishes no ports in the production profile (internal only)"
+else
+  bad "rabbitmq publishes $RABBIT_PORTS port(s) in the production profile (ADR 0023: internal only)"
+fi
+
 # --- 2c. Models must not carry the legacy HS256 JWT settings ----------------
 # Step 4.3c.1 removed the Models auth code: the HS256 key/issuer/audience
 # (JWT_SECRET / JWT_ISSUER / JWT_AUDIENCE → Jwt__Key / Jwt__Issuer /

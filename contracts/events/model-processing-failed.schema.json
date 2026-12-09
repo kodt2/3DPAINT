@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://3dpaint.local/contracts/events/model-processing-failed.schema.json",
+  "title": "ModelProcessingFailed",
+  "description": "Event: model processing failed. Publisher: Processing, consumer: Models. Field source: ARCHITECTURE.md §7.1.",
+  "type": "object",
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique id of the event; idempotency key for consumers. ARCHITECTURE.md §7.1."
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Correlation id of the request/event chain. ARCHITECTURE.md §7.1."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC timestamp (ISO-8601) when the event occurred. ARCHITECTURE.md §7.1."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Event schema version (breaking change = new version). ARCHITECTURE.md §7.1."
+    },
+    "modelId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Id of the Model (guid, ARCHITECTURE.md §4.2)."
+    },
+    "code": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Machine-readable failure code."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable failure reason."
+    }
+  },
+  "required": [
+    "eventId",
+    "correlationId",
+    "occurredAt",
+    "schemaVersion",
+    "modelId",
+    "code",
+    "reason"
+  ],
+  "additionalProperties": false
+}

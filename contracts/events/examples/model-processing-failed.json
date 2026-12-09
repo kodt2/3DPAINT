@@ -1,0 +1,9 @@
+{
+  "eventId": "1224c9fc-b32c-4292-b28f-64f277b113ca",
+  "correlationId": "bcc06f53-c176-4550-a88d-a989687fcd8d",
+  "occurredAt": "2026-12-09T10:16:05.127Z",
+  "schemaVersion": 1,
+  "modelId": "180bb60b-2bf8-428b-a42e-290be0fea6e8",
+  "code": "CONVERSION_FAILED",
+  "reason": "Input file is corrupted: unexpected end of file while reading STL facets"
+}
