@@ -12,10 +12,33 @@ import {
 // Uploading a ~22 MB file under CDP throttling is the slow part.
 test.describe.configure({ timeout: 90_000 });
 
-const INPUT_LABEL = 'Файлы для загрузки (GLB)';
+const INPUT_LABEL = 'Файлы для загрузки';
 const LIBRARY_EMPTY = 'У вас пока нет моделей.';
+const DRAWER_NAME = 'Загрузка моделей';
+
+/**
+ * Opens the upload drawer (3c.7b-3). The queue lives on the page, so the
+ * panel is a drawer now: the desktop trigger is the sidebar entry, the
+ * mobile one is the topbar button (the topbar is hidden on desktop and
+ * the sidebar is a closed drawer on mobile).
+ */
+async function openUploadDrawer(page: Page) {
+  const drawer = page.getByRole('dialog', { name: DRAWER_NAME });
+  if ((await drawer.count()) > 0) {
+    return drawer;
+  }
+  const topbarToggle = page.locator('.app-topbar .app-upload-toggle');
+  if (await topbarToggle.isVisible()) {
+    await topbarToggle.click();
+  } else {
+    await page.locator('.sidebar-upload-trigger').click();
+  }
+  await expect(drawer).toBeVisible();
+  return drawer;
+}
 
 async function pickFile(page: Page, name: string, buffer: Buffer) {
+  await openUploadDrawer(page);
   await page.getByLabel(INPUT_LABEL).setInputFiles({
     name,
     mimeType: 'model/gltf-binary',
@@ -74,7 +97,12 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
     await expect(grid.getByRole('link', { name: 'Открыть 3D' })).toBeVisible();
 
     // The uploaded model opens in the viewer (step 5.3 acceptance flow).
-    await page.getByRole('link', { name: 'Открыть 3D' }).click();
+    // 3c.7b-3: the queue row of the open drawer carries its own «Открыть»
+    // (the library card behind the modal drawer is inert).
+    await page
+      .getByRole('dialog', { name: DRAWER_NAME })
+      .getByRole('link', { name: 'Открыть' })
+      .click();
     await expect(page).toHaveURL(/\/spa\/models\//);
     await waitForDrawn(page);
   });
@@ -182,7 +210,7 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
       // (the queue row is the only widget for it; the grid scope excludes
       // the queue row, which also shows the file name).
       const grid = page.locator('ul.library-grid');
-      await expect(page.getByText(/Загрузка…/)).toBeVisible();
+      await expect(page.getByRole('progressbar')).toBeVisible();
       await expect(grid.getByText('cancel-me.glb', { exact: true })).toHaveCount(0);
 
       await page.getByRole('button', { name: 'Отменить' }).first().click();
