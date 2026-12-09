@@ -51,7 +51,33 @@
       "description": "Number of faces in the processed model (statistics, ARCHITECTURE.md §3)."
     },
     "boundingBox": {
-      "description": "Bounding box of the model. Stored as jsonb (ARCHITECTURE.md §4.2); the document does not define its shape, so any JSON value is accepted."
+      "type": "object",
+      "description": "Bounding box of the model (ARCHITECTURE.md §7.1). Stored as jsonb; both producers and consumers require the min/max corner arrays.",
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Minimum corner [x, y, z]."
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Maximum corner [x, y, z]."
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

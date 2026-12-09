@@ -16,12 +16,15 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 
+from processing.broker import AioPikaPublisher
 from processing.events import (
     EVENT_SCHEMAS,
+    MESSAGE_TYPE_NAMESPACE,
     SCHEMA_VERSION,
     ModelProcessed,
     ModelProcessingFailed,
     ModelUploaded,
+    message_type,
     parse_uploaded_event,
 )
 
@@ -144,3 +147,65 @@ def test_unsupported_schema_version_is_rejected() -> None:
 
     with pytest.raises(InvalidEventError):
         parse_uploaded_event(json.dumps(payload).encode())
+
+
+# ---------------------------------------------------------------------------
+# MT-MessageType: the routing header of a RAW JSON message (ADR 0023, 6.1)
+# ---------------------------------------------------------------------------
+
+
+def message_types_file() -> dict[str, Any]:
+    return json.loads(
+        (repo_root() / "contracts" / "events" / "message-types.json").read_text(encoding="utf-8")
+    )
+
+
+def test_namespace_matches_the_contract_and_the_csharp_records() -> None:
+    contract = message_types_file()
+    # The C# side asserts the same JSON against the real CLR namespace, so a
+    # renamed namespace breaks one of the two tests, never production.
+    assert contract["namespace"] == MESSAGE_TYPE_NAMESPACE
+
+
+@pytest.mark.parametrize("event_name", sorted(MODELS))
+def test_message_type_header_value_is_the_clr_type_name(event_name: str) -> None:
+    contract = message_types_file()
+    assert event_name in contract["events"]
+    assert message_type(event_name) == contract["events"][event_name]
+    assert message_type(event_name) == f"urn:message:{MESSAGE_TYPE_NAMESPACE}:{event_name}"
+
+
+class FakeExchange:
+    """Records the messages published to it (no broker in the unit tests)."""
+
+    def __init__(self) -> None:
+        self.messages: list[Any] = []
+
+    async def publish(self, message: Any, routing_key: str) -> None:
+        self.messages.append((routing_key, message))
+
+
+class FakeChannel:
+    def __init__(self) -> None:
+        self.exchange = FakeExchange()
+        self.requested: list[str] = []
+
+    async def get_exchange(self, name: str, ensure: bool = True) -> FakeExchange:
+        self.requested.append(name)
+        return self.exchange
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_name", sorted(MODELS))
+async def test_publisher_sets_the_header_on_every_event(event_name: str) -> None:
+    channel = FakeChannel()
+    publisher = AioPikaPublisher(channel)  # type: ignore[arg-type]
+
+    await publisher.publish(event_name, json.dumps({"schemaVersion": SCHEMA_VERSION}))
+
+    assert channel.requested == [event_name]
+    ((routing_key, message),) = channel.exchange.messages
+    assert routing_key == event_name
+    assert message.headers["MT-MessageType"] == message_types_file()["events"][event_name]
+    assert message.content_type == "application/json"
+    assert message.body == json.dumps({"schemaVersion": SCHEMA_VERSION}).encode()

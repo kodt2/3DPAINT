@@ -15,7 +15,7 @@ import aio_pika
 import structlog
 
 from .config import Settings
-from .events import InvalidEventError
+from .events import InvalidEventError, message_type
 from .s3 import S3Storage
 from .worker import ProcessingWorker
 
@@ -31,16 +31,15 @@ class AioPikaPublisher:
     async def publish(self, exchange: str, body: str) -> None:
         target = await self._channel.get_exchange(exchange, ensure=False)
         # MT-MessageType is how a MassTransit consumer routes a RAW JSON
-        # message to the right consumer type: without it the .NET side can
-        # only guess (ADR 0023 amendment 6.1). The value format is the one
-        # MassTransit itself emits (urn:message:<namespace>:<type>).
+        # message to the right consumer type (ADR 0023, поправка 6.1): the
+        # header must carry the CLR type name, see events.message_type().
         await target.publish(
             aio_pika.Message(
                 body=body.encode("utf-8"),
                 content_type="application/json",
                 delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
                 message_id=str(uuid.uuid4()),
-                headers={"MT-MessageType": f"urn:message:ThreePaint.Contracts.Events:{exchange}"},
+                headers={"MT-MessageType": message_type(exchange)},
             ),
             routing_key=exchange,
         )

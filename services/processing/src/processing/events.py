@@ -18,6 +18,20 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 #: Version of the events this worker understands (ARCHITECTURE.md §7.1).
 SCHEMA_VERSION: int = 1
 
+# MassTransit resolves the .NET type of a RAW JSON message from the
+# MT-MessageType header, so this namespace must equal the CLR namespace of the
+# C# records (contracts/dotnet/Events). It is declared in
+# contracts/events/message-types.json and pinned by tests on both sides:
+# services/models/tests/ContractSchemaConformanceTests.cs (C# namespace) and
+# tests/test_schemas.py (what this publisher actually sends).
+MESSAGE_TYPE_NAMESPACE: str = "ThreePaint.Contracts.Events"
+
+
+def message_type(event_name: str) -> str:
+    """The MT-MessageType header value MassTransit expects for an event."""
+    return f"urn:message:{MESSAGE_TYPE_NAMESPACE}:{event_name}"
+
+
 #: Event name -> schema file name (the single source of truth is contracts/).
 EVENT_SCHEMAS: dict[str, str] = {
     "ModelUploaded": "model-uploaded.schema.json",

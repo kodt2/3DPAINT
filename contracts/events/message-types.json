@@ -1,0 +1,10 @@
+{
+  "$comment": "Wire routing of the events (ADR 0023, поправка 6.1). MassTransit guesses the consumer type of a RAW JSON message from the MT-MessageType header; the value is the .NET type name of the C# record in contracts/dotnet/Events. The Processing worker (Python, aio-pika) has to send exactly this value, so the namespace lives here as the single source of truth: the C# conformance test (services/models/tests/ContractSchemaConformanceTests.cs) asserts this file matches the real CLR namespace, the Python conformance test (services/processing/tests/test_schemas.py) asserts the publisher emits it. Changing a namespace or renaming a record therefore breaks the tests, not production.",
+  "namespace": "ThreePaint.Contracts.Events",
+  "format": "urn:message:{namespace}:{type}",
+  "events": {
+    "ModelUploaded": "urn:message:ThreePaint.Contracts.Events:ModelUploaded",
+    "ModelProcessed": "urn:message:ThreePaint.Contracts.Events:ModelProcessed",
+    "ModelProcessingFailed": "urn:message:ThreePaint.Contracts.Events:ModelProcessingFailed"
+  }
+}
