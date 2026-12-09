@@ -32,5 +32,10 @@ sed -e "s|__ADMIN_PASSWORD__|${RABBITMQ_ADMIN_PASSWORD}|g" \
     -e "s|__PROCESSING_PASSWORD__|${RABBITMQ_PROCESSING_PASSWORD}|g" \
     "$template" > "$out"
 
-chmod 600 "$out" 2>/dev/null || true
+# 644: the broker runs as its own non-root user and only needs to READ the
+# rendered file — a root-only 600 makes the import fail ("cannot be read by
+# the node") and the broker refuses to boot. The volume is mounted into the
+# broker and the renderer only, and the broker knows these passwords anyway
+# (they are its own service credentials).
+chmod 644 "$out" 2>/dev/null || true
 echo "rabbitmq-defs: rendered $(basename "$out") for vhost 3dpaint"
