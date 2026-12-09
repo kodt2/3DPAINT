@@ -42,6 +42,10 @@ interface SidebarProps {
   /** Drawer open state (mobile only; the desktop sidebar is static). */
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opens the upload drawer (step 3c.7b-3); the mobile menu closes first. */
+  onUploadClick: () => void;
+  /** In-flight uploads — the badge on the «Загрузить» entry. */
+  activeUploads: number;
 }
 
 /**
@@ -58,7 +62,7 @@ interface SidebarProps {
  * раскраски») and the order tracker are deliberately NOT ported
  * (PORT_PLAN.md P4).
  */
-export function Sidebar({ open, onOpenChange }: SidebarProps) {
+export function Sidebar({ open, onOpenChange, onUploadClick, activeUploads }: SidebarProps) {
   const { data: me } = useMe();
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const drawerOpen = isMobile && open;
@@ -218,6 +222,41 @@ export function Sidebar({ open, onOpenChange }: SidebarProps) {
                 </svg>
                 <span>Библиотека</span>
               </Link>
+            </li>
+            <li>
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                onClick={() => {
+                  // Close the mobile menu first (otherwise the click is
+                  // swallowed by the backdrop / focus trap), then open the
+                  // upload drawer.
+                  onOpenChange(false);
+                  onUploadClick();
+                }}
+              >
+                <svg
+                  className="sidebar-nav-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M12 16V4" />
+                  <path d="m6 10 6-6 6 6" />
+                  <path d="M4 20h16" />
+                </svg>
+                <span>Загрузить</span>
+                {activeUploads > 0 && (
+                  <span className="sidebar-upload-badge" aria-hidden="true">
+                    {activeUploads}
+                  </span>
+                )}
+              </button>
             </li>
           </ul>
         </nav>

@@ -1,0 +1,167 @@
+/*
+ * Upload drawer, its triggers and the global file-drag overlay
+ * (step 3c.7b-3, P6).
+ *
+ * The drawer is position: absolute inside the (position: relative)
+ * .app-shell, so opening it never stretches the document (no negative
+ * body shifts). No backdrop-filter here: the ADR 0022 blur budget of the
+ * library screen (sidebar + upload panel) is already spent.
+ */
+
+/* ===== Shell host for the absolutely positioned drawer ===== */
+
+.app-shell {
+  position: relative;
+}
+
+/* ===== Upload drawer ===== */
+
+.upload-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(5, 5, 10, 0.6);
+}
+
+.upload-drawer {
+  --upload-drawer-entry: translateX(100%);
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100%);
+  border-left: 1px solid var(--glass-border);
+  background: var(--glass-strong);
+  box-shadow: var(--shadow-pop);
+  /* transform/opacity only (reduced motion is disabled below). */
+  animation: upload-drawer-in 0.25s ease;
+}
+
+@keyframes upload-drawer-in {
+  from {
+    transform: var(--upload-drawer-entry);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.upload-drawer-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.upload-drawer-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.upload-drawer-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  padding: 0;
+}
+
+.upload-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+}
+
+/* The drop zone and the queue panel are stacked in the drawer body. */
+.upload-drawer-body > .upload-dropzone {
+  margin-bottom: 1rem;
+}
+
+@media (max-width: 768px) {
+  /* Bottom sheet: full width, capped height, rounded top. */
+  .upload-drawer {
+    --upload-drawer-entry: translateY(100%);
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 88dvh;
+    border-left: 0;
+    border-top: 1px solid var(--glass-border);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+}
+
+/* ===== «Загрузить» trigger in the sidebar =====
+   A <button> wearing the .sidebar-nav-item metrics: the global button
+   chrome is neutralized to match the «Библиотека» link. */
+
+.sidebar-upload-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.69rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text);
+  font-size: 0.925rem;
+  text-align: left;
+}
+
+.sidebar-upload-trigger:hover:not(:disabled) {
+  border-color: rgba(138, 43, 226, 0.8);
+  box-shadow: 0 0 20px rgba(138, 43, 226, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.sidebar-upload-badge {
+  margin-left: auto;
+}
+
+/* ===== Global file-drag overlay =====
+   pointer-events: none, so a drop always lands on the element below
+   (the drop zone or the window-level drop handler in LibraryPage). */
+
+.library-drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: rgba(5, 5, 10, 0.55);
+}
+
+.library-drag-overlay-text {
+  margin: 0;
+  padding: 1rem 1.75rem;
+  border: 2px dashed var(--accent-bright);
+  border-radius: var(--radius-lg);
+  background: var(--glass-strong);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+/* Reduced motion: no entry animation (transform/opacity were the only
+   animated properties). */
+@media (prefers-reduced-motion: reduce) {
+  .upload-drawer,
+  .library-drag-overlay {
+    animation: none;
+    transition: none;
+  }
+}

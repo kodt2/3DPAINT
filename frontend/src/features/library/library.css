@@ -1,6 +1,7 @@
 /*
  * Library screen (step 3c.2; 3c.7b-2: the legacy "Premium Dark Asset Hub"
- * shell — sidebar + asset cards, docs/design/LEGACY_UI.md §3).
+ * shell — sidebar + asset cards, docs/design/LEGACY_UI.md §3; 3c.7b-3:
+ * the upload triggers and the global drag overlay).
  *
  * Blur budget on this screen (ADR 0022, "Поправка (3c.7b-2)"): exactly two
  * static backdrop-filter layers — the sidebar (.app-sidebar) and the
@@ -550,6 +551,51 @@
   cursor: default;
 }
 
+/* ===== Upload triggers + global drag overlay (step 3c.7b-3) ===== */
+
+/* The count badge of the «Загрузить» nav button (sidebar). White on
+   --accent = 6.0:1 (AA). margin-left: auto is shared with
+   upload-drawer.css (same value). */
+.sidebar-upload-badge {
+  margin-left: auto;
+  min-width: 1.4rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Global file-drag overlay: above the upload drawer (z-index 45) and its
+   backdrop (40). pointer-events: none — the drop lands on the element
+   below; the window-level drop handler in LibraryPage queues the files.
+   position: fixed — it never stretches the document, so .app-shell needs
+   no overflow: clip (and .app-shell is already position: relative in
+   upload-drawer.css). */
+.upload-global-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: rgba(5, 5, 10, 0.55);
+}
+
+.upload-global-overlay span {
+  margin: 0;
+  padding: 1rem 1.75rem;
+  border: 2px dashed var(--accent-bright);
+  border-radius: var(--radius-lg);
+  background: var(--glass-strong);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
 /* ===== Mobile (≤768px): the sidebar becomes a drawer ===== */
 
 @media (max-width: 768px) {
@@ -582,6 +628,38 @@
   .app-menu-toggle-icon {
     width: 1.4rem;
     height: 1.4rem;
+  }
+
+  /* «Загрузить» trigger next to the hamburger (3c.7b-3): the same metrics
+     as the menu toggle; the count is an aria-hidden badge (the count
+     itself lives in the button's aria-label). */
+  .app-upload-toggle {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    padding: 0;
+  }
+
+  .app-upload-toggle-icon {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+
+  .app-upload-badge {
+    position: absolute;
+    top: 0;
+    right: 0;
+    min-width: 1.1rem;
+    padding: 0.05rem 0.3rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: center;
   }
 
   .app-topbar-brand {

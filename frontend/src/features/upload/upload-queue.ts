@@ -52,6 +52,12 @@ export class UploadQueue {
   private readonly fileById = new Map<string, File>();
   private readonly handles = new Map<string, { abort: () => void }>();
   private readonly modelIdByItemId = new Map<string, string>();
+  /**
+   * Final model id per row, kept after the upload settles so the UI can
+   * link a «Готово» row to the viewer (`modelIdByItemId` is dropped on
+   * settle because it drives the hidden-row set).
+   */
+  private readonly finalModelIdByItemId = new Map<string, string>();
   private readonly listeners = new Set<UploadQueueListener>();
   /**
    * Model ids left behind by a failed attempt (the row is still Pending).
@@ -91,6 +97,14 @@ export class UploadQueue {
    */
   getHiddenModelIds(): ReadonlySet<string> {
     return this.hiddenIds;
+  }
+
+  /**
+   * The model id of a row: the live one while it is in flight, the final
+   * one after it settles.
+   */
+  getModelId(itemId: string): string | undefined {
+    return this.modelIdByItemId.get(itemId) ?? this.finalModelIdByItemId.get(itemId);
   }
 
   subscribe(listener: UploadQueueListener): () => void {
@@ -213,6 +227,7 @@ export class UploadQueue {
       },
       onModelId: (modelId) => {
         this.modelIdByItemId.set(id, modelId);
+        this.finalModelIdByItemId.set(id, modelId);
         this.emit(); // the hidden-id set changed
       },
     });
