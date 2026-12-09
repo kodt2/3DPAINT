@@ -91,6 +91,10 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
         model.vertex_count = message.VertexCount;
         model.face_count = message.FaceCount;
         model.bounding_box = JsonSerializer.Serialize(message.BoundingBox);
+        if (message.HasUv.HasValue)
+        {
+            model.has_uv = message.HasUv.Value;
+        }
         model.MoveTo(ModelStatus.Ready);
 
         // The marker INSERT and this update share one transaction.

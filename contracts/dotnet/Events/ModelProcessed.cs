@@ -24,4 +24,5 @@ public sealed record ModelProcessed(
     [property: JsonPropertyName("previewKey")] [property: Newtonsoft.Json.JsonProperty("previewKey")] string PreviewKey,
     [property: JsonPropertyName("vertexCount")] [property: Newtonsoft.Json.JsonProperty("vertexCount")] int VertexCount,
     [property: JsonPropertyName("faceCount")] [property: Newtonsoft.Json.JsonProperty("faceCount")] int FaceCount,
-    [property: JsonPropertyName("boundingBox")] [property: Newtonsoft.Json.JsonProperty("boundingBox")] BoundingBox BoundingBox);
+    [property: JsonPropertyName("boundingBox")] [property: Newtonsoft.Json.JsonProperty("boundingBox")] BoundingBox BoundingBox,
+    [property: JsonPropertyName("hasUv")] [property: Newtonsoft.Json.JsonProperty("hasUv")] bool? HasUv = null);

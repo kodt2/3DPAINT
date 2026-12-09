@@ -195,7 +195,7 @@ public sealed class ModelMessagingTests : IAsyncLifetime
         var glbKey = $"{sub}/{id}/processed/model.glb";
         var previewKey = $"{sub}/{id}/preview/preview.png";
 
-        var message = Processed(id, glbKey, previewKey);
+        var message = Processed(id, glbKey, previewKey, hasUv: true);
         await PublishAsync(message);
 
         Assert.True(
@@ -207,6 +207,7 @@ public sealed class ModelMessagingTests : IAsyncLifetime
         Assert.Equal(previewKey, first["preview"]);
         Assert.Equal(8, (int)first["vertices"]!);
         Assert.Equal(12, (int)first["faces"]!);
+        Assert.Equal(true, first["has_uv"]);
         Assert.Equal(1, await CountAsync("ProcessedEvents", $"event_id = '{message.EventId}'"));
 
         // Redelivery of the SAME eventId: consumed (ack) but nothing changes —
@@ -449,7 +450,7 @@ public sealed class ModelMessagingTests : IAsyncLifetime
     private static string OutboxFor(string modelId)
         => $"\"MessageType\" LIKE '%ModelUploaded%' AND \"Body\" LIKE '%{modelId}%'";
 
-    private static ModelProcessed Processed(string modelId, string glbKey, string previewKey) => new(
+    private static ModelProcessed Processed(string modelId, string glbKey, string previewKey, bool? hasUv = null) => new(
         EventId: Guid.NewGuid(),
         CorrelationId: Guid.NewGuid(),
         OccurredAt: DateTimeOffset.UtcNow,
@@ -459,7 +460,8 @@ public sealed class ModelMessagingTests : IAsyncLifetime
         PreviewKey: previewKey,
         VertexCount: 8,
         FaceCount: 12,
-        BoundingBox: new BoundingBox([0, 0, 0], [1, 1, 1]));
+        BoundingBox: new BoundingBox([0, 0, 0], [1, 1, 1]),
+        HasUv: hasUv);
 
     private async Task PublishAsync<T>(T message)
         where T : class
@@ -545,7 +547,7 @@ public sealed class ModelMessagingTests : IAsyncLifetime
         await using var connection = new NpgsqlConnection(ModelsAppFactory.DbConnection);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
-            "SELECT status, glb_object_key, preview_object_key, vertex_count, face_count " +
+            "SELECT status, glb_object_key, preview_object_key, vertex_count, face_count, has_uv " +
             "FROM \"Models\" WHERE id = @id", connection);
         command.Parameters.Add(new NpgsqlParameter("@id", Guid.Parse(id)));
         await using var reader = await command.ExecuteReaderAsync();
@@ -557,6 +559,7 @@ public sealed class ModelMessagingTests : IAsyncLifetime
             ["preview"] = reader.IsDBNull(2) ? null : reader.GetString(2),
             ["vertices"] = reader.IsDBNull(3) ? null : reader.GetInt32(3),
             ["faces"] = reader.IsDBNull(4) ? null : reader.GetInt32(4),
+            ["has_uv"] = reader.IsDBNull(5) ? null : reader.GetBoolean(5),
         };
     }
 
