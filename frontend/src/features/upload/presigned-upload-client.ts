@@ -24,10 +24,20 @@
  */
 
 import { ApiError } from '../../api/auth';
-import { completeModel, createModel, deleteModel } from '../../api/models';
+import { completeModel, createModel, deleteModel, getModel } from '../../api/models';
 
 /** The three observable stages of a presigned upload. */
-export type PresignedPhase = 'prepare' | 'uploading' | 'checking';
+export type PresignedPhase = 'prepare' | 'uploading' | 'checking' | 'processing';
+
+/**
+ * How long the pipeline waits for the Processing worker before the row is
+ * reported as failed (step 6.1). The worker itself times out per file at
+ * PROCESSING_TIMEOUT_SECONDS (5 min by default); the Models service fails a
+ * model that stays Processing longer than PROCESSING_TIMEOUT_MINUTES (30 min)
+ * and makes it retryable, so the UI deadline stays below that net.
+ */
+export const PROCESSING_POLL_INTERVAL_MS = 2000;
+export const PROCESSING_TIMEOUT_MS = 15 * 60 * 1000;
 
 export interface PresignedUploadProgress {
   loaded: number;
@@ -140,10 +150,21 @@ function withStepTimeout<T>(promise: Promise<T>, phase: PresignedPhase): Promise
   });
 }
 
+export interface PresignedUploadOptions {
+  /**
+   * How often the «Обработка» stage re-reads the model status. Exposed for
+   * the tests only (the queue uses the default); production must not poll
+   * the single-model endpoint faster than the library list.
+   */
+  processingPollIntervalMs?: number;
+}
+
 export function startPresignedUpload(
   file: File,
   callbacks: PresignedUploadCallbacks = {},
+  options: PresignedUploadOptions = {},
 ): PresignedUploadHandle {
+  const pollIntervalMs = options.processingPollIntervalMs ?? PROCESSING_POLL_INTERVAL_MS;
   let resolveDone: (result: PresignedUploadResult) => void = () => undefined;
   let rejectDone: (err: PresignedUploadError) => void = () => undefined;
   let settled = false;
@@ -287,11 +308,74 @@ export function startPresignedUpload(
       fail(toCompleteError(err, id));
       return;
     }
-    // The complete step finished successfully: the model is finalized.
-    // A cancel arriving at this exact moment is too late to stop the
-    // upload, so the honest outcome is "done" (the user can delete the
-    // finished model from the library).
-    settle(() => resolveDone({ modelId: id }));
+    // -- step 4: processing (step 6.1) -------------------------------------
+    // complete() answers with the status of the model: "Ready" in the TEMP
+    // synchronous mode, "Processing" when the event went to the worker. The
+    // row keeps its «Обработка» stage until the model reaches a terminal
+    // status, so the panel never claims «Готово» for a model that failed in
+    // the worker.
+    callbacks.onPhase?.('processing');
+    let status = 'Processing';
+    try {
+      status = (await withStepTimeout(getModel(id), 'processing')).status ?? 'Processing';
+    } catch {
+      if (abortRequested) {
+        cancel();
+        return;
+      }
+      // A read failure after a successful complete is not a failed upload:
+      // the library list keeps polling and shows the real status, so the row
+      // is reported as done (the model is queued, not lost).
+      settle(() => resolveDone({ modelId: id }));
+      return;
+    }
+
+    const deadline = Date.now() + PROCESSING_TIMEOUT_MS;
+    while (status === 'Processing' || status === 'Uploaded') {
+      if (abortRequested) {
+        cancel();
+        return;
+      }
+      if (Date.now() > deadline) {
+        fail(
+          new PresignedUploadError({
+            kind: 'http',
+            phase: 'processing',
+            modelId: id,
+            detail:
+              'Обработка занимает слишком много времени. Модель останется в библиотеке — ' +
+              'её можно запустить повторно из карточки.',
+            retryable: true,
+          }),
+        );
+        return;
+      }
+      await new Promise((resolve) => {
+        setTimeout(resolve, pollIntervalMs);
+      });
+      try {
+        status = (await getModel(id)).status ?? 'Processing';
+      } catch {
+        // Transient read error: keep waiting until the deadline.
+      }
+    }
+
+    if (status === 'Ready') {
+      settle(() => resolveDone({ modelId: id }));
+      return;
+    }
+
+    // Failed in the worker: the model card in the library shows the reason
+    // and offers «Повторить», so the row fails with the state it reached.
+    fail(
+      new PresignedUploadError({
+        kind: 'http',
+        phase: 'processing',
+        modelId: id,
+        detail: 'Обработка модели завершилась ошибкой. Её можно повторить из карточки в библиотеке.',
+        retryable: true,
+      }),
+    );
   };
 
   void run();

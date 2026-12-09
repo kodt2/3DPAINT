@@ -9,6 +9,7 @@ import { UploadDropZone } from '../upload/UploadDropZone';
 import { UploadPanel } from '../upload/UploadPanel';
 import '../upload/upload-drawer.css';
 import { LibraryCard, SKELETON_COUNT, LibrarySkeletonGrid } from './LibraryCard';
+import { useModelPolling } from './useModelPolling';
 import { Sidebar } from './Sidebar';
 import './library.css';
 
@@ -39,6 +40,18 @@ function LibraryPageContent() {
   const [page, setPage] = useState(1);
   const models = useModels(page);
   const queryClient = useQueryClient();
+
+  // Step 6.1: while a model is in the pipeline (Uploaded/Processing) the list
+  // refetches until every visible model reaches Ready/Failed. The hook stops
+  // when the page unmounts, when no model is non-terminal any more, and
+  // pauses itself while the tab is hidden (document.visibilityState).
+  useModelPolling(models.data?.items ?? undefined, models.refetch);
+
+  // A retried model goes back to Processing: pull the list once so the
+  // badge flips without waiting for the next poll tick.
+  const handleRetried = (): void => {
+    void models.refetch();
+  };
 
   // The mobile menu drawer (hamburger in the topbar) and the upload
   // drawer (the «Загрузить» trigger in the topbar or the sidebar opens
@@ -277,6 +290,7 @@ function LibraryPageContent() {
                   model={model}
                   onPreviewError={handlePreviewError}
                   onDeleted={handleDeleted}
+                  onRetried={handleRetried}
                 />
               ))}
             </ul>

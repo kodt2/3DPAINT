@@ -10,17 +10,19 @@ function states(status: UploadStatus, reached?: Parameters<typeof stagesView>[1]
 }
 
 describe('upload-stages (step 3c.7b-3)', () => {
-  it('keeps the four visible stages in order (processing waits for phase 6)', () => {
+  it('keeps the five visible stages in order (Обработка since step 6.1)', () => {
     expect(PIPELINE_STAGES.map((stage) => stage.id)).toEqual([
       'prepare',
       'upload',
       'check',
+      'process',
       'done',
     ]);
     expect(PIPELINE_STAGES.map((stage) => stage.label)).toEqual([
       'Подготовка',
       'Загрузка',
       'Проверка',
+      'Обработка',
       'Готово',
     ]);
   });
@@ -46,24 +48,27 @@ describe('upload-stages (step 3c.7b-3)', () => {
   });
 
   it('marks earlier stages done, the current one active, later ones pending', () => {
-    expect(states({ state: 'queued' })).toEqual(['active', 'pending', 'pending', 'pending']);
-    expect(states(uploading)).toEqual(['done', 'active', 'pending', 'pending']);
-    expect(states({ state: 'checking' })).toEqual(['done', 'done', 'active', 'pending']);
+    expect(states({ state: 'queued' })).toEqual(['active', 'pending', 'pending', 'pending', 'pending']);
+    expect(states(uploading)).toEqual(['done', 'active', 'pending', 'pending', 'pending']);
+    expect(states({ state: 'checking' })).toEqual(['done', 'done', 'active', 'pending', 'pending']);
+    expect(states({ state: 'processing' })).toEqual(['done', 'done', 'done', 'active', 'pending']);
   });
 
   it('marks every stage done for a settled success', () => {
-    expect(states({ state: 'done' })).toEqual(['done', 'done', 'done', 'done']);
+    expect(states({ state: 'done' })).toEqual(['done', 'done', 'done', 'done', 'done']);
   });
 
   it('marks the deepest reached stage as failed on an error row', () => {
-    expect(states(failed, 'prepare')).toEqual(['failed', 'pending', 'pending', 'pending']);
-    expect(states(failed, 'upload')).toEqual(['done', 'failed', 'pending', 'pending']);
-    expect(states(failed, 'check')).toEqual(['done', 'done', 'failed', 'pending']);
+    expect(states(failed, 'prepare')).toEqual(['failed', 'pending', 'pending', 'pending', 'pending']);
+    expect(states(failed, 'upload')).toEqual(['done', 'failed', 'pending', 'pending', 'pending']);
+    expect(states(failed, 'check')).toEqual(['done', 'done', 'failed', 'pending', 'pending']);
+    // Step 6.1: a model that failed in the worker marks the «Обработка» stage.
+    expect(states(failed, 'process')).toEqual(['done', 'done', 'done', 'failed', 'pending']);
     // No recorded stage: nothing is flagged, the row just stops.
-    expect(states(failed)).toEqual(['pending', 'pending', 'pending', 'pending']);
+    expect(states(failed)).toEqual(['pending', 'pending', 'pending', 'pending', 'pending']);
   });
 
   it('leaves the stages of a canceled row untouched', () => {
-    expect(states({ state: 'canceled' })).toEqual(['pending', 'pending', 'pending', 'pending']);
+    expect(states({ state: 'canceled' })).toEqual(['pending', 'pending', 'pending', 'pending', 'pending']);
   });
 });

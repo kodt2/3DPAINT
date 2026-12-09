@@ -24,6 +24,7 @@ export type UploadStatus =
   | { state: 'preparing' }
   | { state: 'uploading'; progress: number } // 0..1
   | { state: 'checking' }
+  | { state: 'processing' }
   | { state: 'done' }
   | { state: 'canceled' }
   | { state: 'error'; message: string; retryable: boolean };
@@ -151,7 +152,13 @@ export class UploadQueue {
       return;
     }
     const state = item.status.state;
-    if (state === 'queued' || state === 'preparing' || state === 'uploading' || state === 'checking') {
+    if (
+      state === 'queued' ||
+      state === 'preparing' ||
+      state === 'uploading' ||
+      state === 'checking' ||
+      state === 'processing'
+    ) {
       // queued: no request in flight; the other states: the client aborts
       // (deleting the Pending row best-effort when it exists) and settles
       // the row as canceled.
@@ -212,6 +219,8 @@ export class UploadQueue {
           this.setStatus(id, { state: 'preparing' });
         } else if (phase === 'uploading') {
           this.setStatus(id, { state: 'uploading', progress: 0 });
+        } else if (phase === 'processing') {
+          this.setStatus(id, { state: 'processing' });
         } else {
           this.setStatus(id, { state: 'checking' });
         }

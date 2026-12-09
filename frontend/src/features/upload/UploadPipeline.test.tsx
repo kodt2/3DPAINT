@@ -9,7 +9,7 @@ function renderPipeline(status: UploadStatus, reached?: StageId, percent: number
 }
 
 describe('UploadPipeline (step 3c.7b-3)', () => {
-  it('renders the four stages and marks the active one with aria-current', () => {
+  it('renders the five stages and marks the active one with aria-current', () => {
     renderPipeline({ state: 'uploading', progress: 0.42 }, undefined, 0.42);
 
     const rows = screen.getAllByRole('listitem');
@@ -17,6 +17,7 @@ describe('UploadPipeline (step 3c.7b-3)', () => {
       'Подготовка',
       'Загрузка 42%',
       'Проверка',
+      'Обработка',
       'Готово',
     ]);
     expect(rows[1].getAttribute('aria-current')).toBe('step');

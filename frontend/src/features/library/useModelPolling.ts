@@ -40,7 +40,7 @@ const POLLING_STATUSES: ReadonlySet<string> = new Set(['Uploaded', 'Processing']
  * @returns whether the polling cycle is active
  */
 export function useModelPolling(
-  models: readonly { status: string }[] | undefined,
+  models: readonly { status?: string | null }[] | undefined,
   refetch: () => void,
 ): boolean {
   // The caller may pass a fresh closure every render; re-running the
@@ -54,7 +54,9 @@ export function useModelPolling(
   // Derived per render: the effect below depends on this boolean, not on
   // the (re-created every render) models array, so the interval phase is
   // reset only when a model actually enters/leaves the pipeline.
-  const isPolling = (models ?? []).some((model) => POLLING_STATUSES.has(model.status));
+  const isPolling = (models ?? []).some(
+    (model) => typeof model.status === 'string' && POLLING_STATUSES.has(model.status),
+  );
 
   useEffect(() => {
     if (!isPolling) {
