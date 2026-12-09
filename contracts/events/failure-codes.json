@@ -1,0 +1,21 @@
+{
+  "$comment": "Machine-readable failure codes emitted during upload validation (Models) and asynchronous processing (Processing). Shared between the C# Models service and the TypeScript SPA so retryability rules stay aligned; the server remains authoritative and still returns 409 for non-retryable retries.",
+  "codes": {
+    "missing_object": { "retryable": true, "source": "models" },
+    "size_mismatch": { "retryable": false, "source": "models" },
+    "not_glb": { "retryable": false, "source": "models,processing" },
+    "corrupt": { "retryable": false, "source": "processing" },
+    "limits_exceeded": { "retryable": false, "source": "processing" },
+    "file_too_large": { "retryable": false, "source": "processing" },
+    "limit_exceeded": { "retryable": false, "source": "processing" },
+    "unsupported_extension": { "retryable": false, "source": "processing" },
+    "unsupported_compression": { "retryable": false, "source": "processing" },
+    "enqueue_failed": { "retryable": true, "source": "models" },
+    "processing_timeout": { "retryable": true, "source": "models" },
+    "timeout": { "retryable": true, "source": "processing" },
+    "render_failed": { "retryable": true, "source": "processing" },
+    "renderer_unavailable": { "retryable": true, "source": "processing" },
+    "processing_error": { "retryable": true, "source": "processing" },
+    "internal": { "retryable": true, "source": "processing" }
+  }
+}

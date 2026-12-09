@@ -65,7 +65,7 @@ COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
     RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
     MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
-    APP_NETWORK_SUBNET=172.29.0.0/16 \
+    APP_NETWORK_SUBNET=172.29.0.0/16 APP_NETWORK_IP_RANGE=172.29.0.0/25 \
     WEB_DEV_PORT=18098 AUTH_DEV_PORT=18099 \
     RABBITMQ_MGMT_PORT=$(E2E_RABBITMQ_MGMT_PORT) \
     $(COMPOSE) -p 3dpaint-e2e -f infra/compose.e2e.yml
@@ -84,7 +84,7 @@ E2E_SHORT_MODELS_PORT ?= 18084
 COMPOSE_E2E_SHORT := WEB_PORT=$(E2E_SHORT_PORT) S3_PUBLIC_PORT=$(E2E_SHORT_S3_PORT) \
     S3_FILER_PORT=$(E2E_SHORT_FILER_PORT) \
     RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
-    APP_NETWORK_SUBNET=172.31.0.0/16 \
+    APP_NETWORK_SUBNET=172.31.0.0/16 APP_NETWORK_IP_RANGE=172.31.0.0/25 \
     WEB_DEV_PORT=18102 AUTH_DEV_PORT=18103 \
     AUTH_JWT_EXPIRY_SECONDS=5 JWT_CLOCK_SKEW_SECONDS=0 MODELS_PENDING_QUOTA=3 \
     RABBITMQ_MGMT_PORT=$(E2E_SHORT_RABBITMQ_MGMT_PORT) \
@@ -124,12 +124,12 @@ COMPOSE_E2E_HTTPS := \
     RATE_LIMIT_REQUESTS_PER_MINUTE=1000 RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
     MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
-    APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_CADDY_IP=172.30.0.250 \
+    APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_IP_RANGE=172.30.0.0/25 APP_NETWORK_CADDY_IP=172.30.0.250 \
     RABBITMQ_MGMT_PORT=$(E2E_HTTPS_RABBITMQ_MGMT_PORT) \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models e2e e2e-short e2e-https screenshots up-https down-https check-prod
+.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -171,6 +171,9 @@ test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, A
 	$(COMPOSE_MODELS_TEST) up --abort-on-container-exit --exit-code-from models-test || status=$$?; \
 	$(MODELS_TEST_DOWN); \
 	exit $$status
+
+test-processing: ## Run the Python Processing service lint + pytest suite
+	cd services/processing && uv sync --frozen && uv run ruff check . && uv run pytest -q
 
 test-auth: ## Run the Auth service integration tests (throwaway Postgres stand, ADR 0018)
 	-@$(AUTH_TEST_DOWN) >/dev/null 2>&1

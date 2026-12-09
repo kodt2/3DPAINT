@@ -93,21 +93,23 @@ public sealed class ContractSchemaConformanceTests
 
         using var example = ReadJson(examplePath);
 
-        // Same keys as the record: an example with a field the record does not
-        // have (or a renamed field) must fail.
-        var exampleNames = example.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(n => n);
-        Assert.Equal(ConstructorMembers(record).Keys.OrderBy(n => n), exampleNames);
+        // Backward compatibility: an example (e.g. a 6.1 producer without optional
+        // fields like hasUv) may omit optional properties, while unknown keys fail.
+        var members = ConstructorMembers(record);
+        var requiredKeys = members.Where(m => m.Value.Required).Select(m => m.Key).ToHashSet();
+        var exampleNames = example.RootElement.EnumerateObject().Select(p => p.Name).ToArray();
+        Assert.All(exampleNames, n => Assert.Contains(n, members.Keys));
+        Assert.All(requiredKeys, req => Assert.Contains(req, exampleNames));
 
         // Missing required values throw on construction; wrong types too.
         var deserialized = JsonSerializer.Deserialize(example.RootElement.GetRawText(), record, JsonOpts);
         Assert.NotNull(deserialized);
 
-        // Round-trip: the producer and consumer agree on the wire names.
+        // Round-trip: every key present in the example is emitted with the exact wire name.
         var roundTripped = JsonSerializer.Serialize(deserialized, record, JsonOpts);
         using var roundTrip = JsonDocument.Parse(roundTripped);
-        Assert.Equal(
-            example.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(n => n),
-            roundTrip.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(n => n));
+        var roundTripNames = roundTrip.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet();
+        Assert.All(exampleNames, n => Assert.Contains(n, roundTripNames));
     }
 
     [Fact]
@@ -129,6 +131,23 @@ public sealed class ContractSchemaConformanceTests
             var expected = $"urn:message:{type.Namespace}:{type.Name}";
             Assert.Equal(expected, events.GetProperty(type.Name).GetString());
         }
+    }
+
+    [Fact]
+    public void Non_retryable_failure_codes_match_the_contract()
+    {
+        var path = Path.Combine(ContractsDirectory(), "failure-codes.json");
+        using var document = ReadJson(path);
+        var contractNonRetryable = document.RootElement.GetProperty("codes")
+            .EnumerateObject()
+            .Where(p => !p.Value.GetProperty("retryable").GetBoolean())
+            .Select(p => p.Name)
+            .OrderBy(n => n)
+            .ToArray();
+
+        Assert.Equal(
+            contractNonRetryable,
+            ThreePaint.Models.Services.ModelRetryService.NonRetryableCodes.OrderBy(n => n).ToArray());
     }
 
     // ---------------------------------------------------------------------
@@ -202,7 +221,31 @@ public sealed class ContractSchemaConformanceTests
 
     private static bool SchemaTypeMatches(JsonElement property, Type type)
     {
-        var schemaType = property.GetProperty("type").GetString();
+        var typeEl = property.GetProperty("type");
+        string? schemaType;
+        var allowsNull = false;
+        if (typeEl.ValueKind == JsonValueKind.Array)
+        {
+            var types = typeEl.EnumerateArray().Select(e => e.GetString()!).ToArray();
+            allowsNull = types.Contains("null");
+            schemaType = types.FirstOrDefault(t => t != "null");
+        }
+        else
+        {
+            schemaType = typeEl.GetString();
+        }
+
+        var underlying = Nullable.GetUnderlyingType(type);
+        if (underlying is not null)
+        {
+            if (!allowsNull) return false;
+            type = underlying;
+        }
+        else if (allowsNull && type.IsValueType)
+        {
+            return false;
+        }
+
         var format = property.TryGetProperty("format", out var f) ? f.GetString() : null;
 
         return schemaType switch

@@ -21,9 +21,9 @@ def processed_glb_key(owner_id: str, model_id: str) -> str:
     return f"{owner_id}/{model_id}/processed/model.glb"
 
 
-def preview_key(owner_id: str, model_id: str) -> str:
-    """Object key of the preview image of the model."""
-    return f"{owner_id}/{model_id}/preview/preview.png"
+def preview_key(owner_id: str, model_id: str, ext: str = "webp") -> str:
+    """Object key of the preview image of the model (ARCHITECTURE.md §4.3)."""
+    return f"{owner_id}/{model_id}/preview/preview.{ext}"
 
 
 class S3Storage:
@@ -52,10 +52,22 @@ class S3Storage:
             )
         return self._client
 
-    def download_to_file(self, key: str, dest: Path) -> None:
-        """Download an object to a local path (the worker's temp workdir)."""
+    def download_to_file(self, key: str, dest: Path, max_bytes: int | None = None) -> int:
+        """Download an object to a local path, enforcing a streaming byte limit."""
         dest.parent.mkdir(parents=True, exist_ok=True)
-        self.client.download_file(self._settings.s3_bucket, key, str(dest))
+        resp = self.client.get_object(Bucket=self._settings.s3_bucket, Key=key)
+        body = resp["Body"]
+        total = 0
+        try:
+            with dest.open("wb") as fh:
+                for chunk in body.iter_chunks(chunk_size=65536):
+                    total += len(chunk)
+                    if max_bytes is not None and total > max_bytes:
+                        raise ValueError(f"object size exceeds limit ({total} > {max_bytes})")
+                    fh.write(chunk)
+        finally:
+            body.close()
+        return total
 
     def upload_bytes(self, key: str, data: bytes, content_type: str) -> None:
         self.client.put_object(

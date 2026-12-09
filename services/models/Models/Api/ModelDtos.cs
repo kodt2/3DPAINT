@@ -18,6 +18,7 @@ public sealed record ModelDto(
     DateTime CreatedAt,
     string Status,
     bool? HasUv,
+    string? FailureCode,
     string? FailureReason,
     string? ThumbnailUrl);
 
@@ -36,6 +37,7 @@ public sealed record ModelDetailDto(
     DateTime CreatedAt,
     string Status,
     bool? HasUv,
+    string? FailureCode,
     string? FailureReason,
     string? ThumbnailUrl,
     string? DownloadUrl);

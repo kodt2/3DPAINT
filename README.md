@@ -65,14 +65,16 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 `make test` + проверка чистоты дерева; компактный вывод, полный лог в `.tmp/`)
 и `make verify-full` (+ `make test-auth`, `make e2e`, `make e2e-https`, `make check-prod`).
 
-**Конвейер обработки (шаг 6.1, ADR 0023).** Загрузка стала асинхронной:
+**Конвейер обработки (шаги 6.1–6.2, ADR 0023, ADR 0024).** Загрузка асинхронная:
 `POST /api/models/{id}/complete` только ставит модель в очередь (`Processing`),
-а отдельный воркер `processing` (Python 3.12, `uv`, non-root, `/health` на 8080)
-читает `processing.inbox`, кладёт результат в S3 и публикует
+а воркер `processing` (Python 3.12, non-root, `/health` на 8080) читает
+`processing.inbox`, **проверяет GLB в отдельном процессе с лимитами памяти и
+времени, рендерит превью WebP 512×512 в headless Chromium + three.js (как во
+вьюере, Draco/Meshopt локальными декодерами)** и публикует
 `ModelProcessed`/`ModelProcessingFailed`; SPA опрашивает список, пока модель в
-`Uploaded/Processing`. В 6.1 воркер работает в фейковом режиме
-(`PROCESSING_FAKE=true` — копия оригинала + сгенерированное PNG-превью), 6.2
-заменит его реальным рендером без изменения контракта события.
+`Uploaded/Processing`. Внешние URI в glTF запрещены, сеть воркера ограничена
+S3 и брокером (`processing-net`, `internal: true`), контейнер — read-only rootfs
+с tmpfs. Фейковый режим (`PROCESSING_FAKE=true`) остался только для отладки.
 
 Запуск и переменные (полный список — `infra/env/.env.example`):
 
@@ -83,9 +85,13 @@ docker compose -f infra/compose.yml -f infra/compose.override.yml logs -f proces
 
 | Переменная | Смысл |
 |---|---|
-| `PROCESSING_FAKE` | `true` — фейковый процессор 6.1 (по умолчанию), `false` — реальный рендер (6.2) |
+| `PROCESSING_FAKE` | `false` (по умолчанию) — реальный разбор и рендер; `true` — фейковый процессор (отладка/6.1) |
 | `PROCESSING_TIMEOUT_SECONDS` | жёсткий дедлайн одного прогона воркера (300) |
-| `MAX_PROCESSING_BYTES` / `MAX_POLYGONS` | лимиты недоверенного файла (256 МиБ / 2 млн полигонов) |
+| `PROCESSING_TASK_TIMEOUT_SECONDS` | дедлайн дочерней задачи (разбор+рендер), убивается с группой процессов (120) |
+| `MAX_PROCESSING_BYTES` / `MAX_POLYGONS` / `MAX_VERTICES` | лимиты недоверенного файла (256 МиБ / 2 млн полигонов / 2 млн вершин) |
+| `MAX_GLTF_JSON_BYTES`, `MAX_MESHES`, `MAX_MATERIALS`, `MAX_TEXTURES`, `MAX_TEXTURE_BYTES`, `MAX_TEXTURE_DIMENSION`, `MAX_NODE_DEPTH` | структурные лимиты парсера (16 МиБ, 1000, 1000, 256, 32 МиБ, 4096, 128) |
+| `PARSER_MEMORY_LIMIT_MB` | `RLIMIT_AS` процесса разбора (512) |
+| `ALLOW_COMPRESSED_GLB` / `CHROMIUM_NO_SANDBOX` | поддержка Draco/Meshopt (true) / запуск Chromium без песочницы (true, см. TD-49) |
 | `PROCESSING_TIMEOUT_MINUTES` | свип Models: дольше — `Failed(processing_timeout)`, доступен `/retry` (30) |
 | `PROCESSING_SWEEP_INTERVAL_SECONDS` | период свипа (300) |
 | `PROCESSING_STUCK_TIMEOUT_SECONDS` | после какого времени `Processing` ручной `/retry` разрешён (900) |

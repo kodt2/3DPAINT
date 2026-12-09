@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb, buildHeaderValidCorruptGlb } from '../src/test/glbfactory';
-import { apiHeaders, baseUrl, registerViaUi, uniqueLogin, uploadGlbBuffer } from './helpers';
+import {
+  apiHeaders,
+  baseUrl,
+  registerViaUi,
+  uniqueLogin,
+  uploadExpectingProcessingFailure,
+  uploadGlbBuffer,
+} from './helpers';
 
 /**
  * Step 3c.3 E2E: the 3D viewer screen /spa/models/:id, exercised through
@@ -107,22 +114,27 @@ test('library <-> viewer navigation is client-side (no full page reload)', async
   expect(marker).toBe('alive');
 });
 
-test('a corrupt file shows the friendly parse error', async ({ page }) => {
+test('a corrupt file is rejected by the pipeline with the friendly reason', async ({ page }) => {
   const login = uniqueLogin('e2e_badglb');
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);
-  // A valid GLB container header (passes the server's magic-byte
-  // validation, step 3c.4) but a garbage JSON chunk: the viewer's parse
-  // must fail with the friendly message.
-  const model = await uploadGlbBuffer(page, 'corrupt.glb', buildHeaderValidCorruptGlb());
+  // A valid GLB container header but a garbage JSON chunk: since step 6.2 the
+  // REAL Processing worker validates the container, so the model fails there
+  // (code `corrupt`) instead of reaching the viewer.
+  const failed = await uploadExpectingProcessingFailure(
+    page,
+    'corrupt.glb',
+    buildHeaderValidCorruptGlb(),
+  );
+  expect(failed.status).toBe('Failed');
+  expect(failed.code).toBe('corrupt');
 
-  await openViewer(page, model.id);
-  await expect(
-    page.getByRole('alert').getByText('Файл повреждён или не является корректным GLB.'),
-  ).toBeVisible();
-  // No rendered scene and no info panel for a broken file.
-  await expect(page.locator('.viewer-canvas-wrap canvas')).toHaveCount(0);
-  await expect(page.getByRole('complementary')).toHaveCount(0);
+  await page.reload();
+  const card = page.locator('li.library-card', { hasText: 'corrupt.glb' });
+  await expect(card.getByText('Ошибка обработки')).toBeVisible();
+  await expect(card.locator('.library-card-failure')).toBeVisible();
+  // A corrupt container cannot be fixed by retrying the same bytes.
+  await expect(card.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
 });
 
 test('another user gets "Модель не найдена" for a foreign model', async ({ page, browser }) => {

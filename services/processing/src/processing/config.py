@@ -44,8 +44,23 @@ class Settings(BaseSettings):
     # --- processing limits (untrusted input, AGENTS.md §5) ----------------
     processing_fake: bool = Field(default=False, alias="PROCESSING_FAKE")
     processing_timeout_seconds: float = Field(default=300.0, alias="PROCESSING_TIMEOUT_SECONDS")
+    processing_task_timeout_seconds: float = Field(
+        default=120.0, alias="PROCESSING_TASK_TIMEOUT_SECONDS"
+    )
     max_processing_bytes: int = Field(default=268435456, alias="MAX_PROCESSING_BYTES")
+    max_json_bytes: int = Field(default=16_777_216, alias="MAX_GLTF_JSON_BYTES")
+    max_vertices: int = Field(default=2_000_000, alias="MAX_VERTICES")
     max_polygons: int = Field(default=2_000_000, alias="MAX_POLYGONS")
+    max_meshes: int = Field(default=1_000, alias="MAX_MESHES")
+    max_materials: int = Field(default=1_000, alias="MAX_MATERIALS")
+    max_textures: int = Field(default=256, alias="MAX_TEXTURES")
+    max_texture_bytes: int = Field(default=33_554_432, alias="MAX_TEXTURE_BYTES")
+    max_texture_dimension: int = Field(default=4096, alias="MAX_TEXTURE_DIMENSION")
+    max_node_depth: int = Field(default=128, alias="MAX_NODE_DEPTH")
+    parser_memory_limit_mb: int = Field(default=512, alias="PARSER_MEMORY_LIMIT_MB")
+    chromium_executable_path: str = Field(default="", alias="CHROMIUM_EXECUTABLE_PATH")
+    chromium_no_sandbox: bool = Field(default=True, alias="CHROMIUM_NO_SANDBOX")
+    allow_compressed_glb: bool = Field(default=True, alias="ALLOW_COMPRESSED_GLB")
 
     # --- operations -------------------------------------------------------
     health_port: int = Field(default=8080, alias="HEALTH_PORT")

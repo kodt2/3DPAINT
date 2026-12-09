@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { E2E_BASE_URL } from '../playwright.config';
+import { buildCubeGlb } from '../src/test/glbfactory';
 
 /**
  * E2E helpers shared by auth.spec.ts and library.spec.ts.
@@ -121,18 +122,28 @@ export async function presignedUpload(
   // model (Ready with the processed preview) instead of racing the worker.
   const status = await waitForTerminalStatus(page, created.id);
   if (status !== 'Ready') {
-    throw new Error(`presigned upload: model ${created.id} ended in ${status}`);
+    // Include the stored code/reason: a Failed model must always be
+    // diagnosable from the test output alone (step 6.2).
+    const detail = await page.request.get(`${baseUrl}/api/models/${created.id}`, {
+      headers: await apiHeaders(page),
+    });
+    const body = (await detail.json()) as { failureCode?: string; failureReason?: string };
+    throw new Error(
+      `presigned upload: model ${created.id} ended in ${status} ` +
+        `(code=${body.failureCode ?? 'none'}, reason=${body.failureReason ?? 'none'})`,
+    );
   }
   return { id: created.id, name: fileName };
 }
 
 /**
  * Polls GET /api/models/{id} until the model leaves the pipeline
- * (Ready/Failed) and returns that status. Throws after 90 s: the stand's
- * worker is fast (a few seconds), so a longer wait means the queue is broken.
+ * (Ready/Failed) and returns that status. The deadline is generous (4 min):
+ * the stand's worker renders one model at a time (`prefetch=1`, step 6.2), so
+ * a model queued behind a whole parallel spec run legitimately waits minutes.
  */
 export async function waitForTerminalStatus(page: Page, id: string): Promise<string> {
-  const deadline = Date.now() + 90_000;
+  const deadline = Date.now() + 240_000;
   let status = 'Processing';
   while (Date.now() < deadline) {
     const response = await page.request.get(`${baseUrl}/api/models/${id}`, {
@@ -238,7 +249,7 @@ export function pauseProcessingWorker(paused: boolean): void {
   const httpsFiles = https ? ' -f infra/compose.https.yml --profile https' : '';
   execSync(
     `docker compose -p ${project} -f infra/compose.yml -f infra/compose.override.yml ` +
-      `-f infra/compose.e2e.yml${httpsFiles} ${paused ? 'stop' : 'start'} processing`,
+      `-f infra/compose.e2e.yml${httpsFiles} ${paused ? 'pause' : 'unpause'} processing`,
     { cwd: repoRoot, stdio: 'pipe' },
   );
 }
@@ -288,6 +299,55 @@ export async function uploadExpectingFailed(
 }
 
 /**
+ * Upload whose `complete` succeeds (200) but which the Processing worker
+ * rejects asynchronously (step 6.2): returns the id, the terminal status and
+ * the stored failure reason/code of the Failed model.
+ */
+export async function uploadExpectingProcessingFailure(
+  page: Page,
+  fileName: string,
+  glb: ArrayBuffer | Buffer,
+): Promise<{ id: string; status: string; reason: string; code: string }> {
+  const bytes = Buffer.from(glb);
+  const create = await page.request.post(`${baseUrl}/api/models`, {
+    headers: await apiHeaders(page),
+    data: {
+      name: fileName,
+      fileName,
+      sizeBytes: bytes.byteLength,
+      contentType: 'model/gltf-binary',
+    },
+  });
+  expect(create.status()).toBe(201);
+  const created = (await create.json()) as {
+    id: string;
+    uploadUrl: string;
+    headers?: Record<string, string> | null;
+  };
+  const put = await page.request.put(created.uploadUrl, {
+    data: bytes,
+    headers: created.headers ?? {},
+  });
+  expect(put.status()).toBe(200);
+  const complete = await page.request.post(`${baseUrl}/api/models/${created.id}/complete`, {
+    headers: await apiHeaders(page),
+  });
+  expect(complete.status()).toBe(200);
+
+  const status = await waitForTerminalStatus(page, created.id);
+  const detail = await page.request.get(`${baseUrl}/api/models/${created.id}`, {
+    headers: await apiHeaders(page),
+  });
+  const body = (await detail.json()) as { failureReason?: string; failureCode?: string };
+  return {
+    id: created.id,
+    status,
+    reason: body.failureReason ?? '',
+    code: body.failureCode ?? '',
+  };
+}
+
+/**
  * A minimal GLB with a broken magic: the server rejects it on complete
  * (422, the model stays Failed) and the viewer shows its parse-error
  * state (step 3c.6 screenshots).
@@ -299,26 +359,14 @@ export function corruptGlb(): Buffer {
 }
 
 /**
- * The smallest GLB the backend accepts: 12-byte header + one JSON chunk
- * (an empty asset), no BIN chunk. The backend only checks extension and
- * size (thumbnails are generated on the server side). Exported for the
- * presigned-upload spec (step 5.2), which uploads it to the presigned URL.
+ * The smallest GLB the WHOLE pipeline accepts: a real cube (24 vertices,
+ * 12 triangles, UVs) built in memory. Since step 6.2 the Processing worker
+ * validates geometry, so a header-only GLB with an empty asset is rejected
+ * with `corrupt` ("no geometry") — the fixtures must be renderable.
+ * Exported for the presigned-upload spec (step 5.2) and the status fixtures.
  */
 export function minimalGlb(): Buffer {
-  const json = Buffer.from(JSON.stringify({ asset: { version: '2.0' } }), 'utf8');
-  const jsonPadded = Math.ceil(json.length / 4) * 4;
-  const total = 12 + 8 + jsonPadded;
-  const buf = Buffer.alloc(total);
-  buf.writeUInt32LE(0x46546c67, 0); // magic 'glTF'
-  buf.writeUInt32LE(2, 4); // version
-  buf.writeUInt32LE(total, 8); // total length
-  buf.writeUInt32LE(jsonPadded, 12); // JSON chunk length
-  buf.writeUInt32LE(0x4e4f534a, 16); // 'JSON'
-  json.copy(buf, 20);
-  if (jsonPadded > json.length) {
-    buf.fill(0x20, 20 + json.length, 20 + jsonPadded); // space padding
-  }
-  return buf;
+  return Buffer.from(buildCubeGlb());
 }
 
 /** Shared viewer/wait helpers (compressed-glb.spec.ts, https-viewer.spec.ts). */

@@ -67,7 +67,16 @@ export default defineConfig({
   // The short-token spec needs its own stand (5-second access tokens, see
   // playwright.short.config.ts / Makefile `e2e-short`) and is excluded here.
   testIgnore: ['**/short-token.spec.ts'],
-  timeout: 30_000,
+  // Step 6.2: `complete()` only queues the model; the real worker (GLB
+  // validation + headless WebGL render) finishes seconds later, so a test
+  // that uploads and then asserts on the finished model needs more than the
+  // 30 s default under the full parallel suite.
+  timeout: 120_000,
+  // Step 6.2: every upload is now validated + rendered by the real worker
+  // (one task at a time, CPU-bound SwiftShader), so the suite runs with a
+  // bounded parallelism. The host has 16 cores: 3 Playwright Chromium
+  // instances alongside the stand's 8-CPU processing container.
+  workers: 3,
   expect: { timeout: expectTimeoutMs },
   retries: 0,
   reporter: 'list',

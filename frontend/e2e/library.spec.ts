@@ -44,12 +44,22 @@ test('the model list DTO contains no internal addresses, S3 keys or owner data',
     items: Array<Record<string, unknown>>;
   };
 
-  // Page metadata plus exactly the card fields (step 5.1 adds the model
-  // status trio) — nothing else.
+  // Page metadata plus exactly the card fields (step 5.1 adds status/hasUv/
+  // failureReason, step 6.2/TD-47 adds failureCode) — nothing else.
   expect(body.page).toBe(1);
   expect(body.totalCount).toBe(1);
   expect(Object.keys(body.items[0]).sort()).toEqual(
-    ['createdAt', 'failureReason', 'hasUv', 'id', 'name', 'sizeBytes', 'status', 'thumbnailUrl'].sort(),
+    [
+      'createdAt',
+      'failureCode',
+      'failureReason',
+      'hasUv',
+      'id',
+      'name',
+      'sizeBytes',
+      'status',
+      'thumbnailUrl',
+    ].sort(),
   );
 
   const raw = JSON.stringify(body);
@@ -162,7 +172,9 @@ test('deleting a model from the library removes the record and the S3 objects', 
 });
 
 test('the library is paginated (page/pageSize) and walks pages', async ({ page }) => {
-  test.setTimeout(180_000);
+  // 21 real uploads: the worker renders them one at a time behind the rest of
+  // the parallel suite (step 6.2), so this test needs a generous budget.
+  test.setTimeout(420_000);
 
   const login = uniqueLogin('e2e_page');
   await registerViaUi(page, login);

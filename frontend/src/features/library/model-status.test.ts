@@ -1,5 +1,12 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { modelStatusBadgeClass, modelStatusLabel } from './model-status';
+import {
+  NON_RETRYABLE_FAILURE_CODES,
+  canRetryFailedModel,
+  modelStatusBadgeClass,
+  modelStatusLabel,
+} from './model-status';
 
 describe('modelStatusLabel', () => {
   it('labels the terminal Ready state (3c.7b-2: the legacy card had a green badge)', () => {
@@ -30,5 +37,33 @@ describe('modelStatusLabel', () => {
     // A new backend state must stay visible, not be silently hidden.
     expect(modelStatusLabel('Archived')).toBe('Archived');
     expect(modelStatusBadgeClass('Archived')).toBe('library-card-status-unknown');
+  });
+});
+
+describe('canRetryFailedModel (TD-47)', () => {
+  it('matches the non-retryable codes in contracts/events/failure-codes.json', () => {
+    const contractPath = path.resolve(
+      process.cwd(),
+      '..',
+      'contracts',
+      'events',
+      'failure-codes.json',
+    );
+    const contract = JSON.parse(readFileSync(contractPath, 'utf8')) as {
+      codes: Record<string, { retryable: boolean }>;
+    };
+    const expectedNonRetryable = Object.entries(contract.codes)
+      .filter(([, meta]) => !meta.retryable)
+      .map(([code]) => code)
+      .sort();
+
+    expect([...NON_RETRYABLE_FAILURE_CODES].sort()).toEqual(expectedNonRetryable);
+    for (const code of expectedNonRetryable) {
+      expect(canRetryFailedModel(code)).toBe(false);
+    }
+    expect(canRetryFailedModel('processing_timeout')).toBe(true);
+    expect(canRetryFailedModel('render_failed')).toBe(true);
+    expect(canRetryFailedModel(null)).toBe(true);
+    expect(canRetryFailedModel(undefined)).toBe(true);
   });
 });

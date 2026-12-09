@@ -209,37 +209,46 @@ export class UploadQueue {
     }
     this.active += 1;
     this.setStatus(id, { state: 'preparing' });
-    const handle = startPresignedUpload(file, {
-      onPhase: (phase) => {
-        const item = this.items.find((i) => i.id === id);
-        if (!item || item.status.state === 'canceled' || item.status.state === 'done' || item.status.state === 'error') {
-          return; // the row was settled already (e.g. canceled)
-        }
-        if (phase === 'prepare') {
-          this.setStatus(id, { state: 'preparing' });
-        } else if (phase === 'uploading') {
-          this.setStatus(id, { state: 'uploading', progress: 0 });
-        } else if (phase === 'processing') {
-          this.setStatus(id, { state: 'processing' });
-        } else {
-          this.setStatus(id, { state: 'checking' });
-        }
+    const processingTimeoutMs =
+      typeof this.config.processingTimeoutSeconds === 'number' &&
+      this.config.processingTimeoutSeconds > 0
+        ? this.config.processingTimeoutSeconds * 1000
+        : undefined;
+    const handle = startPresignedUpload(
+      file,
+      {
+        onPhase: (phase) => {
+          const item = this.items.find((i) => i.id === id);
+          if (!item || item.status.state === 'canceled' || item.status.state === 'done' || item.status.state === 'error') {
+            return; // the row was settled already (e.g. canceled)
+          }
+          if (phase === 'prepare') {
+            this.setStatus(id, { state: 'preparing' });
+          } else if (phase === 'uploading') {
+            this.setStatus(id, { state: 'uploading', progress: 0 });
+          } else if (phase === 'processing') {
+            this.setStatus(id, { state: 'processing' });
+          } else {
+            this.setStatus(id, { state: 'checking' });
+          }
+        },
+        onProgress: (progress) => {
+          const item = this.items.find((i) => i.id === id);
+          if (item && item.status.state === 'uploading') {
+            this.setStatus(id, {
+              state: 'uploading',
+              progress: progress.total > 0 ? progress.loaded / progress.total : 0,
+            });
+          }
+        },
+        onModelId: (modelId) => {
+          this.modelIdByItemId.set(id, modelId);
+          this.finalModelIdByItemId.set(id, modelId);
+          this.emit(); // the hidden-id set changed
+        },
       },
-      onProgress: (progress) => {
-        const item = this.items.find((i) => i.id === id);
-        if (item && item.status.state === 'uploading') {
-          this.setStatus(id, {
-            state: 'uploading',
-            progress: progress.total > 0 ? progress.loaded / progress.total : 0,
-          });
-        }
-      },
-      onModelId: (modelId) => {
-        this.modelIdByItemId.set(id, modelId);
-        this.finalModelIdByItemId.set(id, modelId);
-        this.emit(); // the hidden-id set changed
-      },
-    });
+      { processingTimeoutMs },
+    );
     this.handles.set(id, handle);
     void handle.done.then(
       () => this.settle(id, true),

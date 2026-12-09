@@ -692,6 +692,8 @@ export interface components {
             /** Format: int64 */
             maxUploadBytes?: number;
             allowedUploadExtensions?: string[] | null;
+            /** Format: int32 */
+            processingTimeoutSeconds?: number;
         };
         CreateModelRequest: {
             name?: string | null;
@@ -720,6 +722,7 @@ export interface components {
             createdAt?: string;
             status?: string | null;
             hasUv?: boolean | null;
+            failureCode?: string | null;
             failureReason?: string | null;
             thumbnailUrl?: string | null;
             downloadUrl?: string | null;
@@ -734,6 +737,7 @@ export interface components {
             createdAt?: string;
             status?: string | null;
             hasUv?: boolean | null;
+            failureCode?: string | null;
             failureReason?: string | null;
             thumbnailUrl?: string | null;
         };

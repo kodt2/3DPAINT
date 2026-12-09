@@ -91,6 +91,7 @@ class ModelProcessed(EventBase):
     vertex_count: int = Field(alias="vertexCount", ge=0)
     face_count: int = Field(alias="faceCount", ge=0)
     bounding_box: BoundingBox = Field(alias="boundingBox")
+    has_uv: bool | None = Field(default=None, alias="hasUv")
 
 
 class ModelProcessingFailed(EventBase):

@@ -15,6 +15,26 @@ const LABELS: Record<string, string> = {
   Failed: 'Ошибка обработки',
 };
 
+/**
+ * Failure codes from `contracts/events/failure-codes.json` where retrying
+ * the very same uploaded object cannot succeed (the file itself is invalid or
+ * over limits). The server remains authoritative and still enforces 409.
+ */
+export const NON_RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([
+  'not_glb',
+  'size_mismatch',
+  'corrupt',
+  'limits_exceeded',
+  'file_too_large',
+  'limit_exceeded',
+  'unsupported_extension',
+  'unsupported_compression',
+]);
+
+export function canRetryFailedModel(failureCode: string | null | undefined): boolean {
+  return !failureCode || !NON_RETRYABLE_FAILURE_CODES.has(failureCode);
+}
+
 const BADGE_CLASSES: Record<string, string> = {
   Pending: 'library-card-status-pending',
   Uploaded: 'library-card-status-uploaded',

@@ -78,6 +78,10 @@
         "max"
       ],
       "additionalProperties": false
+    },
+    "hasUv": {
+      "type": ["boolean", "null"],
+      "description": "Whether the processed model has UV texture coordinates on its meshes (optional, added in 6.2; null/omitted means unknown)."
     }
   },
   "required": [

@@ -176,7 +176,7 @@ services:
       db:
         condition: service_started
       storage:
-        condition: service_started
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
       # Migrations must have finished before the Models process starts (4.3a).
@@ -255,14 +255,25 @@ services:
     # every origin the SPA can be served from needs to be listed here:
     # the gateway (8080, 18080 fallback), the Vite dev server (5173) and the
     # e2e gateway (18090), each via localhost and 127.0.0.1.
-    command: server -s3 -s3.port=9000 -s3.allowedOrigins=${S3_CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:18080,http://127.0.0.1:18080,http://localhost:5173,http://127.0.0.1:5173,http://localhost:18090,http://127.0.0.1:18090} -dir=/data
+    # `-ip=0.0.0.0` is REQUIRED since 6.2: SeaweedFS in `server` mode binds only
+    # ONE interface (its default IP), so with the added `processing-net` the
+    # worker could not reach `storage:9000` on that network
+    # (Connection refused). Binding all interfaces keeps both networks working;
+    # reachability is still restricted by the networks themselves.
+    command: server -s3 -s3.port=9000 -ip=0.0.0.0 -s3.allowedOrigins=${S3_CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080,http://localhost:18080,http://127.0.0.1:18080,http://localhost:5173,http://127.0.0.1:5173,http://localhost:18090,http://127.0.0.1:18090} -dir=/data
     ports:
       - "127.0.0.1:${S3_PUBLIC_PORT:-9000}:9000"
       - "127.0.0.1:${S3_FILER_PORT:-8888}:8888"
     volumes:
       - miniodata:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9000/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     networks:
       - app-network
+      - processing-net
 
   # --- RabbitMQ (step 6.0, ADR 0023) ----------------------------------------
   # Message broker for the Processing service (and later AI). Internal only:
@@ -308,6 +319,7 @@ services:
       start_period: 20s
     networks:
       - app-network
+      - processing-net
 
   # --- Auth Service (step 4.1, ADR 0018) ----------------------------------
   # Standalone auth: its own PostgreSQL instance + user + database, one-shot
@@ -425,17 +437,31 @@ services:
     networks:
       - app-network
 
-  # Processing worker (step 6.1, ADR 0004): consumes ModelUploaded from
-  # processing.inbox, produces the processed GLB + preview and answers with
-  # ModelProcessed / ModelProcessingFailed. A plain process reading a queue —
-  # HTTP only for /health (AGENTS.md §5), no published ports.
+  # Processing worker (step 6.1/6.2, ADR 0004, ADR 0024): consumes ModelUploaded
+  # from processing.inbox, validates GLB in an isolated child process, renders
+  # WebP 512x512 via headless Chromium + SwiftShader WebGL, and answers with
+  # ModelProcessed / ModelProcessingFailed.
   #
-  # Step 6.1 runs it with PROCESSING_FAKE=true (placeholder artifacts); the
-  # real renderer replaces the fake in 6.2 without changing the contract.
+  # Security hardening (6.2, ADR 0024):
+  # - unprivileged user (`app`, uid 10001), read-only rootfs, tmpfs /tmp & /dev/shm;
+  # - cap_drop: ALL, no-new-privileges, resource limits (mem/cpus/pids);
+  # - isolated on `processing-net` (internal: true -> NO internet/egress, and NO
+  #   reachability to Postgres, Auth, Models, or Gateway — only storage + rabbitmq).
   processing:
     build:
       context: ../services/processing
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=512m
+      - /dev/shm:rw,noexec,nosuid,nodev,size=512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: "4.0"
+    mem_limit: 3g
+    pids_limit: 512
     environment:
       - RABBITMQ_HOST=rabbitmq
       - RABBITMQ_PORT=5672
@@ -450,22 +476,40 @@ services:
       - S3_SECRET_KEY=${MINIO_ROOT_PASSWORD}
       - S3_BUCKET=${MINIO_BUCKET}
       - S3_REGION=${MINIO_REGION}
-      # Untrusted input limits (AGENTS.md §5): size, polygon count and the
-      # hard deadline of one processing run.
-      - PROCESSING_FAKE=${PROCESSING_FAKE:-true}
+      # Untrusted input limits (AGENTS.md §5, ADR 0024): real renderer is the default in 6.2.
+      - PROCESSING_FAKE=${PROCESSING_FAKE:-false}
+      - PROCESSING_PREFETCH=${PROCESSING_PREFETCH:-1}
       - PROCESSING_TIMEOUT_SECONDS=${PROCESSING_TIMEOUT_SECONDS:-300}
+      - PROCESSING_TASK_TIMEOUT_SECONDS=${PROCESSING_TASK_TIMEOUT_SECONDS:-120}
       - MAX_PROCESSING_BYTES=${MAX_PROCESSING_BYTES:-268435456}
+      - MAX_GLTF_JSON_BYTES=${MAX_GLTF_JSON_BYTES:-16777216}
+      - MAX_VERTICES=${MAX_VERTICES:-2000000}
       - MAX_POLYGONS=${MAX_POLYGONS:-2000000}
+      - MAX_MESHES=${MAX_MESHES:-1000}
+      - MAX_MATERIALS=${MAX_MATERIALS:-1000}
+      - MAX_TEXTURES=${MAX_TEXTURES:-256}
+      - MAX_TEXTURE_BYTES=${MAX_TEXTURE_BYTES:-33554432}
+      - MAX_TEXTURE_DIMENSION=${MAX_TEXTURE_DIMENSION:-4096}
+      - MAX_NODE_DEPTH=${MAX_NODE_DEPTH:-128}
+      - PARSER_MEMORY_LIMIT_MB=${PARSER_MEMORY_LIMIT_MB:-512}
+      - ALLOW_COMPRESSED_GLB=${ALLOW_COMPRESSED_GLB:-true}
+      - CHROMIUM_NO_SANDBOX=${CHROMIUM_NO_SANDBOX:-true}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
       rabbitmq:
         condition: service_healthy
       storage:
-        condition: service_started
+        condition: service_healthy
     networks:
-      - app-network
+      - processing-net
 
 networks:
+  processing-net:
+    # Internal-only bridge for the Processing worker (step 6.2, ADR 0024):
+    # no default gateway (no internet/LAN egress) and attached ONLY to
+    # storage, rabbitmq, and processing — DB, Auth, Models and Gateway are unreachable.
+    driver: bridge
+    internal: true
   app-network:
     driver: bridge
     # Pinned subnet (step H, ADR 0016): the https profile pins Caddy to the
@@ -479,6 +523,10 @@ networks:
     ipam:
       config:
         - subnet: ${APP_NETWORK_SUBNET:-172.28.0.0/16}
+          # Automatic dynamic allocation stays in .0.0/24 (.2..254 except .250? No: .0.0/25 = .2..126)
+          # so any pinned static IP (.250 for Caddy, etc.) in .128..254 can NEVER collide with
+          # Docker's dynamic allocator regardless of container startup order or stack size.
+          ip_range: ${APP_NETWORK_IP_RANGE:-172.28.0.0/25}
 
 volumes:
   pgdata:
