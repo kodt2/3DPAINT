@@ -80,6 +80,23 @@ export async function completeModel(id: string): Promise<CompleteModelResponse> 
 }
 
 /**
+ * POST /api/models/{id}/retry — re-queues a Failed model (or a Processing one
+ * that is stuck longer than the service timeout, step 6.1, ADR 0023).
+ * Errors: 404 (unknown/foreign), 409 when the state does not allow a retry —
+ * the ProblemDetails carries `failureCode` for a failure a retry cannot fix
+ * (not a GLB, size mismatch, over the limits).
+ */
+export async function retryModel(id: string): Promise<CompleteModelResponse> {
+  const { data, error, response } = await api.POST('/api/models/{id}/retry', {
+    params: { path: { id } },
+  });
+  if (!response.ok || data === undefined) {
+    throw new ApiError(response.status, problemFrom(error));
+  }
+  return data;
+}
+
+/**
  * DELETE /api/models/{id} — 204 on success. 404 means the model is gone
  * (or, by the owner-scoped contract, never belonged to this user).
  */

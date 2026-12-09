@@ -1,4 +1,7 @@
+using ThreePaint.Contracts.Events;
+using ThreePaint.Models.Messaging;
 using ThreePaint.Models.Options;
+using MassTransit;
 using ThreePaint.Models.OpenApi;
 using ThreePaint.Models.Security;
 using ThreePaint.Models.Services;
@@ -117,8 +120,93 @@ builder.Services.Configure<PresignedUploadOptions>(
     builder.Configuration.GetSection(PresignedUploadOptions.SectionName));
 builder.Services.AddHttpClient("s3");
 builder.Services.AddScoped<IUploadCompletionService, UploadCompletionService>();
+builder.Services.AddScoped<ISynchronousFinalizer, SynchronousFinalizer>();
+builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
+
+// --- Messaging (step 6.1, ADR 0004 + ADR 0023) ------------------------------
+// The RabbitMQ host/credentials and the behaviour flags are read EAGERLY here
+// (like MaxUploadBytes above) for the registration decision only: the Models
+// integration-test stand sets MODELS_FINALIZE_WITHOUT_PROCESSOR=true through
+// the environment and therefore registers no bus at all. The BEHAVIOUR reads
+// the same settings lazily (below), so a test can switch a single class to the
+// asynchronous path and inject its own IModelEventPublisher.
+if (!ReadMessagingOptions(builder.Configuration).FinalizeWithoutProcessor)
+{
+    builder.Services.AddScoped<IModelEventPublisher, MassTransitModelEventPublisher>();
+    builder.Services.AddMassTransit(x =>
+    {
+        // EF Outbox (ADR 0023 §Outbox): the events Models publishes are stored
+        // in its own database in the same transaction as the domain change and
+        // delivered afterwards by the outbox dispatcher.
+        x.AddEntityFrameworkOutbox<AppDbContext>(outbox =>
+        {
+            outbox.UsePostgres();
+            outbox.UseBusOutbox();
+            outbox.QueryDelay = TimeSpan.FromSeconds(1);
+        });
+
+        x.AddConsumer<ModelProcessedConsumer>();
+        x.AddConsumer<ModelProcessingFailedConsumer>();
+
+        x.UsingRabbitMq((context, cfg) =>
+        {
+            // Read lazily on purpose: this is the read that sees the
+            // in-memory overrides of the test stand.
+            var options = ReadMessagingOptions(builder.Configuration);
+            cfg.Host(new Uri(
+                $"amqp://{Uri.EscapeDataString(options.User)}:{Uri.EscapeDataString(options.Password)}"
+                + $"@{options.Host}:{options.Port}/{Uri.EscapeDataString(options.VirtualHost)}"));
+
+            // The Python queues read RAW JSON (ADR 0004 + ADR 0023): without
+            // this MassTransit wraps the message in its envelope
+            // (messageId/message/headers) and aio-pika cannot parse it as the
+            // contract event. The raw serializer uses System.Text.Json, whose
+            // [JsonPropertyName] on contracts/dotnet produces exactly the
+            // camelCase names of the schemas.
+            cfg.UseRawJsonSerializer();
+            cfg.UseRawJsonDeserializer();
+
+            // Names and the exchange type are part of the contract (ADR 0023):
+            // topic exchanges named after the event, one queue per service.
+            cfg.Message<ModelUploaded>(m => m.SetEntityName(MessagingOptions.UploadedExchange));
+            cfg.Message<ModelProcessed>(m => m.SetEntityName(MessagingOptions.ProcessedExchange));
+            cfg.Message<ModelProcessingFailed>(m => m.SetEntityName(MessagingOptions.FailedExchange));
+            cfg.Publish<ModelUploaded>(p => p.ExchangeType = "topic");
+            cfg.Publish<ModelProcessed>(p => p.ExchangeType = "topic");
+            cfg.Publish<ModelProcessingFailed>(p => p.ExchangeType = "topic");
+
+            cfg.ReceiveEndpoint(MessagingOptions.ModelsQueue, endpoint =>
+            {
+                // The broker definitions already declared this queue WITH the
+                // dead-letter arguments; MassTransit must declare it
+                // identically or the broker answers 406 (ADR 0023).
+                endpoint.Durable = true;
+                endpoint.SetQueueArgument("x-dead-letter-exchange", MessagingOptions.DeadLetterExchange);
+                endpoint.SetQueueArgument("x-dead-letter-routing-key", MessagingOptions.ModelsQueue);
+
+                // Instant retries, then the message goes to the error queue
+                // (models.inbox_error, MassTransit's convention; the 7-day
+                // retention policy covers *_error as well — ADR 0023).
+                endpoint.UseMessageRetry(retry => retry.Immediate(MessagingOptions.ImmediateRetryCount));
+
+                endpoint.ConfigureConsumer<ModelProcessedConsumer>(context);
+                endpoint.ConfigureConsumer<ModelProcessingFailedConsumer>(context);
+            });
+        });
+    });
+}
+else
+{
+    builder.Services.AddScoped<IModelEventPublisher, NotConfiguredModelEventPublisher>();
+}
+
+// The behaviour flags, read on first use (after the host is built), so the
+// in-memory configuration of the integration tests wins over the environment.
+builder.Services.AddSingleton(sp => ReadMessagingOptions(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddScoped<PendingModelCleanupService>();
 builder.Services.AddHostedService<PendingModelCleanupWorker>();
+builder.Services.AddScoped<StaleProcessingCleanupService>();
+builder.Services.AddHostedService<StaleProcessingCleanupWorker>();
 
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 // Presigned URLs must be reachable from the browser (TD-3): sign them with the
@@ -543,6 +631,50 @@ static MinioOptions ReadMinioOptions(IConfiguration configuration)
     }
 
     return minio;
+}
+
+/// <summary>
+/// Messaging settings from the top-level environment variables (ADR 0023):
+/// RABBITMQ_HOST/PORT/USER/PASSWORD/VHOST, MODELS_FINALIZE_WITHOUT_PROCESSOR
+/// and PROCESSING_STUCK_TIMEOUT_SECONDS. Missing values fall back to the
+/// defaults of <see cref="MessagingOptions"/>.
+/// </summary>
+static MessagingOptions ReadMessagingOptions(IConfiguration configuration)
+{
+    var options = new MessagingOptions
+    {
+        Host = configuration["RABBITMQ_HOST"] ?? "rabbitmq",
+        User = configuration["RABBITMQ_USER"] ?? "models",
+        Password = configuration["RABBITMQ_PASSWORD"] ?? string.Empty,
+        VirtualHost = configuration["RABBITMQ_VHOST"] ?? "3dpaint",
+    };
+
+    if (int.TryParse(configuration["RABBITMQ_PORT"], out var port))
+    {
+        options.Port = port;
+    }
+
+    if (bool.TryParse(configuration["MODELS_FINALIZE_WITHOUT_PROCESSOR"], out var finalizeWithoutProcessor))
+    {
+        options.FinalizeWithoutProcessor = finalizeWithoutProcessor;
+    }
+
+    if (double.TryParse(configuration["PROCESSING_STUCK_TIMEOUT_SECONDS"], out var stuckTimeout))
+    {
+        options.ProcessingStuckTimeoutSeconds = stuckTimeout;
+    }
+
+    if (double.TryParse(configuration["PROCESSING_TIMEOUT_MINUTES"], out var processingTimeoutMinutes))
+    {
+        options.ProcessingTimeoutMinutes = processingTimeoutMinutes;
+    }
+
+    if (double.TryParse(configuration["PROCESSING_SWEEP_INTERVAL_SECONDS"], out var sweepInterval))
+    {
+        options.SweepIntervalSeconds = sweepInterval;
+    }
+
+    return options;
 }
 
 // Entry-point marker for WebApplicationFactory (integration tests).

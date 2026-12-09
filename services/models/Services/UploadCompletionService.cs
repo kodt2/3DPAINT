@@ -1,5 +1,6 @@
 using ThreePaint.Models.Domain;
 using ThreePaint.Models.Entities;
+using ThreePaint.Models.Messaging;
 using ThreePaint.Models.Options;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -50,9 +51,13 @@ public sealed record CompleteResult(
 ///  3. the first 12 bytes must be a valid GLB container header;
 ///  4. an atomic conditional UPDATE claims Pending → Uploaded (size_bytes
 ///     becomes the actual size — TD-32);
-///  5. TEMP until Phase 6: the same request finalizes
-///     Uploaded → Processing → Ready with the same placeholder-preview
-///     mechanism the v1 upload uses (ADR 0021 §5).
+///  5. the model is handed over to the processing pipeline: Uploaded →
+///     Processing and the ModelUploaded event commit in ONE transaction
+///     (EF Outbox, ADR 0023 §Outbox); the Processing worker answers with
+///     ModelProcessed/ModelProcessingFailed, which the consumers of this
+///     service apply idempotently. TEMP (step 6.1) while
+///     MODELS_FINALIZE_WITHOUT_PROCESSOR=true the same request finalizes the
+///     model synchronously (ADR 0021 §5).
 ///
 /// Violations at steps 1–3 fail the model (Pending → Failed, via
 /// ModelStatusMachine), delete the object and return 422 with a stable
@@ -63,17 +68,26 @@ public class UploadCompletionService : IUploadCompletionService
 {
     private readonly AppDbContext _context;
     private readonly IFileStorageService _fileStorage;
+    private readonly IModelEventPublisher _eventPublisher;
+    private readonly ISynchronousFinalizer _synchronousFinalizer;
+    private readonly MessagingOptions _messaging;
     private readonly long _maxUploadBytes;
     private readonly ILogger<UploadCompletionService> _logger;
 
     public UploadCompletionService(
         AppDbContext context,
         IFileStorageService fileStorage,
+        IModelEventPublisher eventPublisher,
+        ISynchronousFinalizer synchronousFinalizer,
+        MessagingOptions messaging,
         IOptions<UploadOptions> uploadOptions,
         ILogger<UploadCompletionService> logger)
     {
         _context = context;
         _fileStorage = fileStorage;
+        _eventPublisher = eventPublisher;
+        _synchronousFinalizer = synchronousFinalizer;
+        _messaging = messaging;
         _maxUploadBytes = uploadOptions.Value.MaxBytes;
         _logger = logger;
     }
@@ -169,43 +183,49 @@ public class UploadCompletionService : IUploadCompletionService
                 : CompleteResult.Success(current.status.ToString());
         }
 
-        // --- TEMP until Phase 6: finalize in the same request ------------
-        return await FinalizeAsync(modelId, ownerId, cancellationToken);
+        // --- Hand over to processing ------------------------------------
+        // Default: the status change and the ModelUploaded event commit
+        // together (EF Outbox, ADR 0023) and the Processing worker takes it
+        // from there. TEMP (MODELS_FINALIZE_WITHOUT_PROCESSOR): finalize in
+        // this very request, exactly as 5.2 did.
+        return _messaging.FinalizeWithoutProcessor
+            ? await _synchronousFinalizer.FinalizeAsync(modelId, ownerId, cancellationToken)
+            : await PublishForProcessingAsync(modelId, ownerId, cancellationToken);
     }
 
     /// <summary>
-    /// TEMP until Phase 6 (ADR 0021 §5): there is no processing pipeline
-    /// yet, so the just-uploaded model is finalized in the same request —
-    /// Uploaded → Processing → Ready with the placeholder preview, exactly
-    /// the mechanism the v1 multipart upload uses. A crash between the
-    /// claim and the Ready write leaves the model in Uploaded/Processing;
-    /// such states answer complete with an idempotent 200 (ADR 0021 §5).
+    /// Claims the model for processing (Uploaded → Processing) and publishes
+    /// ModelUploaded in ONE transaction: the bus Outbox stores the event in
+    /// the Models database and the dispatcher delivers it after the commit,
+    /// so a crash can neither lose the event nor publish one for a model that
+    /// never left Pending/Uploaded (ADR 0023 §Outbox).
     /// </summary>
-    private async Task<CompleteResult> FinalizeAsync(
+    private async Task<CompleteResult> PublishForProcessingAsync(
         Guid modelId,
         string ownerId,
         CancellationToken cancellationToken)
     {
-        // A fresh tracked entity (the claim was a raw UPDATE — the earlier
-        // AsNoTracking read is stale).
-        var model = await _context.Models
-            .FirstAsync(m => m.id == modelId && m.owner_id == ownerId, cancellationToken);
-
         try
         {
-            model.MoveTo(ModelStatus.Processing);
-            await _context.SaveChangesAsync(cancellationToken);
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
 
-            var previewKey = await _fileStorage.CreatePreviewForModelAsync(model, cancellationToken);
-            model.preview_object_key = previewKey;
-            model.glb_object_key = model.original_object_key;
-            model.MoveTo(ModelStatus.Ready);
+            // A fresh tracked entity (the claim was a raw UPDATE).
+            var model = await _context.Models
+                .FirstAsync(m => m.id == modelId && m.owner_id == ownerId, cancellationToken);
+
+            var publisher = _eventPublisher;
+            await publisher.PublishUploadedAsync(model, cancellationToken);
+
+            model.MoveTo(ModelStatus.Processing);
+
+            // Model row + Outbox rows / outbox state: one transaction.
             await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
 
             _logger.LogInformation(
-                ">>> [COMPLETE] Model {ModelId} (owner {OwnerId}) finalized to Ready, actual size {SizeBytes}",
-                modelId, ownerId, model.size_bytes);
-            return CompleteResult.Success(ModelStatus.Ready.ToString());
+                ">>> [COMPLETE] Model {ModelId} (owner {OwnerId}) queued for processing",
+                modelId, ownerId);
+            return CompleteResult.Success(ModelStatus.Processing.ToString());
         }
         catch (OperationCanceledException)
         {
@@ -213,27 +233,28 @@ public class UploadCompletionService : IUploadCompletionService
         }
         catch (Exception ex)
         {
-            // Finalization must not leave the model claimed-but-undone
-            // silently: mark it Failed (Processing → Failed is a machine
-            // transition) and surface a 500. The DB write of the failure
-            // state is best-effort — if it fails too, the error below is
-            // still returned and the row stays in its current state.
             _logger.LogError(
                 ex,
-                ">>> [COMPLETE] Finalization of model {ModelId} failed; marking the model Failed",
+                ">>> [COMPLETE] Queueing model {ModelId} for processing failed; marking the model Failed",
                 modelId);
             try
             {
-                model.MoveTo(ModelStatus.Failed, "finalize_failed",
-                    "Не удалось завершить загрузку модели. Попробуйте ещё раз.");
-                await _context.SaveChangesAsync(cancellationToken);
+                _context.ChangeTracker.Clear();
+                var failed = await _context.Models
+                    .FirstAsync(m => m.id == modelId && m.owner_id == ownerId, cancellationToken);
+                if (failed.status == ModelStatus.Uploaded)
+                {
+                    failed.MoveTo(ModelStatus.Failed, "enqueue_failed",
+                        "Не удалось поставить модель в очередь обработки. Попробуйте ещё раз.");
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
             }
             catch (Exception markEx)
             {
                 _logger.LogError(markEx, ">>> [COMPLETE] Failed to persist the Failed state of model {ModelId}", modelId);
             }
 
-            return CompleteResult.Internal("Не удалось завершить загрузку модели. Попробуйте ещё раз.");
+            return CompleteResult.Internal("Не удалось поставить модель в очередь обработки. Попробуйте ещё раз.");
         }
     }
 

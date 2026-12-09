@@ -23,6 +23,14 @@ public sealed class ModelStatusMachineTests
         (ModelStatus.Processing, ModelStatus.Ready),
         (ModelStatus.Processing, ModelStatus.Failed),
         (ModelStatus.Failed, ModelStatus.Uploaded),
+        // Step 6.1 (ADR 0023, retry of a stuck Processing): a Processing model
+        // that exceeded PROCESSING_STUCK_TIMEOUT_SECONDS may be re-queued, so
+        // Processing → Uploaded is a legitimate transition now.
+        (ModelStatus.Processing, ModelStatus.Uploaded),
+        // Step 6.1: the event could not be queued (the publish transaction
+        // failed), so the model is Failed instead of being stuck in Uploaded
+        // forever — a state no endpoint could move out of.
+        (ModelStatus.Uploaded, ModelStatus.Failed),
     ];
 
     public static TheoryData<ModelStatus, ModelStatus> AllowedPairsData()
@@ -61,10 +69,10 @@ public sealed class ModelStatusMachineTests
     [MemberData(nameof(AllowedPairsData))]
     public void AllowedTransitionsMatchTheArchitectureDiagram(ModelStatus from, ModelStatus to)
     {
-        // The machine must expose exactly the six transitions of
-        // ARCHITECTURE.md §5 — no more (a seventh entry is a feature) and
-        // no less.
-        Assert.Equal(6, ModelStatusMachine.AllowedTransitions.Count);
+        // The machine must expose exactly the transitions of ARCHITECTURE.md
+        // §5 plus the 6.1 retry of a stuck Processing (ADR 0023) — no more
+        // (an eighth entry is a feature) and no less.
+        Assert.Equal(8, ModelStatusMachine.AllowedTransitions.Count);
         Assert.Contains((from, to), ModelStatusMachine.AllowedTransitions);
     }
 
@@ -169,7 +177,7 @@ public sealed class ModelStatusMachineTests
             }
         }
 
-        Assert.Equal(19, data.Count); // 25 pairs - 6 allowed
+        Assert.Equal(17, data.Count); // 25 pairs - 8 allowed
         return data;
     }
 

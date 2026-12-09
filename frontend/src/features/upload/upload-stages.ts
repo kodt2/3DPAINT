@@ -1,12 +1,14 @@
 import type { UploadStatus } from './upload-queue';
 
 /**
- * Upload pipeline stages (step 3c.7b-3, P6). One row walks «Подготовка» ->
- * «Загрузка NN%» -> «Проверка» -> «Готово». «Обработка» (phase 6) will be
- * inserted between `check` and `done`; it is deliberately absent until the
- * Models service actually has that stage.
+ * Upload pipeline stages (step 3c.7b-3, P6; «Обработка» added in 6.1). One
+ * row walks «Подготовка» -> «Загрузка NN%» -> «Проверка» -> «Обработка» ->
+ * «Готово». The «Обработка» stage is the asynchronous part of the pipeline:
+ * after complete() the Processing worker takes the model (Uploaded ->
+ * Processing -> Ready/Failed), and the row stays on this stage until the
+ * model reaches a terminal status (or the stage is marked as failed).
  */
-export type StageId = 'prepare' | 'upload' | 'check' | 'done';
+export type StageId = 'prepare' | 'upload' | 'check' | 'process' | 'done';
 
 export interface PipelineStage {
   id: StageId;
@@ -17,6 +19,7 @@ export const PIPELINE_STAGES: readonly PipelineStage[] = [
   { id: 'prepare', label: 'Подготовка' },
   { id: 'upload', label: 'Загрузка' },
   { id: 'check', label: 'Проверка' },
+  { id: 'process', label: 'Обработка' },
   { id: 'done', label: 'Готово' },
 ];
 
@@ -32,6 +35,8 @@ export function currentStageId(status: UploadStatus): StageId | null {
       return 'upload';
     case 'checking':
       return 'check';
+    case 'processing':
+      return 'process';
     case 'done':
       return 'done';
     case 'canceled':
@@ -42,7 +47,9 @@ export function currentStageId(status: UploadStatus): StageId | null {
 
 /** True while the row still occupies a slot (drives the shell badge). */
 export function isActiveStatus(state: UploadStatus['state']): boolean {
-  return state === 'preparing' || state === 'uploading' || state === 'checking';
+  return (
+    state === 'preparing' || state === 'uploading' || state === 'checking' || state === 'processing'
+  );
 }
 
 export type StageState = 'pending' | 'active' | 'failed' | 'done';

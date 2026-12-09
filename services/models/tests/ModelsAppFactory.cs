@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ThreePaint.Models.Tests;
 
@@ -33,6 +35,14 @@ public sealed class ModelsAppFactory : WebApplicationFactory<Program>
     /// </summary>
     public Dictionary<string, string?>? ExtraConfig { get; init; }
 
+    /// <summary>
+    /// Extra DI overrides applied to the built host (the messaging tests use
+    /// this to replace the event publisher and to run a real MassTransit bus
+    /// over the in-memory transport with the EF Outbox on the stand's
+    /// PostgreSQL — no broker needed, ADR 0023).
+    /// </summary>
+    public Action<IServiceCollection>? TestServices { get; init; }
+
     public ModelsAppFactory(string jwksUrl)
     {
         JwksUrl = jwksUrl;
@@ -41,6 +51,14 @@ public sealed class ModelsAppFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Production");
+        if (TestServices is not null)
+        {
+            // Runs AFTER the application's own ConfigureServices, so a test can
+            // replace a registration (ConfigureTestServices is an
+            // IWebHostBuilder extension, not an override point).
+            builder.ConfigureTestServices(TestServices);
+        }
+
         builder.ConfigureAppConfiguration((_, config) =>
         {
             // ':' is the configuration path separator in in-memory sources

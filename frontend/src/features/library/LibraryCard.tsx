@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
-import { deleteModel, type Model } from '../../api/models';
+import { deleteModel, retryModel, type Model } from '../../api/models';
 import { formatDate, formatSize } from '../../lib/format';
 import { modelStatusBadgeClass, modelStatusLabel } from './model-status';
 
@@ -33,6 +33,8 @@ interface LibraryCardProps {
   model: Model;
   onPreviewError: () => void;
   onDeleted: () => void;
+  /** A failed model was re-queued: the list should refetch now. */
+  onRetried?: () => void;
 }
 
 /**
@@ -47,7 +49,7 @@ interface LibraryCardProps {
  *   - the Phase 6 real preview plugs into this slot unchanged
  *     (PORT_PLAN.md P5).
  */
-export function LibraryCard({ model, onPreviewError, onDeleted }: LibraryCardProps) {
+export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: LibraryCardProps) {
   const [confirming, setConfirming] = useState(false);
   // Step 5.1 (ADR 0020): the API now reports the model status. v1 models
   // are Ready (no badge); non-Ready states get a badge so a future
@@ -56,7 +58,25 @@ export function LibraryCard({ model, onPreviewError, onDeleted }: LibraryCardPro
   const statusClass = modelStatusBadgeClass(model.status);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // Step 6.1: retry of a Failed model. The API decides whether the failure is
+  // retryable (409 + failureCode for not-a-GLB/size/limit errors) — the card
+  // does not guess, it shows the server's reason.
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const name = model.name ?? model.id ?? 'model';
+
+  async function handleRetry() {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      await retryModel(model.id ?? '');
+      onRetried?.();
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : 'Не удалось повторить обработку.');
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   async function handleDelete() {
     setDeleting(true);
@@ -82,14 +102,25 @@ export function LibraryCard({ model, onPreviewError, onDeleted }: LibraryCardPro
         {formatSize(model.sizeBytes ?? 0)} · {formatDate(model.createdAt ?? '')}
       </p>
       {statusLabel && statusClass && (
-        <p className={`library-card-status ${statusClass}`} title={statusLabel}>
+        // Processing/Uploaded get a soft pulse (library.css) that the
+        // prefers-reduced-motion media query turns off; the label is always
+        // read from model-status.ts so the badge text is the same everywhere.
+        <p className={`library-card-status ${statusClass}`} title={statusLabel} role="status">
           {statusLabel}
         </p>
+      )}
+      {model.status === 'Failed' && model.failureReason && (
+        <p className="library-card-failure">{model.failureReason}</p>
       )}
       <div className="library-card-actions">
         <Link className="library-open-3d" to={`/models/${model.id}`}>
           Открыть 3D
         </Link>
+        {model.status === 'Failed' && (
+          <button type="button" onClick={handleRetry} disabled={retrying}>
+            {retrying ? 'Повтор…' : 'Повторить'}
+          </button>
+        )}
         {confirming ? (
           <>
             <span className="library-confirm-question">Удалить модель?</span>
@@ -111,9 +142,9 @@ export function LibraryCard({ model, onPreviewError, onDeleted }: LibraryCardPro
             Удалить
           </button>
         )}
-        {deleteError && (
+        {(deleteError ?? retryError) && (
           <p role="alert" className="form-error">
-            {deleteError}
+            {deleteError ?? retryError}
           </p>
         )}
       </div>

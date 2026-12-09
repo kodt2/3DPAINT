@@ -76,6 +76,7 @@ const api = vi.hoisted(() => {
     create: vi.fn(),
     complete: vi.fn(),
     remove: vi.fn(),
+    get: vi.fn(),
   };
   return {
     ApiError,
@@ -85,6 +86,7 @@ const api = vi.hoisted(() => {
       createModel: (body: unknown) => calls.create(body),
       completeModel: (id: string) => calls.complete(id),
       deleteModel: (id: string) => calls.remove(id),
+      getModel: (id: string) => calls.get(id),
     },
   };
 });
@@ -128,6 +130,8 @@ function startWith(overrides: {
   create?: unknown; // resolved value or thrown value
   complete?: unknown;
   remove?: unknown;
+  /** getModel answers, consumed in order (the «Обработка» poll). */
+  get?: unknown[];
 }) {
   api.calls.create.mockImplementation(async () => {
     if (overrides.create instanceof Error) {
@@ -140,6 +144,16 @@ function startWith(overrides: {
       throw overrides.complete;
     }
     return (overrides.complete ?? { id: 'm1', status: 'Ready' }) as never;
+  });
+  const statuses = overrides.get ?? [{ id: 'm1', status: 'Ready' }];
+  let statusIndex = 0;
+  api.calls.get.mockImplementation(async () => {
+    const next = statuses[Math.min(statusIndex, statuses.length - 1)];
+    statusIndex += 1;
+    if (next instanceof Error) {
+      throw next;
+    }
+    return next as never;
   });
   api.calls.remove.mockImplementation(async () => {
     if (overrides.remove instanceof Error) {
@@ -202,9 +216,49 @@ describe('startPresignedUpload', () => {
     expect([...xhr.headers.entries()]).toEqual([['Content-Type', 'model/gltf-binary']]);
     expect(xhr.sentBody).toBe(file);
     expect(api.calls.complete).toHaveBeenCalledWith('m1');
-    expect(phases).toEqual(['prepare', 'uploading', 'checking']);
+    expect(phases).toEqual(['prepare', 'uploading', 'checking', 'processing']);
     expect(modelIds).toEqual(['m1']);
     expect(progress).toEqual([{ loaded: 256, total: 512 }]);
+  });
+
+  it('keeps the row on «Обработка» until the worker reports Ready (step 6.1)', async () => {
+    startWith({
+      complete: { id: 'm1', status: 'Processing' },
+      get: [{ id: 'm1', status: 'Processing' }, { id: 'm1', status: 'Processing' }, { id: 'm1', status: 'Ready' }],
+    });
+    const phases: PresignedPhase[] = [];
+    api.calls.get.mockClear(); // earlier tests in this file poll too
+    const handle = startPresignedUpload(
+      makeFile('model.glb', 512),
+      { onPhase: (p) => phases.push(p) },
+      { processingPollIntervalMs: 1 },
+    );
+    (await put()).respond(200);
+
+    const result = await settled(handle.done);
+    expect(result).toEqual({ ok: true, value: { modelId: 'm1' } });
+    expect(phases).toEqual(['prepare', 'uploading', 'checking', 'processing']);
+    expect(api.calls.get).toHaveBeenCalledTimes(3);
+  });
+
+  it('fails the «Обработка» stage when the worker reports Failed (step 6.1)', async () => {
+    startWith({
+      complete: { id: 'm1', status: 'Processing' },
+      get: [{ id: 'm1', status: 'Processing' }, { id: 'm1', status: 'Failed' }],
+    });
+    const handle = startPresignedUpload(
+      makeFile('model.glb', 512),
+      {},
+      { processingPollIntervalMs: 1 },
+    );
+    (await put()).respond(200);
+
+    const result = await settled(handle.done);
+    expect(result.ok).toBe(false);
+    const err = (result as { err: PresignedUploadError }).err;
+    expect(err.phase).toBe('processing');
+    expect(err.retryable).toBe(true);
+    expect(err.modelId).toBe('m1');
   });
 
   it('defaults the content type to model/gltf-binary when the file has none', async () => {

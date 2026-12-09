@@ -69,7 +69,11 @@ services:
   # command is handled before the JWT/JWKS/Minio validation in Program.cs).
   models-migrate:
     build:
-      context: ../services/models
+      # The repository root: the Models service references the shared
+      # contracts project (contracts/dotnet), which is outside the
+      # service directory.
+      context: ..
+      dockerfile: services/models/Dockerfile
     restart: "no"
     depends_on:
       # One-shot: it must not race a fresh Postgres (the Models container used
@@ -85,7 +89,11 @@ services:
       # drop) to be usable. The pin is raised with every new migration
       # (ADR 0021, §2). Pre-5.1 history of the earlier safety pin:
       # CURRENT_STATE 22.3.
-      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261129044554_ModelsFileNameIndexNonUnique}
+      # Step 6.1: the pin moved past the 6.1 migration (ProcessedEvents + the
+      # MassTransit Outbox tables). The irreversible Users/Persons drop of
+      # 4.3c.2b is already applied in every existing environment (ADR 0018
+      # §16); a fresh database gets the whole chain either way.
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261209084333_ModelOutboxAndProcessedEvents}
     # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]
@@ -94,7 +102,8 @@ services:
 
   models:
     build:
-      context: ../services/models
+      context: ..
+      dockerfile: services/models/Dockerfile
     # Migrations run in models-migrate (see above); restart until
     # PostgreSQL is ready.
     restart: unless-stopped
@@ -143,11 +152,33 @@ services:
       - PresignedUpload__UrlExpiryMinutes=${MODELS_UPLOAD_URL_EXPIRY_MINUTES:-15}
       - PresignedUpload__PendingQuota=${MODELS_PENDING_QUOTA:-20}
       - PresignedUpload__PendingExpiryHours=${MODELS_PENDING_EXPIRY_HOURS:-6}
+      # Messaging (step 6.1, ADR 0023): the Models service publishes
+      # ModelUploaded (EF Outbox) and consumes ModelProcessed /
+      # ModelProcessingFailed. Its own broker account: least-privilege
+      # rights on models.inbox and the event exchanges only.
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=models
+      - RABBITMQ_PASSWORD=${RABBITMQ_MODELS_PASSWORD}
+      - RABBITMQ_VHOST=3dpaint
+      # TEMP (6.1): true keeps the pre-6.1 synchronous finalize (no
+      # Processing worker needed); removed in 6.3. Default: the
+      # asynchronous pipeline.
+      - MODELS_FINALIZE_WITHOUT_PROCESSOR=${MODELS_FINALIZE_WITHOUT_PROCESSOR:-false}
+      # A model stuck in Processing longer than this may be retried.
+      - PROCESSING_STUCK_TIMEOUT_SECONDS=${PROCESSING_STUCK_TIMEOUT_SECONDS:-900}
+      # Background sweep: a model that stays Processing longer than
+      # PROCESSING_TIMEOUT_MINUTES is failed with `processing_timeout`
+      # (a lost/dropped event cannot leave a model in limbo forever).
+      - PROCESSING_TIMEOUT_MINUTES=${PROCESSING_TIMEOUT_MINUTES:-30}
+      - PROCESSING_SWEEP_INTERVAL_SECONDS=${PROCESSING_SWEEP_INTERVAL_SECONDS:-300}
     depends_on:
       db:
         condition: service_started
       storage:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
       # Migrations must have finished before the Models process starts (4.3a).
       models-migrate:
         condition: service_completed_successfully
@@ -394,11 +425,51 @@ services:
     networks:
       - app-network
 
+  # Processing worker (step 6.1, ADR 0004): consumes ModelUploaded from
+  # processing.inbox, produces the processed GLB + preview and answers with
+  # ModelProcessed / ModelProcessingFailed. A plain process reading a queue —
+  # HTTP only for /health (AGENTS.md §5), no published ports.
+  #
+  # Step 6.1 runs it with PROCESSING_FAKE=true (placeholder artifacts); the
+  # real renderer replaces the fake in 6.2 without changing the contract.
+  processing:
+    build:
+      context: ../services/processing
+    restart: unless-stopped
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=processing
+      - RABBITMQ_PASSWORD=${RABBITMQ_PROCESSING_PASSWORD}
+      - RABBITMQ_VHOST=3dpaint
+      # The worker talks to S3 by service name (ADR 0009); the same values the
+      # Models service uses, read from the source of truth in infra/.env.
+      # SeaweedFS serves the S3 API on 9000 in this stack (infra/compose.yml storage command).
+      - S3_ENDPOINT=http://storage:9000
+      - S3_ACCESS_KEY=${MINIO_ROOT_USER}
+      - S3_SECRET_KEY=${MINIO_ROOT_PASSWORD}
+      - S3_BUCKET=${MINIO_BUCKET}
+      - S3_REGION=${MINIO_REGION}
+      # Untrusted input limits (AGENTS.md §5): size, polygon count and the
+      # hard deadline of one processing run.
+      - PROCESSING_FAKE=${PROCESSING_FAKE:-true}
+      - PROCESSING_TIMEOUT_SECONDS=${PROCESSING_TIMEOUT_SECONDS:-300}
+      - MAX_PROCESSING_BYTES=${MAX_PROCESSING_BYTES:-268435456}
+      - MAX_POLYGONS=${MAX_POLYGONS:-2000000}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      storage:
+        condition: service_started
+    networks:
+      - app-network
+
 networks:
   app-network:
     driver: bridge
     # Pinned subnet (step H, ADR 0016): the https profile pins Caddy to the
-    # fixed address 172.28.0.10 on this network and sets the gateway's
+    # fixed address 172.28.0.250 on this network and sets the gateway's
     # KNOWN_PROXIES to exactly that IP, so the rate-limit client key is
     # taken from X-Forwarded-For only for connections from Caddy. The
     # values must stay in sync with infra/compose.https.yml.

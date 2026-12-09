@@ -7,21 +7,21 @@ namespace ThreePaint.Contracts.Events;
 /// (contracts/events/model-processed.schema.json).
 /// </summary>
 public sealed record BoundingBox(
-    [property: JsonPropertyName("min")] double[] Min,
-    [property: JsonPropertyName("max")] double[] Max);
+    [property: JsonPropertyName("min")] [property: Newtonsoft.Json.JsonProperty("min")] double[] Min,
+    [property: JsonPropertyName("max")] [property: Newtonsoft.Json.JsonProperty("max")] double[] Max);
 
 /// <summary>
 /// Event: the model was processed successfully (GLB and preview generated)
 /// (contracts/events/model-processed.schema.json).
 /// </summary>
 public sealed record ModelProcessed(
-    [property: JsonPropertyName("eventId")] Guid EventId,
-    [property: JsonPropertyName("correlationId")] Guid CorrelationId,
-    [property: JsonPropertyName("occurredAt")] DateTimeOffset OccurredAt,
-    [property: JsonPropertyName("schemaVersion")] int SchemaVersion,
-    [property: JsonPropertyName("modelId")] Guid ModelId,
-    [property: JsonPropertyName("glbKey")] string GlbKey,
-    [property: JsonPropertyName("previewKey")] string PreviewKey,
-    [property: JsonPropertyName("vertexCount")] int VertexCount,
-    [property: JsonPropertyName("faceCount")] int FaceCount,
-    [property: JsonPropertyName("boundingBox")] BoundingBox BoundingBox);
+    [property: JsonPropertyName("eventId")] [property: Newtonsoft.Json.JsonProperty("eventId")] Guid EventId,
+    [property: JsonPropertyName("correlationId")] [property: Newtonsoft.Json.JsonProperty("correlationId")] Guid CorrelationId,
+    [property: JsonPropertyName("occurredAt")] [property: Newtonsoft.Json.JsonProperty("occurredAt")] DateTimeOffset OccurredAt,
+    [property: JsonPropertyName("schemaVersion")] [property: Newtonsoft.Json.JsonProperty("schemaVersion")] int SchemaVersion,
+    [property: JsonPropertyName("modelId")] [property: Newtonsoft.Json.JsonProperty("modelId")] Guid ModelId,
+    [property: JsonPropertyName("glbKey")] [property: Newtonsoft.Json.JsonProperty("glbKey")] string GlbKey,
+    [property: JsonPropertyName("previewKey")] [property: Newtonsoft.Json.JsonProperty("previewKey")] string PreviewKey,
+    [property: JsonPropertyName("vertexCount")] [property: Newtonsoft.Json.JsonProperty("vertexCount")] int VertexCount,
+    [property: JsonPropertyName("faceCount")] [property: Newtonsoft.Json.JsonProperty("faceCount")] int FaceCount,
+    [property: JsonPropertyName("boundingBox")] [property: Newtonsoft.Json.JsonProperty("boundingBox")] BoundingBox BoundingBox);

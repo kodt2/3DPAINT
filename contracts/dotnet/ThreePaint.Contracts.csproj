@@ -7,4 +7,13 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- The wire names are declared for BOTH serializers on purpose (6.1):
+         MassTransit's raw-JSON serializer uses Newtonsoft.Json and ignores
+         System.Text.Json's [JsonPropertyName], while the Models service's own
+         (de)serialization and the schema-conformance tests use
+         System.Text.Json. Two attributes keep every producer/consumer on the
+         exact camelCase names of contracts/events/*.schema.json. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
 </Project>

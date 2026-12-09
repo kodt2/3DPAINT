@@ -435,7 +435,10 @@ test.describe('upload drawer screenshots (3c7b3)', () => {
     await pick('7b3-done.glb', Buffer.from(buildCubeGlb()));
     await expect(page.getByText('Готово').first()).toBeVisible();
     await pick('7b3-error.glb', Buffer.from(corruptGlb()));
-    await expect(page.getByText(/Файл не является GLB/)).toBeVisible({ timeout: 30_000 });
+    // Step 6.1: the reason is also on the Failed card, so scope to the queue.
+    await expect(
+      page.getByRole('region', { name: 'Загрузка моделей' }).getByText(/Файл не является GLB/),
+    ).toBeVisible({ timeout: 30_000 });
 
     // 3. Freeze the PUT: two rows in flight, two waiting in the queue.
     await page.route('**/userdata/**', async (route) => {

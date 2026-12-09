@@ -358,6 +358,37 @@
   color: var(--danger);
 }
 
+/* Step 6.1: the processing badge breathes, so a card that is waiting for the
+   worker is visibly different from a finished one at a glance. The animation
+   is opt-in only: with prefers-reduced-motion the badge is static (the label
+   «Обработка…» still says it), and no layout/opacity trick hides the text. */
+@keyframes library-status-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(156, 77, 255, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(156, 77, 255, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .library-card-status-processing,
+  .library-card-status-uploaded {
+    animation: library-status-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+/* The worker's failure reason, shown above the actions (the retry button sits
+   next to it; the API decides whether a retry can help). */
+.library-card-failure {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 .library-card-actions {
   display: flex;
   flex-wrap: wrap;

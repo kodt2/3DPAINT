@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { apiHeaders, baseUrl, minimalGlb, registerViaUi, uniqueLogin } from './helpers';
+import {
+  apiHeaders,
+  baseUrl,
+  minimalGlb,
+  registerViaUi,
+  uniqueLogin,
+  waitForTerminalStatus,
+} from './helpers';
 
 /**
  * Step 5.2 (ADR 0021): the direct-to-S3 upload flow, end to end through
@@ -72,14 +79,16 @@ test.describe('presigned upload API (step 5.2, ADR 0021)', () => {
     expect(put).toBe(200);
 
     // 4. Complete: the object is measured (size match, GLB header) and the
-    // model is finalized. TEMP until Phase 6: straight to Ready.
+    // model is queued for processing (step 6.1: the answer is `Processing`;
+    // the worker finalizes it asynchronously).
     const complete = await page.request.post(
       `${baseUrl}/api/models/${created.id}/complete`,
       { headers: await apiHeaders(page) },
     );
     expect(complete.status()).toBe(200);
     const completed = (await complete.json()) as { id: string; status: string };
-    expect(completed.status).toBe('Ready');
+    expect(['Processing', 'Ready']).toContain(completed.status);
+    expect(await waitForTerminalStatus(page, created.id)).toBe('Ready');
 
     // 5. The library shows the model (the same listing the SPA renders).
     const list = await page.request.get(`${baseUrl}/api/models`, {

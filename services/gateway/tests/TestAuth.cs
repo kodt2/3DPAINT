@@ -36,8 +36,13 @@ public static class TestAuth
     /// <summary>The JWKS URL of the shared key — set as <c>AuthJwks:Url</c>.</summary>
     public static string JwksUrl => _server.Value.Url;
 
-    /// <summary>A valid Auth-shape RS256 access token (cookie or Bearer).</summary>
-    public static string ValidToken => TestTokens.MakeRs256(Key, Kid, Sub, "gateway-test");
+    /// <summary>
+    /// The valid access token. Minted ONCE (a property would mint a new token
+    /// — with a new iat/exp — on every read, so a test that sends the token
+    /// and then asserts the upstream saw "the same" token compared two
+    /// different tokens and flaked whenever a second boundary was crossed).
+    /// </summary>
+    public static string ValidToken { get; } = TestTokens.MakeRs256(Key, Kid, Sub, "gateway-test");
 
     /// <summary>Sends the valid token as the Auth service's <c>jwt</c> cookie.</summary>
     public static HttpRequestMessage UseValidCookie(this HttpRequestMessage request)

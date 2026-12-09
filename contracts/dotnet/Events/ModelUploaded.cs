@@ -7,13 +7,13 @@ namespace ThreePaint.Contracts.Events;
 /// (contracts/events/model-uploaded.schema.json).
 /// </summary>
 public sealed record ModelUploaded(
-    [property: JsonPropertyName("eventId")] Guid EventId,
-    [property: JsonPropertyName("correlationId")] Guid CorrelationId,
-    [property: JsonPropertyName("occurredAt")] DateTimeOffset OccurredAt,
-    [property: JsonPropertyName("schemaVersion")] int SchemaVersion,
-    [property: JsonPropertyName("modelId")] Guid ModelId,
-    [property: JsonPropertyName("ownerId")] Guid OwnerId,
-    [property: JsonPropertyName("objectKey")] string ObjectKey,
-    [property: JsonPropertyName("originalFileName")] string OriginalFileName,
-    [property: JsonPropertyName("sizeBytes")] long SizeBytes,
-    [property: JsonPropertyName("contentType")] string ContentType);
+    [property: JsonPropertyName("eventId")] [property: Newtonsoft.Json.JsonProperty("eventId")] Guid EventId,
+    [property: JsonPropertyName("correlationId")] [property: Newtonsoft.Json.JsonProperty("correlationId")] Guid CorrelationId,
+    [property: JsonPropertyName("occurredAt")] [property: Newtonsoft.Json.JsonProperty("occurredAt")] DateTimeOffset OccurredAt,
+    [property: JsonPropertyName("schemaVersion")] [property: Newtonsoft.Json.JsonProperty("schemaVersion")] int SchemaVersion,
+    [property: JsonPropertyName("modelId")] [property: Newtonsoft.Json.JsonProperty("modelId")] Guid ModelId,
+    [property: JsonPropertyName("ownerId")] [property: Newtonsoft.Json.JsonProperty("ownerId")] Guid OwnerId,
+    [property: JsonPropertyName("objectKey")] [property: Newtonsoft.Json.JsonProperty("objectKey")] string ObjectKey,
+    [property: JsonPropertyName("originalFileName")] [property: Newtonsoft.Json.JsonProperty("originalFileName")] string OriginalFileName,
+    [property: JsonPropertyName("sizeBytes")] [property: Newtonsoft.Json.JsonProperty("sizeBytes")] long SizeBytes,
+    [property: JsonPropertyName("contentType")] [property: Newtonsoft.Json.JsonProperty("contentType")] string ContentType);

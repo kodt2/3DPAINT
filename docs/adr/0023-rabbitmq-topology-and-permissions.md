@@ -93,3 +93,117 @@
   `admin`/`administrator` + `models`/`processing` без тегов, DLX-привязки
   обеих inbox-очередей; сервисный пользователь не имеет management-доступа
   (management API отвечает 401).
+
+## Поправка 6.1 (2026-12-09)
+
+Уточнения, полученные при реализации шага 6.1 (ветка
+`step/6.1-outbox-consumers`):
+
+1. **MassTransit 8.5.12 (Apache-2.0), не 9.x.** У MassTransit 9.x лицензия
+   коммерческая (`massient.com/license`); 8.5.12 — последняя линия Apache-2.0 и
+   уже имеет `net10.0`-таргет с EF Core 10 (проверено сборкой без
+   предупреждений). Версия зафиксирована в
+   `services/models/ThreePaint.Models.csproj`.
+2. **Строгие схемы — только пока Models и Processing релизятся вместе.**
+   `additionalProperties: false` ловит опечатки producer'а, но делает
+   независимые релизы ломающими. Как только сервисы начнут релизиться
+   по отдельности, схему для потребителя нужно ослабить (потребитель
+   игнорирует неизвестные поля — pydantic уже так настроен) и версионировать
+   несовместимые изменения через `schemaVersion`.
+3. **Идемпотентность потребителей — своя таблица `ProcessedEvents`.** PK =
+   `eventId`; `INSERT ... ON CONFLICT DO NOTHING` и обновление модели
+   выполняются в ОДНОЙ транзакции: дубликат доставки — no-op, а сбой между
+   маркером и обновлением не теряет событие и не применяет его дважды.
+   Inbox MassTransit на потребителях НЕ включается: один механизм, не два.
+4. **Событие для удалённой модели не зацикливается:** оно consume'ится (маркер
+   пишется), объекты результата (glb/preview) удаляются из S3.
+5. **DLQ у .NET-потребителя — очередь ошибок MassTransit** `models.inbox_error`
+   (после 3 мгновенных повторов, `UseMessageRetry(Immediate(3))`); `3dpaint.dlx`
+   → `models.inbox.dlq` остаётся брокерским dead-letter для сообщений, которые
+   отклоняет сам брокер (nack без requeue, истёкший TTL). Политика
+   `dlq-retention` покрывает и `*_error`, и `*.dlq`. Очередь `models.inbox`
+   MassTransit объявляет с теми же аргументами `x-dead-letter-*`, что и
+   definitions (иначе брокер отвечает 406).
+6. **Зависший Processing можно повторить.** `Processing → Uploaded` добавлен в
+   `ModelStatusMachine` (раздел retry выше): `POST /api/models/{id}/retry`
+   разрешён для `Failed` и для `Processing` старше
+   `PROCESSING_STUCK_TIMEOUT_SECONDS` (default 900). Условный UPDATE по
+   `(status, updated_at)` гарантирует ровно одну публикацию при параллельных
+   запросах. Неповторяемые коды (`not_glb`, `size_mismatch`, `file_too_large`,
+   `limit_exceeded`) → 409 с причиной. Событие от старой попытки, пришедшее
+   после retry, consume'ится без применения (модель не в Processing) — оно не
+   перезапишет новую попытку.
+7. **`MODELS_FINALIZE_WITHOUT_PROCESSOR`** (default `false`) — TEMP-режим 6.1:
+   синхронный finalize как в 5.2 и полное отсутствие messaging (нужен стенду
+   интеграционных тестов Models). Удаляется в 6.3.
+8. **Фейковый процессор 6.1** кладёт в S3 копию оригинала
+   (`{owner}/{model}/processed/model.glb`) и сгенерированное PNG-превью
+   (`{owner}/{model}/preview/preview.png`, 256×256, только стандартная
+   библиотека) и публикует `ModelProcessed` со статистикой (vertex/face count,
+   bbox min/max). 6.2 заменяет fake реальным рендером — контракт события не
+   меняется.
+
+## Поправка 6.1 (2): реализация, лицензия, header, S3 (2026-12-09)
+
+Записано по итогам шага 6.1 (факты проверены в живом стенде и в nuget-метаданных).
+
+1. **Лицензия MassTransit — 8.x, а не 9.x.** Проверено по метаданным nuget:
+   `8.5.12` опубликован **2026-10-21** с `licenseExpression = Apache-2.0`;
+   первая стабильная 9-я ветка — `9.0.0` (2026-02-07), у неё
+   `licenseUrl = https://massient.com/license` (коммерческая), и последняя на
+   сегодня `9.3.0` (2026-11-18) тоже. Вывод: **9.x — платная**, 8.x остаётся
+   Apache-2.0. Мы запинены на `MassTransit`/`MassTransit.RabbitMQ`/
+   `MassTransit.EntityFrameworkCore` **8.5.12**.
+   **Срок поддержки 8.x официально не подтверждён**: страница
+   `massient.com/license` из этой среды недоступна (`curl` не отвечает), а
+   README репозитория (ветка `develop`) по-прежнему называет проект «Apache
+   2.0» и не описывает окно поддержки. Наблюдаемый факт: 8.5.11 (2026-09-30)
+   и 8.5.12 (2026-10-21) вышли **после** релиза 9.0, то есть линию 8.x пока
+   сопровождают параллельно.
+   **План выхода** (TD-45): до 6.3 следим за релизами 8.5.x; если поддержка
+   прекратится — вариант A: коммерческая лицензия 9.x (оценить цену), вариант
+   B: уход с MassTransit на `RabbitMQ.Client` + собственный Outbox-диспетчер
+   (наш код уже почти не зависит от MT: `IModelEventPublisher`, EF Outbox
+   таблицы и консьюмеры — тонкий слой). Решение — за человеком, не за агентом.
+2. **Сырой JSON + `MT-MessageType`.** `UseRawJsonSerializer` +
+   `UseRawJsonDeserializer` (иначе aio-pika не может разобрать конверт MT).
+   Raw-сериализатор MT работает через Newtonsoft.Json и **игнорирует**
+   `[JsonPropertyName]` System.Text.Json, поэтому контрактные record'ы несут
+   ДВА атрибута (`JsonPropertyName` + `JsonProperty`) — wire-имена совпадают со
+   схемами при любом сериализаторе.
+   Тип сообщения MT определяет по заголовку **`MT-MessageType`** =
+   `urn:message:{namespace}:{type}`. Python-издатель обязан его ставить
+   (значение — CLR-имя типа из C#). Единственный источник значения —
+   `contracts/events/message-types.json`; его сверяют оба теста:
+   `services/models/tests/ContractSchemaConformanceTests.cs` (против реального
+   CLR-namespace) и `services/processing/tests/test_schemas.py` (что реально
+   отправляет publisher). Смена namespace/имени record'а ломает тест, а не
+   конвейер.
+   *Альтернатива без заголовка* (проверено, но не выбрано): по одной очереди на
+   тип события (`models.inbox.processed`, `models.inbox.failed`), тогда тип
+   известен из endpoint'а. Отвергнуто: это новая топология (ADR 0023 §Топология
+   — одна очередь на сервис), больше сущностей в definitions и правах, и
+   усложнение DLQ-разбора. Заголовок дешевле и оставлен.
+3. **Права сервисных пользователей.** `models` пишет в свои обменники, читает
+   `models.inbox` (+ `models.inbox.*` для error-очередей MT) и `3dpaint.dlx`;
+   `processing` — зеркально. Управление (management API) — только `admin`,
+   сервисные пользователи на mgmt API получают **401** (проверено живьём).
+   MT объявляет очередь `models.inbox` с теми же `x-dead-letter-*`, что
+   definitions, иначе брокер отвечает 406.
+4. **`S3_ENDPOINT` процессора — `http://storage:9000`.** SeaweedFS в нашем
+   compose слушает S3 API на 9000 (8333 — это filer/другой роли порт стека
+   `caddy`/dev); ошибка в этом значении даёт `EndpointConnectionError` и
+   `processing_error` на каждом файле. Конфигурация только через переменные
+   окружения (ADR 0009), в коде путей нет.
+5. **Диагностика конвейера.** Живая проверка (готовый GLB → `complete`) дала:
+   `Processing` → через ~3 c `Ready`, в БД `glb_object_key`/`preview_object_key`
+   заполнены, `vertex_count`/`face_count` = 8/12, `thumbnailUrl` непустой.
+   Дубликат доставки обработался один раз (`ProcessedEvents`), удалённая во
+   время обработки модель — consume без зацикливания и удаление артефактов,
+   зависший `Processing` — свип `processing_timeout` → `/retry` 200.
+6. **Python-консьюмер: ack/nack вручную.** `async with message.process()` сам
+   подтверждает сообщение, поэтому вызов `ack()` внутри даёт
+   «Message already processed» и брокер переотдаёт сообщение (двойная
+   обработка). Обработчик шага 6.1 подтверждает вручную: успех → `ack`,
+   `InvalidEventError` → `nack(requeue=False)` в DLQ, прочие ошибки → событие
+   `*Failed` уже опубликовано, затем `nack(requeue=False)`.

@@ -65,6 +65,36 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 `make test` + проверка чистоты дерева; компактный вывод, полный лог в `.tmp/`)
 и `make verify-full` (+ `make test-auth`, `make e2e`, `make e2e-https`, `make check-prod`).
 
+**Конвейер обработки (шаг 6.1, ADR 0023).** Загрузка стала асинхронной:
+`POST /api/models/{id}/complete` только ставит модель в очередь (`Processing`),
+а отдельный воркер `processing` (Python 3.12, `uv`, non-root, `/health` на 8080)
+читает `processing.inbox`, кладёт результат в S3 и публикует
+`ModelProcessed`/`ModelProcessingFailed`; SPA опрашивает список, пока модель в
+`Uploaded/Processing`. В 6.1 воркер работает в фейковом режиме
+(`PROCESSING_FAKE=true` — копия оригинала + сгенерированное PNG-превью), 6.2
+заменит его реальным рендером без изменения контракта события.
+
+Запуск и переменные (полный список — `infra/env/.env.example`):
+
+```bash
+docker compose -f infra/compose.yml -f infra/compose.override.yml up -d processing
+docker compose -f infra/compose.yml -f infra/compose.override.yml logs -f processing
+```
+
+| Переменная | Смысл |
+|---|---|
+| `PROCESSING_FAKE` | `true` — фейковый процессор 6.1 (по умолчанию), `false` — реальный рендер (6.2) |
+| `PROCESSING_TIMEOUT_SECONDS` | жёсткий дедлайн одного прогона воркера (300) |
+| `MAX_PROCESSING_BYTES` / `MAX_POLYGONS` | лимиты недоверенного файла (256 МиБ / 2 млн полигонов) |
+| `PROCESSING_TIMEOUT_MINUTES` | свип Models: дольше — `Failed(processing_timeout)`, доступен `/retry` (30) |
+| `PROCESSING_SWEEP_INTERVAL_SECONDS` | период свипа (300) |
+| `PROCESSING_STUCK_TIMEOUT_SECONDS` | после какого времени `Processing` ручной `/retry` разрешён (900) |
+| `MODELS_FINALIZE_WITHOUT_PROCESSOR` | TEMP: `true` — синхронный finalize без воркера (только стенд тестов), удаляется в 6.3 |
+
+Ручная проверка конвейера: загрузите `*.glb` через SPA — карточка пройдёт
+`Обработка…` → `Готово` с превью; `POST /api/models/{id}/retry` повторяет
+`Failed`-модель (неретраибельные причины → 409 с `failureCode`).
+
 **События и брокер (Фаза 6, шаг 6.0, ADR 0023).** RabbitMQ (`vhost 3dpaint`)
 поднимается вместе со стеком: AMQP-порты наружу не публикуются, management UI —
 только в dev-профиле и только на loopback (`RABBITMQ_MGMT_PORT`); в prod-профиле

@@ -23,7 +23,8 @@ export function UploadQueueItem({ item }: UploadQueueItemProps) {
     status.state === 'queued' ||
     status.state === 'preparing' ||
     status.state === 'uploading' ||
-    status.state === 'checking';
+    status.state === 'checking' ||
+    status.state === 'processing';
   const percent = status.state === 'uploading' ? status.progress : null;
   const modelId = status.state === 'done' ? modelIdOf(item.id) : undefined;
 
@@ -37,6 +38,16 @@ export function UploadQueueItem({ item }: UploadQueueItemProps) {
       </div>
 
       <UploadPipeline stages={stagesView(status, stageById.get(item.id))} percent={percent} />
+
+      {status.state === 'processing' && (
+        // Step 6.1: the worker owns the file now; the row keeps the
+        // «Обработка» stage until the model reaches Ready/Failed. aria-live
+        // is polite: the state change is not urgent, but must be announced
+        // (the pipeline has no progress value here).
+        <p className="upload-row-processing" role="status">
+          Обработка модели…
+        </p>
+      )}
 
       {status.state === 'uploading' && (
         <div

@@ -40,6 +40,14 @@ E2E_FILER_PORT ?= 18888
 # Gateway. The stand runs with a small upload limit (32 MiB) so the
 # over-limit test files stay a few tens of MB.
 E2E_MODELS_PORT ?= 18081
+# The RabbitMQ management UI is published on loopback in the dev override
+# (127.0.0.1:15672). The e2e stand runs ALONGSIDE the dev stack, so it needs
+# its own port — otherwise `make e2e` dies with "port is already allocated".
+E2E_RABBITMQ_MGMT_PORT ?= 15673
+# ...and the https / short stands need their own ones as well (all of them run
+# next to the dev stack, which owns 15672).
+E2E_HTTPS_RABBITMQ_MGMT_PORT ?= 15674
+E2E_SHORT_RABBITMQ_MGMT_PORT ?= 15675
 E2E_MAX_UPLOAD_BYTES := 33554432
 # Environment variables are prepended to the compose command: they take
 # precedence over infra/.env and apply only to this stand. The S3 filer UI
@@ -59,6 +67,7 @@ COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
     MODELS_PENDING_QUOTA=3 \
     APP_NETWORK_SUBNET=172.29.0.0/16 \
     WEB_DEV_PORT=18098 AUTH_DEV_PORT=18099 \
+    RABBITMQ_MGMT_PORT=$(E2E_RABBITMQ_MGMT_PORT) \
     $(COMPOSE) -p 3dpaint-e2e -f infra/compose.e2e.yml
 E2E_DOWN := $(COMPOSE) -p 3dpaint-e2e down --volumes --remove-orphans
 
@@ -78,6 +87,7 @@ COMPOSE_E2E_SHORT := WEB_PORT=$(E2E_SHORT_PORT) S3_PUBLIC_PORT=$(E2E_SHORT_S3_PO
     APP_NETWORK_SUBNET=172.31.0.0/16 \
     WEB_DEV_PORT=18102 AUTH_DEV_PORT=18103 \
     AUTH_JWT_EXPIRY_SECONDS=5 JWT_CLOCK_SKEW_SECONDS=0 MODELS_PENDING_QUOTA=3 \
+    RABBITMQ_MGMT_PORT=$(E2E_SHORT_RABBITMQ_MGMT_PORT) \
     E2E_MODELS_PORT=$(E2E_SHORT_MODELS_PORT) \
     $(COMPOSE) -p 3dpaint-e2e-short -f infra/compose.e2e.yml
 E2E_SHORT_DOWN := $(COMPOSE) -p 3dpaint-e2e-short down --volumes --remove-orphans
@@ -114,7 +124,8 @@ COMPOSE_E2E_HTTPS := \
     RATE_LIMIT_REQUESTS_PER_MINUTE=1000 RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
     MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
-    APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_CADDY_IP=172.30.0.10 \
+    APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_CADDY_IP=172.30.0.250 \
+    RABBITMQ_MGMT_PORT=$(E2E_HTTPS_RABBITMQ_MGMT_PORT) \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 

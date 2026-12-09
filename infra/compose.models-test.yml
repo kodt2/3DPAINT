@@ -61,6 +61,11 @@ services:
       # suite assumes).
       ConnectionStrings__DefaultConnection: "Host=models-test-db;Port=5432;Database=models_test;Username=app;Password=app"
       MaxUploadBytes: "10485760"
+      # Step 6.1: the test stand has no Processing worker and no broker,
+      # so the Models service keeps the pre-6.1 synchronous finalize and
+      # registers no messaging at all (the async path is covered by the
+      # dedicated 6.1 tests and by the e2e stand).
+      MODELS_FINALIZE_WITHOUT_PROCESSOR: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
     volumes:

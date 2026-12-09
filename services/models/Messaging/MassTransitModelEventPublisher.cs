@@ -1,0 +1,24 @@
+using ThreePaint.Models.Entities;
+using MassTransit;
+
+namespace ThreePaint.Models.Messaging;
+
+/// <summary>
+/// MassTransit implementation (ADR 0004, ADR 0023). With the bus Outbox
+/// enabled the publish is buffered and written to the Outbox tables by the
+/// SaveChanges of the surrounding transaction — the dispatcher delivers it
+/// after the commit, so the event cannot be lost and cannot be published for
+/// a domain change that never committed.
+/// </summary>
+public sealed class MassTransitModelEventPublisher : IModelEventPublisher
+{
+    private readonly IPublishEndpoint _publishEndpoint;
+
+    public MassTransitModelEventPublisher(IPublishEndpoint publishEndpoint)
+    {
+        _publishEndpoint = publishEndpoint;
+    }
+
+    public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default) =>
+        _publishEndpoint.Publish(EventFactory.Uploaded(model, Guid.NewGuid()), cancellationToken);
+}

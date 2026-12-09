@@ -115,7 +115,38 @@ export async function presignedUpload(
   if (complete.status() !== 200) {
     throw new Error(`presigned complete failed: ${complete.status()} ${await complete.text()}`);
   }
+  // Step 6.1: complete() only QUEUES the model (Uploaded -> Processing); the
+  // Processing worker answers with ModelProcessed a few seconds later. The
+  // helpers wait for the terminal state so a spec can assert on the finished
+  // model (Ready with the processed preview) instead of racing the worker.
+  const status = await waitForTerminalStatus(page, created.id);
+  if (status !== 'Ready') {
+    throw new Error(`presigned upload: model ${created.id} ended in ${status}`);
+  }
   return { id: created.id, name: fileName };
+}
+
+/**
+ * Polls GET /api/models/{id} until the model leaves the pipeline
+ * (Ready/Failed) and returns that status. Throws after 90 s: the stand's
+ * worker is fast (a few seconds), so a longer wait means the queue is broken.
+ */
+export async function waitForTerminalStatus(page: Page, id: string): Promise<string> {
+  const deadline = Date.now() + 90_000;
+  let status = 'Processing';
+  while (Date.now() < deadline) {
+    const response = await page.request.get(`${baseUrl}/api/models/${id}`, {
+      headers: await apiHeaders(page),
+    });
+    if (response.status() === 200) {
+      status = ((await response.json()) as { status: string }).status;
+      if (status !== 'Processing' && status !== 'Uploaded') {
+        return status;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`model ${id} stayed in ${status} (the Processing worker did not finish it)`);
 }
 
 /** Uploads a minimal GLB under the given name (fixtures for other specs). */
@@ -188,6 +219,26 @@ export function setModelStatusDb(modelId: string, status: 'Uploaded' | 'Processi
     `docker compose -p ${project} -f infra/compose.yml -f infra/compose.override.yml ` +
       `-f infra/compose.e2e.yml${httpsFiles} exec -T db env PGPASSWORD=${DB_PASSWORD} ` +
       `psql -U ${DB_USER} -d ${DB_NAME} -c ${JSON.stringify(sql)}`,
+    { cwd: repoRoot, stdio: 'pipe' },
+  );
+}
+
+/**
+ * Stops or starts the Processing worker of the throwaway stand (step 6.1).
+ *
+ * The pipeline is asynchronous, so "the broker queue keeps the message while
+ * the worker is down" can only be tested against a really stopped container.
+ * The stand is disposable (make e2e tears it down), and the worker holds no
+ * state: stopping it is exactly the outage the outbox/queue must survive.
+ */
+export function pauseProcessingWorker(paused: boolean): void {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const https = baseUrl.startsWith('https://');
+  const project = https ? '3dpaint-e2e-https' : '3dpaint-e2e';
+  const httpsFiles = https ? ' -f infra/compose.https.yml --profile https' : '';
+  execSync(
+    `docker compose -p ${project} -f infra/compose.yml -f infra/compose.override.yml ` +
+      `-f infra/compose.e2e.yml${httpsFiles} ${paused ? 'stop' : 'start'} processing`,
     { cwd: repoRoot, stdio: 'pipe' },
   );
 }
