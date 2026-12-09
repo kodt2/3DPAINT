@@ -30,14 +30,13 @@ import { completeModel, createModel, deleteModel, getModel } from '../../api/mod
 export type PresignedPhase = 'prepare' | 'uploading' | 'checking' | 'processing';
 
 /**
- * How long the pipeline waits for the Processing worker before the row is
- * reported as failed (step 6.1). The worker itself times out per file at
- * PROCESSING_TIMEOUT_SECONDS (5 min by default); the Models service fails a
- * model that stays Processing longer than PROCESSING_TIMEOUT_MINUTES (30 min)
- * and makes it retryable, so the UI deadline stays below that net.
+ * Fallback processing wait when `/api/config` omits `processingTimeoutSeconds`
+ * (legacy/mocked test configs). In production the timeout comes from the
+ * server's `PROCESSING_TIMEOUT_MINUTES` via `GET /api/config` (TD-46), so
+ * the client, worker and server sweep stay aligned from one source.
  */
 export const PROCESSING_POLL_INTERVAL_MS = 2000;
-export const PROCESSING_TIMEOUT_MS = 15 * 60 * 1000;
+export const DEFAULT_PROCESSING_TIMEOUT_MS = 30 * 60 * 1000;
 
 export interface PresignedUploadProgress {
   loaded: number;
@@ -157,6 +156,11 @@ export interface PresignedUploadOptions {
    * the single-model endpoint faster than the library list.
    */
   processingPollIntervalMs?: number;
+  /**
+   * Processing stage timeout in milliseconds (supplied from GET /api/config
+   * `processingTimeoutSeconds`, TD-46).
+   */
+  processingTimeoutMs?: number;
 }
 
 export function startPresignedUpload(
@@ -165,6 +169,7 @@ export function startPresignedUpload(
   options: PresignedUploadOptions = {},
 ): PresignedUploadHandle {
   const pollIntervalMs = options.processingPollIntervalMs ?? PROCESSING_POLL_INTERVAL_MS;
+  const processingTimeoutMs = options.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
   let resolveDone: (result: PresignedUploadResult) => void = () => undefined;
   let rejectDone: (err: PresignedUploadError) => void = () => undefined;
   let settled = false;
@@ -330,7 +335,7 @@ export function startPresignedUpload(
       return;
     }
 
-    const deadline = Date.now() + PROCESSING_TIMEOUT_MS;
+    const deadline = Date.now() + processingTimeoutMs;
     while (status === 'Processing' || status === 'Uploaded') {
       if (abortRequested) {
         cancel();

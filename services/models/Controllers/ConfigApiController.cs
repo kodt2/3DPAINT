@@ -19,26 +19,31 @@ namespace ThreePaint.Models.Controllers
     public class ConfigApiController : ControllerBase
     {
         private readonly UploadOptions _uploadOptions;
+        private readonly MessagingOptions _messagingOptions;
 
-        public ConfigApiController(IOptions<UploadOptions> uploadOptions)
+        public ConfigApiController(
+            IOptions<UploadOptions> uploadOptions,
+            MessagingOptions messagingOptions)
         {
             _uploadOptions = uploadOptions.Value;
+            _messagingOptions = messagingOptions;
         }
 
         /// <summary>
-        /// GET /api/config — upload limits and accepted extensions for the SPA.
-        /// The extension list is the same single source of truth the server
-        /// side validates against (FileStorageService, step 4.0): the SPA and
-        /// the server can never disagree.
+        /// GET /api/config — upload limits, accepted extensions and processing
+        /// timeout for the SPA. The server configuration is the single source
+        /// of truth: the SPA and the server never disagree.
         /// </summary>
         [HttpGet]
         [ProducesResponseType(typeof(ConfigDto), StatusCodes.Status200OK)]
         public IActionResult Get()
         {
+            var timeoutSeconds = (int)Math.Max(60, Math.Round(_messagingOptions.ProcessingTimeoutMinutes * 60.0));
             return Ok(new ConfigDto
             {
                 MaxUploadBytes = _uploadOptions.MaxBytes,
-                AllowedUploadExtensions = _uploadOptions.AllowedExtensions.ToArray()
+                AllowedUploadExtensions = _uploadOptions.AllowedExtensions.ToArray(),
+                ProcessingTimeoutSeconds = timeoutSeconds,
             });
         }
     }
