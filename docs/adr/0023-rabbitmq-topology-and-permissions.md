@@ -1,0 +1,95 @@
+# ADR 0023: RabbitMQ — vhost, топология событий, права, retry/DLQ (Фаза 6)
+
+- **Статус:** принято (2026-12-09)
+- **Связанные решения:** ADR 0004 (RabbitMQ + MassTransit, raw JSON для Python), ADR 0005 (Models владеет статусом), ARCHITECTURE.md §7.1 (контракты событий)
+
+## Контекст
+
+Фаза 6 переводит финализацию загрузки с синхронного «TEMP» в асинхронную
+обработку: после `complete` модель уходит в Processing, результат
+возвращается событиями. ADR 0004 уже фиксирует RabbitMQ + MassTransit
+(.NET) + `aio-pika` (Python, plain JSON) и JSON Schema как источник истины.
+Детали, без которых нельзя объявить права и поднять брокер (vhost, имена
+обменников/очередей, DLQ, retry-политика, права, готовность), фиксируются
+здесь — до кода потребителей, чтобы сервисы не «изобретали» имена.
+
+## Решение
+
+### Топология (broker-side контракт)
+- **vhost:** `3dpaint` (единственный; default vhost не используется).
+- **Обменники** (topic, durable, по одному на тип события): `ModelUploaded`,
+  `ModelProcessed`, `ModelProcessingFailed`; позже `TextureUpdated`,
+  `AiJobRequested`, `AiJobCompleted`, `AiJobFailed` — добавляются тем же
+  способом. Имя обменника = имя события = routing key.
+- **Очереди** (durable, classic): `processing.inbox` (bind: `ModelUploaded`),
+  `models.inbox` (binds: `ModelProcessed`, `ModelProcessingFailed`). Имя
+  очереди сервиса — `<service>.inbox`.
+- **DLQ:** `processing.inbox.dlq`, `models.inbox.dlq`; inbox-очереди несут
+  `x-dead-letter-exchange = 3dpaint.dlx` и
+  `x-dead-letter-routing-key = <queue>`; `3dpaint.dlx` (topic, durable)
+  привязывает DLQ по их routing key. Политика `dlq-retention`:
+  `message-ttl = 7 суток` на `.*\.dlq$`.
+- **Сообщения:** raw JSON (без MassTransit-конверта) — Python-очереди
+  читаются `aio-pika` как есть (ADR 0004). Источник истины —
+  `contracts/events/*.schema.json`; .NET-модели — `contracts/dotnet`
+  (`ThreePaint.Contracts.Events`), Python-модели (pydantic) — 6.1.
+  Схемы строги для producer'ов (`additionalProperties: false`), потребители
+  игнорируют неизвестные поля (ARCHITECTURE §7.1).
+- **Имена — часть контракта:** 6.1 настраивает MassTransit явными именами
+  (entity name formatter / endpoint names) так, чтобы его declare был
+  идемпотентен к уже объявленной топологии. Расширение definitions — только
+  добавление (обратно совместимо).
+
+### Retry и DLQ
+- Мгновенные in-process повторы: 3 попытки (MassTransit `UseMessageRetry`),
+  затем сообщение отклоняется без requeue → DLQ своего сервиса.
+- Delayed redelivery **не используется**: плагин
+  `rabbitmq_delayed_message_exchange` в 6.0 не включается (лишняя
+  зависимость образа). Нужен отложенный повтор — отдельное решение.
+- Невалидное сообщение (не парсится / не соответствует схеме) в Processing
+  уходит в DLQ сразу, без бесконечных повторов; идемпотентность —
+  по `eventId` или `(modelId, статус)`.
+
+### Права (наименьшие права)
+- `admin` — единственный пользователь с тегом `administrator` (management UI
+  и ops), пароль из env. Management UI доступен только dev-профилю и только
+  на loopback.
+- `models`: configure/write/read только на свои сущности — `models.inbox*`,
+  `3dpaint.dlx` и event-обменники; `read` — только своя очередь.
+- `processing`: то же для `processing.inbox*`.
+- `guest` выключен (`loopback_users.guest = false`).
+- Пароли сервисов **не в репозитории**: definitions рендерятся one-shot
+  сервисом `rabbitmq-defs` из `definitions.template.json` значениями из
+  `infra/.env` (образец — `infra/env/.env.example`).
+- Порты: в prod-профиле брокер не публикует порты (AMQP 5672 включительно);
+  в dev публикуется только management UI на loopback. `make check-prod`
+  проверяет это правилом `rabbitmq publishes no ports in the production
+  profile`.
+
+### Готовность Gateway (`/health/ready`)
+- Готов, когда: (1) апстримы отвечают (Models `/api/health` = 200) И
+  (2) JWKS Auth был получен хотя бы раз. JWKS-проверка **латируется**:
+  недоступность Auth после первого успеха не переводит ready в 503 —
+  Gateway валидирует по уже загруженным ключам (`JwksKeyProvider` остаётся
+  единственным путём валидации, TD-39 не затронут). `/health/live` не
+  зависит ни от чего.
+- Стенды (`make e2e`, `make e2e-https`, `make screenshots`, `make verify*`)
+  ждут именно `/health/ready`, без фиксированных пауз.
+
+### Outbox (требование к 6.1)
+- Models публикует `ModelUploaded` **транзакционно** вместе с переходом
+  `Pending → Uploaded` через EF Outbox MassTransit (`OutboxMessage` /
+  `InboxState` в БД Models). Публикация «после ответа HTTP» запрещена:
+  падение между commit и publish теряет событие.
+
+## Последствия
+
+- Плюс: права и топология объявлены до кода — 6.1 не может изобрести имена;
+  DLQ/TTL и отсутствие публичных портов проверяются автоматически.
+- Минус: definitions нужно поддерживать синхронно с новыми событиями
+  (по строке на обменник, очередь и binding).
+- **Проверено живьём (2026-12-09):** импорт definitions (4 очереди, 5
+  bindings, политика `dlq-retention`), vhost `3dpaint`, пользователи
+  `admin`/`administrator` + `models`/`processing` без тегов, DLX-привязки
+  обеих inbox-очередей; сервисный пользователь не имеет management-доступа
+  (management API отвечает 401).
