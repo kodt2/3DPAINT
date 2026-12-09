@@ -93,3 +93,52 @@
   `admin`/`administrator` + `models`/`processing` без тегов, DLX-привязки
   обеих inbox-очередей; сервисный пользователь не имеет management-доступа
   (management API отвечает 401).
+
+## Поправка 6.1 (2026-12-09)
+
+Уточнения, полученные при реализации шага 6.1 (ветка
+`step/6.1-outbox-consumers`):
+
+1. **MassTransit 8.5.12 (Apache-2.0), не 9.x.** У MassTransit 9.x лицензия
+   коммерческая (`massient.com/license`); 8.5.12 — последняя линия Apache-2.0 и
+   уже имеет `net10.0`-таргет с EF Core 10 (проверено сборкой без
+   предупреждений). Версия зафиксирована в
+   `services/models/ThreePaint.Models.csproj`.
+2. **Строгие схемы — только пока Models и Processing релизятся вместе.**
+   `additionalProperties: false` ловит опечатки producer'а, но делает
+   независимые релизы ломающими. Как только сервисы начнут релизиться
+   по отдельности, схему для потребителя нужно ослабить (потребитель
+   игнорирует неизвестные поля — pydantic уже так настроен) и версионировать
+   несовместимые изменения через `schemaVersion`.
+3. **Идемпотентность потребителей — своя таблица `ProcessedEvents`.** PK =
+   `eventId`; `INSERT ... ON CONFLICT DO NOTHING` и обновление модели
+   выполняются в ОДНОЙ транзакции: дубликат доставки — no-op, а сбой между
+   маркером и обновлением не теряет событие и не применяет его дважды.
+   Inbox MassTransit на потребителях НЕ включается: один механизм, не два.
+4. **Событие для удалённой модели не зацикливается:** оно consume'ится (маркер
+   пишется), объекты результата (glb/preview) удаляются из S3.
+5. **DLQ у .NET-потребителя — очередь ошибок MassTransit** `models.inbox_error`
+   (после 3 мгновенных повторов, `UseMessageRetry(Immediate(3))`); `3dpaint.dlx`
+   → `models.inbox.dlq` остаётся брокерским dead-letter для сообщений, которые
+   отклоняет сам брокер (nack без requeue, истёкший TTL). Политика
+   `dlq-retention` покрывает и `*_error`, и `*.dlq`. Очередь `models.inbox`
+   MassTransit объявляет с теми же аргументами `x-dead-letter-*`, что и
+   definitions (иначе брокер отвечает 406).
+6. **Зависший Processing можно повторить.** `Processing → Uploaded` добавлен в
+   `ModelStatusMachine` (раздел retry выше): `POST /api/models/{id}/retry`
+   разрешён для `Failed` и для `Processing` старше
+   `PROCESSING_STUCK_TIMEOUT_SECONDS` (default 900). Условный UPDATE по
+   `(status, updated_at)` гарантирует ровно одну публикацию при параллельных
+   запросах. Неповторяемые коды (`not_glb`, `size_mismatch`, `file_too_large`,
+   `limit_exceeded`) → 409 с причиной. Событие от старой попытки, пришедшее
+   после retry, consume'ится без применения (модель не в Processing) — оно не
+   перезапишет новую попытку.
+7. **`MODELS_FINALIZE_WITHOUT_PROCESSOR`** (default `false`) — TEMP-режим 6.1:
+   синхронный finalize как в 5.2 и полное отсутствие messaging (нужен стенду
+   интеграционных тестов Models). Удаляется в 6.3.
+8. **Фейковый процессор 6.1** кладёт в S3 копию оригинала
+   (`{owner}/{model}/processed/model.glb`) и сгенерированное PNG-превью
+   (`{owner}/{model}/preview/preview.png`, 256×256, только стандартная
+   библиотека) и публикует `ModelProcessed` со статистикой (vertex/face count,
+   bbox min/max). 6.2 заменяет fake реальным рендером — контракт события не
+   меняется.
