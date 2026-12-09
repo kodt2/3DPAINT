@@ -131,6 +131,23 @@ public sealed class ContractSchemaConformanceTests
         }
     }
 
+    [Fact]
+    public void Non_retryable_failure_codes_match_the_contract()
+    {
+        var path = Path.Combine(ContractsDirectory(), "failure-codes.json");
+        using var document = ReadJson(path);
+        var contractNonRetryable = document.RootElement.GetProperty("codes")
+            .EnumerateObject()
+            .Where(p => !p.Value.GetProperty("retryable").GetBoolean())
+            .Select(p => p.Name)
+            .OrderBy(n => n)
+            .ToArray();
+
+        Assert.Equal(
+            contractNonRetryable,
+            ThreePaint.Models.Services.ModelRetryService.NonRetryableCodes.OrderBy(n => n).ToArray());
+    }
+
     // ---------------------------------------------------------------------
 
     /// <summary>Walks up from the test binaries to the repository's contracts folder.</summary>

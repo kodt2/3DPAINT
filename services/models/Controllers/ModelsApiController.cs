@@ -362,6 +362,7 @@ namespace ThreePaint.Models.Controllers
                 model.created_at,
                 model.status.ToString(),
                 model.has_uv,
+                model.failure_code,
                 model.failure_reason,
                 ready ? await PresignAsync(model.preview_object_key, cancellationToken) : null,
                 ready ? await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken) : null));
@@ -439,6 +440,7 @@ namespace ThreePaint.Models.Controllers
                     model.created_at,
                     model.status.ToString(),
                     model.has_uv,
+                    model.failure_code,
                     model.failure_reason,
                     model.status == ModelStatus.Ready
                         ? await PresignAsync(model.preview_object_key, cancellationToken)

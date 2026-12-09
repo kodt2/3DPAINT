@@ -160,25 +160,26 @@ test.describe('processing pipeline (step 6.1)', () => {
     await expect(card.locator('img.library-preview')).toBeVisible();
   });
 
-  test('a rejected GLB lands in Failed with the reason and «Повторить» explains that it is final', async ({
+  test('a rejected GLB lands in Failed with the reason, hides «Повторить», and API retry is 409', async ({
     page,
   }) => {
     await registerViaUi(page, uniqueLogin('e2e_proc_fail'));
     await expect(page).toHaveURL(/\/spa\/library/);
 
-    await uploadExpectingFailed(page, 'proc-bad.glb', corruptGlb());
+    const { id } = await uploadExpectingFailed(page, 'proc-bad.glb', corruptGlb());
     await page.reload();
 
     const card = cardFor(page, 'proc-bad.glb');
     await expect(card.getByText('Ошибка обработки')).toBeVisible({ timeout: 30_000 });
     await expect(card.locator('.library-card-failure')).toBeVisible();
 
-    // The retry asks the server: a "not a GLB" failure is not retryable, so
-    // the API answers 409 and the card shows its reason instead of silently
-    // doing nothing (the button is not hidden — the server decides).
-    await card.getByRole('button', { name: 'Повторить' }).click();
-    await expect(card.getByRole('alert')).toBeVisible({ timeout: 15_000 });
-    await expect(card.getByText('Ошибка обработки')).toBeVisible();
+    // TD-47: for non-retryable failure codes (e.g. not_glb), the card hides
+    // «Повторить», while the server remains authoritative (409 on direct POST).
+    await expect(card.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
+    const retry = await page.request.post(`${baseUrl}/api/models/${id}/retry`, {
+      headers: await apiHeaders(page),
+    });
+    expect(retry.status()).toBe(409);
   });
 
   test('deleting a model while it is processing removes it for good', async ({ page }) => {

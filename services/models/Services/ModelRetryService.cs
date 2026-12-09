@@ -50,13 +50,17 @@ public sealed record RetryResult(
 /// </summary>
 public class ModelRetryService : IModelRetryService
 {
-    /// <summary>Failure codes a retry cannot fix — the upload itself is invalid.</summary>
-    private static readonly HashSet<string> NonRetryableCodes = new(StringComparer.Ordinal)
+    /// <summary>Failure codes a retry cannot fix — the upload/model itself is invalid.</summary>
+    public static readonly IReadOnlySet<string> NonRetryableCodes = new HashSet<string>(StringComparer.Ordinal)
     {
         "not_glb",
         "size_mismatch",
+        "corrupt",
+        "limits_exceeded",
         "file_too_large",
         "limit_exceeded",
+        "unsupported_extension",
+        "unsupported_compression",
     };
 
     private readonly AppDbContext _context;

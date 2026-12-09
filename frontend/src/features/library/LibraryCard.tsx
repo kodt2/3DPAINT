@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { deleteModel, retryModel, type Model } from '../../api/models';
 import { formatDate, formatSize } from '../../lib/format';
-import { modelStatusBadgeClass, modelStatusLabel } from './model-status';
+import { canRetryFailedModel, modelStatusBadgeClass, modelStatusLabel } from './model-status';
 
 /** How many skeleton cards the loading grid shows (one screenful at
  *  1280px with the 320px sidebar is ~4–6 cards; 6 covers 390px too). */
@@ -116,7 +116,7 @@ export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: Lib
         <Link className="library-open-3d" to={`/models/${model.id}`}>
           Открыть 3D
         </Link>
-        {model.status === 'Failed' && (
+        {model.status === 'Failed' && canRetryFailedModel(model.failureCode) && (
           <button type="button" onClick={handleRetry} disabled={retrying}>
             {retrying ? 'Повтор…' : 'Повторить'}
           </button>
