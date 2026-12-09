@@ -157,6 +157,15 @@ if (!ReadMessagingOptions(builder.Configuration).FinalizeWithoutProcessor)
                 $"amqp://{Uri.EscapeDataString(options.User)}:{Uri.EscapeDataString(options.Password)}"
                 + $"@{options.Host}:{options.Port}/{Uri.EscapeDataString(options.VirtualHost)}"));
 
+            // The Python queues read RAW JSON (ADR 0004 + ADR 0023): without
+            // this MassTransit wraps the message in its envelope
+            // (messageId/message/headers) and aio-pika cannot parse it as the
+            // contract event. The raw serializer uses System.Text.Json, whose
+            // [JsonPropertyName] on contracts/dotnet produces exactly the
+            // camelCase names of the schemas.
+            cfg.UseRawJsonSerializer();
+            cfg.UseRawJsonDeserializer();
+
             // Names and the exchange type are part of the contract (ADR 0023):
             // topic exchanges named after the event, one queue per service.
             cfg.Message<ModelUploaded>(m => m.SetEntityName(MessagingOptions.UploadedExchange));

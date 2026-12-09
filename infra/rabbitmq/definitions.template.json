@@ -28,16 +28,16 @@
     {
       "user": "models",
       "vhost": "3dpaint",
-      "configure": "^models\\.inbox\\.dlq$|^models\\.inbox(?:_error|_skipped)?$|^3dpaint\\.dlx$|^ModelUploaded$|^ModelProcessed$|^ModelProcessingFailed$",
-      "write": "^3dpaint\\.dlx$|^ModelUploaded$|^ModelProcessed$|^ModelProcessingFailed$",
-      "read": "^models\\.inbox\\.dlq$|^models\\.inbox(?:_error|_skipped)?$"
+      "configure": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
+      "write": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
+      "read": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$"
     },
     {
       "user": "processing",
       "vhost": "3dpaint",
-      "configure": "^processing\\.inbox\\.dlq$|^processing\\.inbox(?:_error|_skipped)?$|^3dpaint\\.dlx$|^ModelUploaded$|^ModelProcessed$|^ModelProcessingFailed$",
-      "write": "^3dpaint\\.dlx$|^ModelUploaded$|^ModelProcessed$|^ModelProcessingFailed$",
-      "read": "^processing\\.inbox\\.dlq$|^processing\\.inbox(?:_error|_skipped)?$"
+      "configure": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
+      "write": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
+      "read": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$"
     }
   ],
   "exchanges": [

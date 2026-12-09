@@ -9,6 +9,7 @@ event exchange with the event name as the routing key and are persistent.
 from __future__ import annotations
 
 import asyncio
+import uuid
 
 import aio_pika
 import structlog
@@ -29,11 +30,17 @@ class AioPikaPublisher:
 
     async def publish(self, exchange: str, body: str) -> None:
         target = await self._channel.get_exchange(exchange, ensure=False)
+        # MT-MessageType is how a MassTransit consumer routes a RAW JSON
+        # message to the right consumer type: without it the .NET side can
+        # only guess (ADR 0023 amendment 6.1). The value format is the one
+        # MassTransit itself emits (urn:message:<namespace>:<type>).
         await target.publish(
             aio_pika.Message(
                 body=body.encode("utf-8"),
                 content_type="application/json",
                 delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                message_id=str(uuid.uuid4()),
+                headers={"MT-MessageType": f"urn:message:ThreePaint.Contracts.Events:{exchange}"},
             ),
             routing_key=exchange,
         )
@@ -57,25 +64,28 @@ async def run(settings: Settings, is_ready=None) -> None:
             is_ready()
 
         async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
-            async with message.process(ignore_processed=True):
-                try:
-                    await worker.handle(message.body)
-                except InvalidEventError as exc:
-                    # Broken JSON / schema violation: it can never succeed, so
-                    # it goes to the DLQ without a retry loop (ADR 0023).
-                    log.warning(
-                        "invalid_event_rejected_to_dlq",
-                        error=str(exc),
-                        message_id=message.message_id,
-                    )
-                    await message.nack(requeue=False)
-                    return
-                except Exception:
-                    # The worker already published a *Failed event; the message
-                    # itself must not bounce forever either.
-                    log.exception("message_failed", message_id=message.message_id)
-                    await message.nack(requeue=False)
-                    return
+            # Manual ack/nack on purpose: aio-pika's message.process() context
+            # manager acks the message itself, so calling ack() inside it raises
+            # "Message already processed" and the broker redelivers the message
+            # (the processing would run twice).
+            try:
+                await worker.handle(message.body)
+            except InvalidEventError as exc:
+                # Broken JSON / schema violation: it can never succeed, so it
+                # goes to the DLQ without a retry loop (ADR 0023).
+                log.warning(
+                    "invalid_event_rejected_to_dlq",
+                    error=str(exc),
+                    message_id=message.message_id,
+                )
+                await message.nack(requeue=False)
+                return
+            except Exception:
+                # The worker already published a *Failed event; the message
+                # itself must not bounce forever either.
+                log.exception("message_failed", message_id=message.message_id)
+                await message.nack(requeue=False)
+                return
 
             await message.ack()
 
