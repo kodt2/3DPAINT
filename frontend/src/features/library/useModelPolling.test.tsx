@@ -62,9 +62,12 @@ describe('useModelPolling (step 6.1)', () => {
 
   it('does not poll for an undefined or empty list', () => {
     const refetch = vi.fn();
+    // The props are the model list itself here: with an object wrapper TS
+    // would infer Props from the `undefined` initial value and reject every
+    // later rerender.
     const { result, rerender } = renderHook(
-      ({ models }: { models: PollingModels | undefined }) => useModelPolling(models, refetch),
-      { initialProps: { models: undefined } },
+      (models: PollingModels | undefined) => useModelPolling(models, refetch),
+      { initialProps: undefined as PollingModels | undefined },
     );
 
     expect(result.current).toBe(false);
@@ -73,7 +76,7 @@ describe('useModelPolling (step 6.1)', () => {
     });
     expect(refetch).not.toHaveBeenCalled();
 
-    rerender({ models: [] });
+    rerender(modelsWithStatuses());
     expect(result.current).toBe(false);
     act(() => {
       vi.advanceTimersByTime(MODEL_POLL_INTERVAL_MS * 5);
