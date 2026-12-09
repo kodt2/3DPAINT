@@ -1,0 +1,44 @@
+"""Minimal health endpoints (AGENTS.md §5: a worker serves HTTP only for /health).
+
+A tiny stdlib HTTP server runs in a background thread; readiness becomes true
+once the broker connection and the consumer are in place.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class _Handler(BaseHTTPRequestHandler):
+    ready: Callable[[], bool]
+
+    def do_GET(self) -> None:
+        if self.path == "/health/live":
+            self._respond(200, {"status": "live"})
+        elif self.path == "/health/ready":
+            ready = self.ready()
+            self._respond(200 if ready else 503, {"status": "ready" if ready else "starting"})
+        else:
+            self._respond(404, {"status": "not found"})
+
+    def _respond(self, status: int, payload: dict[str, str]) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Silence the access log: structlog owns the process logs."""
+
+
+def start_health_server(port: int, is_ready: Callable[[], bool]) -> ThreadingHTTPServer:
+    """Start ``/health/live`` + ``/health/ready`` on a daemon thread."""
+    handler = type("_BoundHandler", (_Handler,), {"ready": staticmethod(is_ready)})
+    server = ThreadingHTTPServer(("0.0.0.0", port), handler)
+    threading.Thread(target=server.serve_forever, name="health", daemon=True).start()
+    return server

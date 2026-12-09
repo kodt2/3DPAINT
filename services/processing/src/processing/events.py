@@ -1,0 +1,115 @@
+"""Event contracts of the processing worker (contracts/events/*.schema.json).
+
+The pydantic models mirror the JSON Schemas (field names via camelCase
+aliases). The schemas are strict for PRODUCERS (`additionalProperties:
+false`); the consumer here tolerates unknown fields while still validating
+everything it knows (ADR 0023 amendment 6.1).
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+#: Version of the events this worker understands (ARCHITECTURE.md §7.1).
+SCHEMA_VERSION: int = 1
+
+#: Event name -> schema file name (the single source of truth is contracts/).
+EVENT_SCHEMAS: dict[str, str] = {
+    "ModelUploaded": "model-uploaded.schema.json",
+    "ModelProcessed": "model-processed.schema.json",
+    "ModelProcessingFailed": "model-processing-failed.schema.json",
+}
+
+
+class InvalidEventError(Exception):
+    """The message is not a usable event: broken JSON, a missing/mistyped
+    field or an unsupported schemaVersion. Such a message goes straight to the
+    dead-letter queue — never into a retry loop (ADR 0023).
+    """
+
+
+class EventBase(BaseModel):
+    """The four fields every event carries (ARCHITECTURE.md §7.1)."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    event_id: uuid.UUID = Field(alias="eventId")
+    correlation_id: uuid.UUID = Field(alias="correlationId")
+    occurred_at: datetime = Field(alias="occurredAt")
+    # Required by the contract (the schemas list it in `required`); the
+    # producers build it from SCHEMA_VERSION explicitly.
+    schema_version: int = Field(alias="schemaVersion", ge=1)
+
+    def to_json(self) -> str:
+        """The wire form: camelCase, no nulls (the exact schema names)."""
+        return self.model_dump_json(by_alias=True, exclude_none=True)
+
+
+class ModelUploaded(EventBase):
+    """``ModelUploaded``: the original file is in storage and needs processing."""
+
+    model_id: uuid.UUID = Field(alias="modelId")
+    owner_id: uuid.UUID = Field(alias="ownerId")
+    object_key: str = Field(alias="objectKey", min_length=1)
+    original_file_name: str = Field(alias="originalFileName", min_length=1)
+    size_bytes: int = Field(alias="sizeBytes", ge=0)
+    content_type: str = Field(alias="contentType", min_length=1)
+
+
+class BoundingBox(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    min: list[float]
+    max: list[float]
+
+
+class ModelProcessed(EventBase):
+    """``ModelProcessed``: the processed GLB and the preview are in storage."""
+
+    model_id: uuid.UUID = Field(alias="modelId")
+    glb_key: str = Field(alias="glbKey", min_length=1)
+    preview_key: str = Field(alias="previewKey", min_length=1)
+    vertex_count: int = Field(alias="vertexCount", ge=0)
+    face_count: int = Field(alias="faceCount", ge=0)
+    bounding_box: BoundingBox = Field(alias="boundingBox")
+
+
+class ModelProcessingFailed(EventBase):
+    """``ModelProcessingFailed``: the worker could not process the file."""
+
+    model_id: uuid.UUID = Field(alias="modelId")
+    code: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+
+def parse_uploaded_event(body: bytes) -> ModelUploaded:
+    """Parse a ``ModelUploaded`` message.
+
+    Raises:
+        InvalidEventError: broken JSON, a schema violation, or a
+            ``schemaVersion`` this worker does not understand.
+    """
+    payload = _decode(body)
+    try:
+        event = ModelUploaded.model_validate(payload)
+    except ValidationError as exc:
+        raise InvalidEventError(f"invalid ModelUploaded event: {exc}") from exc
+
+    if event.schema_version != SCHEMA_VERSION:
+        raise InvalidEventError(
+            f"unsupported schemaVersion {event.schema_version} (expected {SCHEMA_VERSION})"
+        )
+
+    return event
+
+
+def _decode(body: bytes) -> Any:
+    try:
+        return json.loads(body)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise InvalidEventError(f"message is not valid JSON: {exc}") from exc
