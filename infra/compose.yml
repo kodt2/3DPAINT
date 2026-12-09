@@ -233,6 +233,51 @@ services:
     networks:
       - app-network
 
+  # --- RabbitMQ (step 6.0, ADR 0023) ----------------------------------------
+  # Message broker for the Processing service (and later AI). Internal only:
+  # NO published port in the base file (prod profile); the dev override
+  # publishes only the management UI on loopback. AMQP 5672 is never
+  # published. The service accounts/permissions/vhost are imported from a
+  # definitions file rendered at startup (see rabbitmq-defs below) — the
+  # rendered file never enters the repository.
+
+  # One-shot: render infra/rabbitmq/definitions.template.json with the service
+  # passwords (from infra/.env, never committed) into the rabbitmq-defs
+  # volume BEFORE the broker starts. The script fails (non-zero) on an empty
+  # or disallowed-character password, which blocks the broker via the
+  # service_completed_successfully condition below.
+  rabbitmq-defs:
+    image: rabbitmq:3.13-management
+    restart: "no"
+    environment:
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_ADMIN_PASSWORD:?RABBITMQ_ADMIN_PASSWORD is required}
+      RABBITMQ_MODELS_PASSWORD: ${RABBITMQ_MODELS_PASSWORD:?RABBITMQ_MODELS_PASSWORD is required}
+      RABBITMQ_PROCESSING_PASSWORD: ${RABBITMQ_PROCESSING_PASSWORD:?RABBITMQ_PROCESSING_PASSWORD is required}
+    entrypoint: ["/bin/sh", "/defs/render-definitions.sh"]
+    volumes:
+      - ./rabbitmq:/defs:ro
+      - rabbitmq-defs:/defs-out
+    networks:
+      - app-network
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    restart: unless-stopped
+    depends_on:
+      rabbitmq-defs:
+        condition: service_completed_successfully
+    volumes:
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - rabbitmq-defs:/etc/rabbitmq/defs:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - app-network
+
   # --- Auth Service (step 4.1, ADR 0018) ----------------------------------
   # Standalone auth: its own PostgreSQL instance + user + database, one-shot
   # init / keygen / migrate containers (migrations never run inside the
@@ -375,3 +420,8 @@ volumes:
   # image or committed).
   auth-db-data:
   auth-keys:
+  # RabbitMQ (step 6.0, ADR 0023): the rendered definitions file (written by
+  # the rabbitmq-defs one-shot, imported by the broker via
+  # management.load_definitions). Never contains a repository path: the
+  # template stays in infra/rabbitmq/, only the rendered output lands here.
+  rabbitmq-defs:
