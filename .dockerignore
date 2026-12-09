@@ -1,0 +1,18 @@
+# Docker build context of the Models image is the repository root (the service
+# references the shared contracts project). Keep the context small: everything
+# below is either huge, generated or irrelevant for a build.
+**/.git
+**/node_modules
+**/bin
+**/obj
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+frontend/dist
+frontend/playwright-report
+frontend/test-results
+.tmp
+docs/screenshots
+**/*.log
+infra/.env
