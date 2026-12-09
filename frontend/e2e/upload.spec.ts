@@ -91,7 +91,12 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
 
     await pickFile(page, 'upload-ok.glb', Buffer.from(buildCubeGlb()));
 
-    await expect(page.getByText('Готово').first()).toBeVisible();
+    // The pipeline strip always renders a «Готово» STAGE label (3c.7b-3), so
+    // the settled ROW is asserted by its state class instead (step 6.2).
+    const doneRow = page
+      .getByRole('region', { name: 'Загрузка моделей' })
+      .locator('.upload-row-done', { hasText: 'upload-ok.glb' });
+    await expect(doneRow).toHaveCount(1, { timeout: 60_000 });
     // The panel invalidates the models query: the card appears without a reload.
     await expect(grid.getByRole('heading', { name: 'upload-ok.glb' })).toBeVisible();
     await expect(grid.getByRole('link', { name: 'Открыть 3D' })).toBeVisible();
@@ -116,14 +121,15 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
     await pickFile(page, 'two-b.glb', Buffer.from(buildCubeGlb()));
 
     // Both cards appear only after both models are finalized: by that time
-    // every queue row says «Готово».
-    await expect(grid.getByRole('heading', { name: 'two-a.glb' })).toBeVisible();
+    // both queue rows have settled (the «Готово» stage label is always
+    // rendered, so the row STATE class is the signal — step 6.2).
+    await expect(grid.getByRole('heading', { name: 'two-a.glb' })).toBeVisible({
+      timeout: 60_000,
+    });
     await expect(grid.getByRole('heading', { name: 'two-b.glb' })).toBeVisible();
-    // Scoped to the queue: the 3c.7b-2 cards also show a «Готово» badge,
-    // so a page-wide count would see 4.
-    expect(
-      await page.getByRole('region', { name: 'Загрузка моделей' }).getByText('Готово').count(),
-    ).toBe(2);
+    await expect(
+      page.getByRole('region', { name: 'Загрузка моделей' }).locator('.upload-row-done'),
+    ).toHaveCount(2);
   });
 
   test('rejects an oversized file locally and never creates a model', async ({ page }) => {

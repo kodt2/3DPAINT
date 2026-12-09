@@ -1,29 +1,29 @@
 import { expect, test, type Page } from '@playwright/test';
+import { buildDracoCubeGlb } from '../src/test/gltf-fixture';
 import {
   apiHeaders,
   baseUrl,
   corruptGlb,
   minimalGlb,
   pauseProcessingWorker,
+  presignedUpload,
   registerViaUi,
   setModelStatusDb,
   uniqueLogin,
   uploadExpectingFailed,
+  uploadExpectingProcessingFailure,
   uploadModel,
   waitForTerminalStatus,
 } from './helpers';
 
 /**
- * The asynchronous pipeline (step 6.1, ADR 0023): an uploaded model is queued
- * (ModelUploaded), the Processing worker produces the GLB + the preview and
- * answers with ModelProcessed, and the library shows the result.
- *
- * The stand runs the REAL worker (PROCESSING_FAKE=true renders a PNG preview
- * without a 3D engine), so these tests cover the whole chain: SPA -> Models ->
- * RabbitMQ -> Processing -> S3 -> Models -> SPA. Nothing here is mocked; the
- * worker is only paused/started through docker to prove the recovery path.
+ * The asynchronous pipeline (step 6.1/6.2, ADR 0023, ADR 0024): an uploaded
+ * model is queued (ModelUploaded), the real Processing worker validates the GLB
+ * in an isolated child process, renders a 512x512 WebP preview in headless
+ * Chromium + Three.js (SwiftShader), uploads model.glb + preview.webp, and
+ * answers with ModelProcessed.
  */
-test.describe('processing pipeline (step 6.1)', () => {
+test.describe('processing pipeline (step 6.1/6.2)', () => {
   // Serial: two tests in this file stop/start the shared stand's `processing`
   // container (`docker compose stop/start processing`), which creates/removes a
   // bridge endpoint and triggers `net::ERR_NETWORK_CHANGED` in concurrent browser
@@ -64,7 +64,9 @@ test.describe('processing pipeline (step 6.1)', () => {
     return created.id;
   }
 
-  test('upload -> Обработка -> Готово, and the card shows the real preview', async ({ page }) => {
+  test('upload -> Обработка -> Готово, and the card shows the real WebP preview (non-blank)', async ({
+    page,
+  }) => {
     await registerViaUi(page, uniqueLogin('e2e_proc_ok'));
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -72,14 +74,98 @@ test.describe('processing pipeline (step 6.1)', () => {
     await page.reload();
 
     // The worker finished (the helper waits for the terminal status); the
-    // card renders the processed preview, not the legacy placeholder.
+    // card renders the processed WebP preview, not the legacy placeholder.
     const card = cardFor(page, 'proc-ok.glb');
     await expect(card.getByText('Готово')).toBeVisible({ timeout: 30_000 });
     const preview = card.locator('img.library-preview');
     await expect(preview).toBeVisible();
     const src = await preview.getAttribute('src');
-    expect(src).toContain(`/${id}/preview/preview.png`);
+    expect(src).toContain(`/${id}/preview/preview.webp`);
     await expect(card.locator('.library-preview-fallback')).toHaveCount(0);
+
+    // The preview is a REAL rendered image, not the placeholder SVG: fetch it
+    // with CORS (the S3 policy allows the page origin) and verify the WebP
+    // container, its 512x512 dimensions and a non-trivial payload. The pixels
+    // themselves are asserted in the Processing test suite (Pillow), where the
+    // canvas is not subject to browser cross-origin/decoding quirks.
+    const previewStats = await page.evaluate(async (url: string) => {
+      const res = await fetch(url, { mode: 'cors' });
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const ascii = (offset: number, length: number) =>
+        String.fromCharCode(...buf.slice(offset, offset + length));
+      let width = 0;
+      let height = 0;
+      const chunk = ascii(12, 4);
+      if (chunk === 'VP8X') {
+        width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+        height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+      } else if (chunk === 'VP8 ') {
+        width = (buf[26] | (buf[27] << 8)) & 0x3fff;
+        height = (buf[28] | (buf[29] << 8)) & 0x3fff;
+      } else if (chunk === 'VP8L') {
+        const bits = buf[21] | (buf[22] << 8) | (buf[23] << 16) | (buf[24] << 24);
+        width = (bits & 0x3fff) + 1;
+        height = ((bits >> 14) & 0x3fff) + 1;
+      }
+      return {
+        riff: ascii(0, 4),
+        format: ascii(8, 4),
+        chunk,
+        width,
+        height,
+        bytes: buf.length,
+      };
+    }, src!);
+    expect(previewStats.riff).toBe('RIFF');
+    expect(previewStats.format).toBe('WEBP');
+    expect(previewStats.bytes).toBeGreaterThan(1000);
+    expect(previewStats.width).toBe(512);
+    expect(previewStats.height).toBe(512);
+
+  });
+
+  test('Draco-compressed GLB is decoded and processed into Ready with a WebP preview', async ({
+    page,
+  }) => {
+    await registerViaUi(page, uniqueLogin('e2e_proc_draco'));
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    const { id } = await presignedUpload(page, 'proc-draco.glb', await buildDracoCubeGlb());
+    await page.reload();
+
+    const card = cardFor(page, 'proc-draco.glb');
+    await expect(card.getByText('Готово')).toBeVisible({ timeout: 30_000 });
+    const src = await card.locator('img.library-preview').getAttribute('src');
+    expect(src).toContain(`/${id}/preview/preview.webp`);
+  });
+
+  test('a corrupt JSON GLB fails asynchronously in Processing with code corrupt and reason', async ({
+    page,
+  }) => {
+    await registerViaUi(page, uniqueLogin('e2e_proc_corrupt_async'));
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    // Passes the 12-byte GLB header check in Models complete(), then fails in
+    // the Processing worker because the JSON chunk is invalid.
+    const badJson = Buffer.concat([
+      Buffer.from('glTF'),
+      Buffer.from([2, 0, 0, 0]),
+      (() => {
+        const b = Buffer.alloc(8);
+        b.writeUInt32LE(36, 0);
+        b.writeUInt32LE(0x4e4f534a, 4);
+        return b;
+      })(),
+      Buffer.from('{"asset":{"version":"2.0"},"meshes":[broken!!'),
+    ]);
+    const failed = await uploadExpectingProcessingFailure(page, 'async-corrupt.glb', badJson);
+    expect(failed.status).toBe('Failed');
+
+    await page.reload();
+    const card = cardFor(page, 'async-corrupt.glb');
+    await expect(card.getByText('Ошибка обработки')).toBeVisible({ timeout: 30_000 });
+    await expect(card.locator('.library-card-failure')).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
   });
 
   test('the queue row walks «Обработка» while the model is Processing', async ({ page }) => {

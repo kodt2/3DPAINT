@@ -172,7 +172,9 @@ test('deleting a model from the library removes the record and the S3 objects', 
 });
 
 test('the library is paginated (page/pageSize) and walks pages', async ({ page }) => {
-  test.setTimeout(180_000);
+  // 21 real uploads: the worker renders them one at a time behind the rest of
+  // the parallel suite (step 6.2), so this test needs a generous budget.
+  test.setTimeout(420_000);
 
   const login = uniqueLogin('e2e_page');
   await registerViaUi(page, login);

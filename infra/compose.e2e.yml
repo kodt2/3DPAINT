@@ -10,3 +10,22 @@ services:
   models:
     ports:
       - "${E2E_MODELS_PORT:-18081}:8080"
+
+  processing:
+    # The stand renders ~60 models with one serial worker while the whole
+    # Playwright suite runs beside it: give it most of the host CPU (the
+    # production limit stays 4 in infra/compose.yml).
+    cpus: "8.0"
+    # The stand runs the whole suite beside the renderer: a bigger tmpfs for the
+    # Chromium profiles and a higher pid ceiling avoid spurious startup crashes.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1g
+      - /dev/shm:rw,noexec,nosuid,nodev,size=1g
+    pids_limit: 1024
+    environment:
+      # Step 6.2: the real renderer (Chromium + SwiftShader) is CPU-bound and
+      # the stand runs the whole e2e suite beside it, so the throwaway stand
+      # gets a generous task/deadline budget. Production values stay in
+      # infra/compose.yml (120 s task, 300 s run) and are NOT relaxed here.
+      - PROCESSING_TIMEOUT_SECONDS=900
+      - PROCESSING_TASK_TIMEOUT_SECONDS=240

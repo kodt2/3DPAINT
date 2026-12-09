@@ -129,7 +129,7 @@ COMPOSE_E2E_HTTPS := \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models e2e e2e-short e2e-https screenshots up-https down-https check-prod
+.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -171,6 +171,9 @@ test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, A
 	$(COMPOSE_MODELS_TEST) up --abort-on-container-exit --exit-code-from models-test || status=$$?; \
 	$(MODELS_TEST_DOWN); \
 	exit $$status
+
+test-processing: ## Run the Python Processing service lint + pytest suite
+	cd services/processing && uv sync --frozen && uv run ruff check . && uv run pytest -q
 
 test-auth: ## Run the Auth service integration tests (throwaway Postgres stand, ADR 0018)
 	-@$(AUTH_TEST_DOWN) >/dev/null 2>&1

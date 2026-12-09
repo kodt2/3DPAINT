@@ -13,6 +13,7 @@ import {
   trackRequests,
   uniqueLogin,
   uploadGlbBuffer,
+  uploadExpectingProcessingFailure,
   waitForDrawn,
 } from './helpers';
 
@@ -150,26 +151,28 @@ function buildUnsupportedExtensionGlb(extension: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-test('an unsupported required extension is rejected and named', async ({ page }) => {
+test('an unsupported required extension is rejected by the pipeline and named', async ({ page }) => {
+  // Step 6.2: the REAL Processing worker validates glTF extensions, so a file
+  // that requires an unknown one never reaches the viewer: the model is Failed
+  // with the extension named in the reason (same rule the viewer enforced in
+  // 3c.5, now applied before anything is rendered).
   const login = uniqueLogin('e2e_unsup');
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);
-  const model = await uploadGlbBuffer(
+  const failed = await uploadExpectingProcessingFailure(
     page,
     'unsupported.glb',
     buildUnsupportedExtensionGlb('FOO_not_supported'),
   );
 
-  const requests = trackRequests(page);
-  await openViewer(page, model.id);
-  await expect(
-    page
-      .getByRole('alert')
-      .getByText('Файл использует glTF-расширение, которое вьюер не поддерживает: FOO_not_supported.'),
-  ).toBeVisible();
-  // No canvas for a rejected file.
-  await expect(page.locator('.viewer-canvas-wrap canvas')).toHaveCount(0);
+  expect(failed.status).toBe('Failed');
+  expect(failed.code).toBe('unsupported_extension');
+  expect(failed.reason).toContain('FOO_not_supported');
 
-  // No decoder was even attempted for an unsupported extension.
-  expect(requests.filter((url) => url.includes('/assets/decoders/'))).toEqual([]);
+  await page.reload();
+  const card = page.locator('li.library-card', { hasText: 'unsupported.glb' });
+  await expect(card.getByText('Ошибка обработки')).toBeVisible();
+  await expect(card.locator('.library-card-failure')).toContainText('FOO_not_supported');
+  // A non-retryable code: no «Повторить» on the card (TD-47).
+  await expect(card.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
 });
