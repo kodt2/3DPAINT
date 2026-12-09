@@ -24,7 +24,11 @@ import {
  * worker is only paused/started through docker to prove the recovery path.
  */
 test.describe('processing pipeline (step 6.1)', () => {
-  test.describe.configure({ timeout: 180_000 });
+  // Serial: two tests in this file stop/start the shared stand's `processing`
+  // container (`docker compose stop/start processing`), which creates/removes a
+  // bridge endpoint and triggers `net::ERR_NETWORK_CHANGED` in concurrent browser
+  // contexts if run in parallel with other tests in this file or across workers.
+  test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
   const grid = (page: Page) => page.locator('ul.library-grid');
   const cardFor = (page: Page, name: string) =>

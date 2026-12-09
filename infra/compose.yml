@@ -479,6 +479,10 @@ networks:
     ipam:
       config:
         - subnet: ${APP_NETWORK_SUBNET:-172.28.0.0/16}
+          # Automatic dynamic allocation stays in .0.0/24 (.2..254 except .250? No: .0.0/25 = .2..126)
+          # so any pinned static IP (.250 for Caddy, etc.) in .128..254 can NEVER collide with
+          # Docker's dynamic allocator regardless of container startup order or stack size.
+          ip_range: ${APP_NETWORK_IP_RANGE:-172.28.0.0/25}
 
 volumes:
   pgdata:

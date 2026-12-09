@@ -238,7 +238,7 @@ export function pauseProcessingWorker(paused: boolean): void {
   const httpsFiles = https ? ' -f infra/compose.https.yml --profile https' : '';
   execSync(
     `docker compose -p ${project} -f infra/compose.yml -f infra/compose.override.yml ` +
-      `-f infra/compose.e2e.yml${httpsFiles} ${paused ? 'stop' : 'start'} processing`,
+      `-f infra/compose.e2e.yml${httpsFiles} ${paused ? 'pause' : 'unpause'} processing`,
     { cwd: repoRoot, stdio: 'pipe' },
   );
 }
