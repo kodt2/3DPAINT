@@ -385,3 +385,71 @@ register 1280×800 — max Δ20 (dx=1, нижняя половина карто�
 B (+59 B raw, +12 B gzip — элемент `.auth-lamps`), ViewerPage без
 изменений — в пределах бюджета ≤ 15 kB. Flip, `inert`, reduced motion, axe, контрасты, страж
 viewport — не изменены.
+
+## Поправка (3c.7b-3, 2026-12-09)
+
+Экран загрузки библиотеки перестал быть встроенной секцией: очередь
+переехала на уровень страницы, а панель стала drawer'ом.
+
+- **Очередь живёт на странице, не в панели**: `UploadProvider`
+  (`features/upload/upload-context.tsx`) владеет `UploadQueue`,
+  запросом `GET /api/config` и публикацией hidden-model-ids; закрытие
+  drawer'а (Esc, backdrop, кнопка) больше не уничтожает очередь —
+  идущая загрузка продолжается, а счётчик активных виден бейджем у
+  триггера «Загрузить» (sidebar на desktop, кнопка в мобильной шапке
+  ≤768px). Бейдж вынесен **наружу** кнопки: видимый счётчик внутри
+  кнопки с `aria-label` — это `label-content-name-mismatch` (axe
+  serious).
+- **Drawer**: desktop — колонка 420px справа, ≤768px — bottom-sheet
+  (`max-height: 88dvh`, скруглён сверху), `role=dialog aria-modal`,
+  focus-trap, возврат фокуса на триггер, `inert` на контенте;
+  `position: absolute` внутри `.app-shell`. Входная анимация — только
+  `transform/opacity`; `.app-shell` получил `overflow: clip`, иначе
+  промежуточные кадры анимации давали документу скролл-оверфлоу
+  (+296 px в момент замера — нашёл `viewport-overflow.spec.ts`).
+- **Drop-zone + глобальный drag**: drop-zone в панели (кнопка «Выбрать
+  файл» → скрытый focusable `input`, `accept` из `/api/config`), плюс
+  window-level оверлей, который появляется только при наличии `Files` в
+  `dataTransfer.types` и по сбросу открывает drawer и ставит файлы в
+  очередь; счётчик dragenter/dragleave гасит мигание на вложенных
+  элементах.
+- **Pipeline**: стадии «Подготовка» → «Загрузка NN%» → «Проверка» →
+  «Готово» (`upload-stages.ts`, `PIPELINE_STAGES`); «Обработка» Фзы 6
+  вставляется в этот же список, ничего не рисуя заранее. Ошибка
+  помечает стадию, на которой строка умерла (провайдер хранит
+  `stageById`). Строка: имя с обрезкой + `title`, размер,
+  `role=progressbar` (`aria-valuenow`/`aria-valuetext`), «Отменить»/
+  «Повторить», ссылка «Открыть» на вьюер; заливка прогресса —
+  `transform: scaleX` (без layout); один throttled `role="status"`
+  (≤1 объявление/с), список — не `aria-live`.
+- **Контраст**: у отменённой строки больше нет `opacity: 0.7` (она
+  опускала AA у текста) — приглушено только имя; у имени строки явный
+  `color: var(--text)`. Blur-бюджет прежний: sidebar + панель = 2
+  статичных слоя, сам drawer без `backdrop-filter`.
+- **Мёртвый CSS**: правила `.upload-item*`/`.upload-progress*` из
+  глобального `index.css` удалены (классы не рендерятся с 3c.7b-3;
+  заменены `.upload-row*`/`.upload-progressbar*` в `upload-panel.css`).
+- **Guard'ы**: `e2e/upload-drawer.spec.ts` (открытие/закрытие/Esc/
+  backdrop/focus-trap/возврат фокуса, закрытие во время загрузки,
+  глобальный DnD, клавиатурный выбор файла, мобильный bottom-sheet),
+  `viewport-overflow.spec.ts` (+ открытый drawer, мобильная панель,
+  drag-оверлей), axe на панели (пустая / все стадии / ошибка),
+  Tab-порядок и тач-мишени. Ошибка ссылки на вьюер (лишний префикс
+  `/spa/spa/models/...`) найдена пробой при отладке — исправлена.
+- **Кадры**: `3c7b3-drawer-empty-desktop`, `3c7b3-drawer-queue-{desktop,mobile}`,
+  `3c7b3-drag-overlay-desktop`; архивные «до» — `3c7b3-before-panel-desktop`,
+  `3c7b3-before-library-{desktop,mobile}` (из git, встроенная панель);
+  `3c6-*`/`3c7b2-*` перегенерированы; `compare.html` — раздел 15.
+- **TD-42 (закрыт)**: логины в screenshot-спеке фиксированы
+  (`shot-login`, `shot-library`, …), кадры пишутся с `caret: 'hide'`.
+  Остаточный шум растеризации измерен и вынесен в TD-43: одна и та же
+  сборка/стенд даёт `changed(>7) ≈ 1.1–1.4k px`, `avgD ≤ 0.11`
+  (mid-flip кадр — 11.5k px, `avgD 0.92`); содержание и layout не
+  меняются.
+- **Бандл** к базе 3c.7b-2b (замер по собранным артефактам, gzip -9):
+  CSS 29,517 → 34,295 B (+660 B gzip), index JS 338,896 → 345,795 B
+  (+1,734 B gzip), ViewerPage без изменений — +2.3 kB gzip суммарно,
+  в пределах бюджета ≤ 15 kB.
+- Не изменены: flip-экран входа, `inert`-логика, reduced motion,
+  контрастные/axe-инварианты, поведение presigned-флоу, тексты ошибок,
+  квоты и лимиты.

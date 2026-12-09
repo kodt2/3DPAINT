@@ -5,6 +5,46 @@
 
 ---
 
+## Отчёт: Шаг 3c.7b-3 — P6: загрузка в drawer'е, очередь на странице, pipeline стадий (2026-12-09)
+
+**Ветка:** `step/3c7b3-upload-drawer` (от `main` tip `490682f`), 10 коммитов, не слита.
+
+### Что сделано
+- **Инфраструктура проверок**: `make verify` / `make verify-full` (`scripts/verify.sh`) — frontend lint/`tsc -b`/vitest/build/gen:api + `make test` (в full — плюс test-auth/e2e/e2e-https/check-prod), компактный stdout (только упавшие блоки + PASS/FAIL), полные логи в `.tmp/`, проверка чистоты дерева (обход — `VERIFY_ALLOW_DIRTY=1`). Тип-чек в раннере — `tsc -b`: `tsc --noEmit` в этом проекте молча ничего не проверяет (нашлось при ревью, исправлено отдельным коммитом).
+- **Очередь на уровне страницы**: `UploadProvider` + `useUpload` (`features/upload/upload-context.tsx`) владеют `UploadQueue`, `GET /api/config`, публикацией hidden-model-ids и картой `stageById`; `UploadPanel` стал чистым видом (своей очереди больше нет). `UploadQueue.getModelId` — публичный доступ к id модели (живой/финальный), чтобы строка «Готово» ссылалась на вьюер.
+- **Drawer** (`UploadDrawer.tsx`): desktop — колонка 420px справа, ≤768px — bottom-sheet (`max-height:88dvh`); `role=dialog aria-modal`, Esc/backdrop/кнопка, focus-trap, возврат фокуса на триггер, `inert` на контенте; входная анимация — transform/opacity + reduced-motion.
+- **Триггеры**: пункт «Загрузить» в сайдбаре (сначала закрывает мобильное меню) и кнопка в мобильной шапке; счётчик активных — бейдж рядом с кнопкой (вне кнопки) + `aria-label`.
+- **Drop-zone + глобальный DnD**: drop-zone (кнопка «Выбрать файл» → скрытый focusable `input`, `accept` из конфига); window-level оверлей только при `Files` в `dataTransfer.types`, счётчик dragenter/dragleave, сброс → открыть drawer + очередь.
+- **Pipeline**: `upload-stages.ts` (`PIPELINE_STAGES`, `currentStageId`, `stagesView(status, reached)`) + `UploadPipeline`/`UploadQueueItem`; стадии Подготовка → Загрузка NN% → Проверка → Готово («Обработка» Фазы 6 вставляется тем же списком); ошибка помечает стадию; `role=progressbar` с `aria-valuenow`/`aria-valuetext`; один throttled `role=status` (≤1/с), список — не `aria-live`; заливка — `transform: scaleX`.
+- **Найдено гвардами и исправлено**: `.app-shell { overflow: clip }` (кадры входной анимации drawer'а давали документу оверфлоу +296px — ловил `viewport-overflow.spec.ts`); `opacity:0.7` у отменённой строки ронял AA-контраст → приглушено только имя (axe); бейдж-счётчик внутри подписанной кнопки — axe serious `label-content-name-mismatch` → бейдж вынесен наружу; ссылка на вьюер давала `/spa/spa/models/...` (лишний префикс при `basename=/spa`) → `/models/:id`; удалён мёртвый CSS `.upload-item*`/`.upload-progress*` из `index.css` (нашёл субагент).
+- **Тесты**: unit — `upload-stages.test.ts` (7), `UploadPipeline.test.tsx` (4), `UploadPanel.test.tsx` переписан под контекст (8) — итого vitest **169 / 17 файлов**; e2e — новый `upload-drawer.spec.ts` (6 тестов), `upload.spec.ts` переписан под drawer (8), `viewport-overflow.spec.ts` +drawer/+мобильная панель/+drag-оверлей, axe (пустая панель / очередь во всех стадиях / ошибка), Tab-порядок и тач-мишени обновлены.
+- **Кадры**: `3c7b3-drawer-empty-desktop.png`, `3c7b3-drawer-queue-desktop.png`, `3c7b3-drawer-queue-mobile.png`, `3c7b3-drag-overlay-desktop.png` (только `make screenshots`); «до» из git: `3c7b3-before-panel-desktop.png`, `3c7b3-before-library-{desktop,mobile}.png`; `3c6-*`/`3c7b2-*` перегенерированы. `compare.html` — раздел 15.
+- **TD-42 закрыт**: логины screenshot-спека фиксированы (`shot-login`, `shot-library`, `shot-404`, `shot-mobile`, `shot-failed`, `shot-loading`, `shot-webgl`, `shot-7b2`, `shot-progress`, `shot-7b3`), кадры снимаются с `caret: 'hide'`. **TD-43** — измеренный остаточный шум растеризации: два прогона подряд на одной сборке/стенде дают `changed(>7) ≈1.1–1.4k px`, `avgD ≤0.11`; mid-flip кадр — 11.5k px, `avgD 0.92`; содержание и layout не меняются.
+- **Документы**: ADR 0022 «Поправка 3c.7b-3», `PORT_PLAN.md` (P6 → выполнен; P7 → отложен до после Фазы 6), README (drawer/pipeline/`make verify`), `CURRENT_STATE.md` §2c, `TECH_DEBT.md` (TD-42/43, ссылка TD-40), локальный `IMPLEMENTATION_PLAN.md` (NEXT: слияние 3c.7b-3).
+
+### Что проверено (команды → результат)
+`make verify-full` (2026-12-09) → **PASS**: lint 0; `tsc -b` ✓; vitest **169 passed (17 файлов)**; `npm run build` ✓ (index JS 345.80 kB / gzip 107.98 kB; CSS 34.30 / 7.59 kB; ViewerPage без изменений); `gen:api:check` ✓; `make test` — Models 81 + Gateway 111 (0 failed); `make test-auth` — 32; `make e2e` — **99 passed / 3 skipped**; `make e2e-https` — **101 passed / 1 skipped**; `make check-prod` — PASS; `make screenshots` — 12 passed / 1 skipped. Skipped: 2 https-only теста `https-viewer.spec.ts` на http-стенде + 1 кадр `3c7b2a` в неклассическом проекте (в https-прогоне — только он). Бандл к базе 3c.7b-2b (gzip -9, по собранным артефактам): CSS 29,517 → 34,295 B (+660 B gzip), index JS 338,896 → 345,795 B (+1,734 B gzip), ViewerPage 1,012,108 B без изменений — **+2.3 kB gzip**, бюджет ≤15 kB соблюдён.
+
+### Что не сделано
+- Слияние в `main` и пуш — за человеком.
+- 3c.7b-4 (P7: 3D-сцена вьюера + адаптивный менеджер качества + `auth-object.glb`) — **отложен до после Фазы 6**.
+- Стадия «Обработка» в pipeline не показывается (задел готов: `PIPELINE_STAGES` расширяется одним элементом) — ждёт Фазу 6.
+- Остальные экраны из инвентаря Фазы 3 — не начаты.
+
+### Риски и наблюдения
+- Остаточный шум кадров (TD-43): байтовой идентичности между прогонами нет — кадры сравнивать с допуском (`d>7` + `avgD`), а не `cmp`.
+- Локальный Qwen-субагент не укладывается в лимит 30 мин на больших задачах реализации: из трёх запусков один (read-only поиск висячих ссылок) успешно нашёл мёртвый CSS и устаревший README, два (реализация drawer и интеграции) упёрлись в таймаут (успели записать файлы) — их работу довёл основной агент (правило §11.7). Вывод для планирования: широкие задачи субагентам не давать, только узкие.
+- Нагрузка на стенд выросла: полный `make e2e` — 99 тестов (~1 мин самих тестов, доминирует сборка стенда).
+
+### Решения, ждущие подтверждения
+- Слияние `step/3c7b3-upload-drawer` в `main`.
+- Визуальное подтверждение кадров `3c7b3-*` и раздела `#s-7b3` в `compare.html`.
+- Приемлемость остаточного шума кадров (TD-43) либо отдельная задача на байтовую стабильность.
+- Расход запросов основной модели на шаг: ≈35 ходов (разведка/план ≈10, контракт+Makefile ≈4, запуск/интеграция субагентов ≈4, e2e-итерации ≈9, документы/коммиты ≈8).
+- **Субагенты**: 3 запуска — 1 успешный (read-only поиск висячих ссылок), 2 таймаута (реализация drawer и интеграции); их работу довёл основной агент по §11.7.
+
+---
+
 ## Отчёт: Шаг 3.0 — Публичный S3 (закрытие TD-3) (2026-11-22)
 
 **Ветка:** `step/3.0-public-s3` (из `main`).
