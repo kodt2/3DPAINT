@@ -22,6 +22,7 @@ public static class ModelStatusMachine
         (ModelStatus.Processing, ModelStatus.Ready),    // ModelProcessed
         (ModelStatus.Processing, ModelStatus.Failed),   // ModelProcessingFailed
         (ModelStatus.Failed, ModelStatus.Uploaded),     // retry
+        (ModelStatus.Processing, ModelStatus.Uploaded), // retry of a stuck Processing (6.1, ADR 0023)
     ];
 
     public static bool IsAllowed(ModelStatus from, ModelStatus to) =>

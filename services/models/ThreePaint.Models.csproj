@@ -20,10 +20,20 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <!-- Messaging (Phase 6, ADR 0004 + ADR 0023). Apache-2.0 line on purpose:
+         MassTransit 9.x moved to a commercial license (massient.com/license). -->
+    <PackageReference Include="MassTransit" Version="8.5.12" />
+    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.12" />
+    <PackageReference Include="MassTransit.EntityFrameworkCore" Version="8.5.12" />
     <PackageReference Include="Minio" Version="7.0.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="7.2.0" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The shared event contracts (AGENTS.md §3, ARCHITECTURE.md §7.1): the
+         only cross-service project reference allowed. -->
+    <ProjectReference Include="../../contracts/dotnet/ThreePaint.Contracts.csproj" />
   </ItemGroup>
 <ItemGroup>
   <None Update="appsettings.json">

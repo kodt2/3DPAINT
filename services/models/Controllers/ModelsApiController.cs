@@ -34,6 +34,7 @@ namespace ThreePaint.Models.Controllers
 
         private readonly IFileStorageService _fileStorage;
         private readonly IUploadCompletionService _completion;
+        private readonly IModelRetryService _retry;
         private readonly AppDbContext _context;
         private readonly UploadOptions _uploadOptions;
         private readonly PresignedUploadOptions _presignedOptions;
@@ -42,6 +43,7 @@ namespace ThreePaint.Models.Controllers
         public ModelsApiController(
             IFileStorageService fileStorage,
             IUploadCompletionService completion,
+            IModelRetryService retry,
             AppDbContext context,
             IOptions<UploadOptions> uploadOptions,
             IOptions<PresignedUploadOptions> presignedOptions,
@@ -49,6 +51,7 @@ namespace ThreePaint.Models.Controllers
         {
             _fileStorage = fileStorage;
             _completion = completion;
+            _retry = retry;
             _context = context;
             _uploadOptions = uploadOptions.Value;
             _presignedOptions = presignedOptions.Value;
@@ -208,6 +211,62 @@ namespace ThreePaint.Models.Controllers
                     };
                     unprocessable.Extensions["failureCode"] = result.FailureCode;
                     return UnprocessableEntity(unprocessable);
+                }
+                default:
+                    return Problem(
+                        statusCode: StatusCodes.Status500InternalServerError,
+                        title: "Internal Server Error",
+                        detail: result.Detail ?? "Internal server error.");
+            }
+        }
+
+        /// <summary>
+        /// POST /api/models/{id}/retry — retries a Failed model or a Processing
+        /// one stuck longer than PROCESSING_STUCK_TIMEOUT_SECONDS (step 6.1,
+        /// ADR 0023). 200 with the new status when the retry was accepted,
+        /// 409 with <c>failureCode</c> when the state does not allow it
+        /// (including failures a retry cannot fix: not a GLB, size mismatch,
+        /// over the limits), 404 for a foreign/missing id.
+        /// </summary>
+        [HttpPost("{id:guid}/retry")]
+        [ProducesResponseType(typeof(CompleteModelResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+        public async Task<IActionResult> RetryModel(Guid id, CancellationToken cancellationToken)
+        {
+            var owner = CurrentOwner.Resolve(User);
+            if (owner is null)
+            {
+                return Unauthorized();
+            }
+
+            var result = await _retry.RetryAsync(id, owner, cancellationToken);
+
+            switch (result.Outcome)
+            {
+                case RetryOutcome.Accepted:
+                    return Ok(new CompleteModelResponse(id, result.Status!));
+                case RetryOutcome.NotFound:
+                    return Problem(
+                        statusCode: StatusCodes.Status404NotFound,
+                        title: "Not Found",
+                        detail: "Model not found.");
+                case RetryOutcome.Conflict:
+                {
+                    var conflict = new ProblemDetails
+                    {
+                        Status = StatusCodes.Status409Conflict,
+                        Title = "Conflict",
+                        Detail = result.Detail,
+                        Instance = $"/api/models/{id}"
+                    };
+                    if (result.FailureCode is not null)
+                    {
+                        conflict.Extensions["failureCode"] = result.FailureCode;
+                    }
+
+                    return Conflict(conflict);
                 }
                 default:
                     return Problem(

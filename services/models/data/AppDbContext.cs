@@ -1,4 +1,5 @@
 using ThreePaint.Models.Entities;
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 
 public class AppDbContext : DbContext
@@ -48,7 +49,6 @@ public class AppDbContext : DbContext
 
             // Background jobs scan by status (Pending cleanup, dispatching).
             entity.HasIndex(f => f.status);
-
             // No FK to any users table: owner_id is a string owner id —
             // the Auth service's sub (lower-case GUID). Legacy rows kept
             // their numeric string owners (orphaned since 4.3b). Auth users
@@ -56,10 +56,33 @@ public class AppDbContext : DbContext
             // tables were dropped in step 4.3c.2 (migration
             // DropUsersAndPersons, ADR 0018 §16).
         });
+
+        modelBuilder.Entity<ProcessedEvent>(entity =>
+        {
+            // eventId is the primary key: a duplicate delivery violates it and
+            // the consumer turns into a no-op (see the entities' docs).
+            entity.HasKey(f => f.event_id);
+            entity.Property(f => f.event_id).HasMaxLength(64);
+            entity.Property(f => f.processed_at).IsRequired();
+        });
+
+        // MassTransit EF Outbox (ADR 0023 §Outbox): OutboxMessage/OutboxState
+        // carry the events Models publishes in the same transaction as its own
+        // writes, InboxState is the bus-level delivery bookkeeping of the
+        // outbox dispatcher.
+        modelBuilder.AddInboxStateEntity();
+        modelBuilder.AddOutboxMessageEntity();
+        modelBuilder.AddOutboxStateEntity();
     }
 
     // The table was adapted in place from the legacy UserFiles in step 5.1
     // (migration ModelsTargetEntity, ADR 0020): same rows, target schema
     // of ARCHITECTURE.md §4.2.
     public DbSet<Model> Models => Set<Model>();
+
+    /// <summary>
+    /// Consumer idempotency markers (step 6.1, ADR 0023): written in the same
+    /// transaction as the status change they accompany.
+    /// </summary>
+    public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
 }

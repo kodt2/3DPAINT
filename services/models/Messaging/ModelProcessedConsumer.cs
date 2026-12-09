@@ -1,0 +1,104 @@
+using System.Text.Json;
+using MassTransit;
+using Microsoft.EntityFrameworkCore;
+using ThreePaint.Contracts.Events;
+using ThreePaint.Models.Domain;
+using ThreePaint.Models.Services;
+
+namespace ThreePaint.Models.Messaging;
+
+/// <summary>
+/// Consumes <c>ModelProcessed</c> (the Processing worker finished): fills the
+/// geometry metadata and moves the model Processing → Ready.
+///
+/// Guarantees (step 6.1, ADR 0023):
+/// * idempotent — the <c>eventId</c> marker and the model update commit in ONE
+///   transaction, so a redelivered event is a no-op and a crash between them
+///   applies neither;
+/// * a model deleted while processing is not an error: the event is consumed
+///   (marker committed) and the produced artifacts are removed, so the message
+///   can never loop;
+/// * a stale event (the model is no longer Processing — e.g. after a retry)
+///   is consumed and logged, not applied.
+/// </summary>
+public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
+{
+    private readonly AppDbContext _context;
+    private readonly IFileStorageService _fileStorage;
+    private readonly ILogger<ModelProcessedConsumer> _logger;
+
+    public ModelProcessedConsumer(
+        AppDbContext context,
+        IFileStorageService fileStorage,
+        ILogger<ModelProcessedConsumer> logger)
+    {
+        _context = context;
+        _fileStorage = fileStorage;
+        _logger = logger;
+    }
+
+    public async Task Consume(ConsumeContext<ModelProcessed> context)
+    {
+        var message = context.Message;
+        var cancellationToken = context.CancellationToken;
+
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+        var recorded = await ProcessedEventRecorder.TryRecordAsync(_context, message.EventId, cancellationToken);
+        if (recorded == 0)
+        {
+            _logger.LogInformation(
+                ">>> [PROCESSED] Event {EventId} was already applied; skipping (model {ModelId})",
+                message.EventId, message.ModelId);
+            return;
+        }
+
+        var model = await _context.Models
+            .FirstOrDefaultAsync(m => m.id == message.ModelId, cancellationToken);
+
+        if (model is null)
+        {
+            // The model was deleted while it was being processed: consume the
+            // event (commit the marker) and drop the artifacts nobody will
+            // reference. Never fail — a retry would loop forever.
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            await _fileStorage.DeleteObjectAsync(message.GlbKey, cancellationToken);
+            await _fileStorage.DeleteObjectAsync(message.PreviewKey, cancellationToken);
+
+            _logger.LogInformation(
+                ">>> [PROCESSED] Model {ModelId} no longer exists; event {EventId} consumed and artifacts removed",
+                message.ModelId, message.EventId);
+            return;
+        }
+
+        if (model.status != ModelStatus.Processing)
+        {
+            // Stale attempt (the user retried, or the model was failed by a
+            // deadline): consume the event without touching the model.
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            _logger.LogWarning(
+                ">>> [PROCESSED] Model {ModelId} is {Status}, not Processing; event {EventId} ignored",
+                message.ModelId, model.status, message.EventId);
+            return;
+        }
+
+        model.glb_object_key = message.GlbKey;
+        model.preview_object_key = message.PreviewKey;
+        model.vertex_count = message.VertexCount;
+        model.face_count = message.FaceCount;
+        model.bounding_box = JsonSerializer.Serialize(message.BoundingBox);
+        model.MoveTo(ModelStatus.Ready);
+
+        // The marker INSERT and this update share one transaction.
+        await _context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        _logger.LogInformation(
+            ">>> [PROCESSED] Model {ModelId} is Ready (vertices {VertexCount}, faces {FaceCount})",
+            message.ModelId, message.VertexCount, message.FaceCount);
+    }
+}
