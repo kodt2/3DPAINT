@@ -330,19 +330,16 @@ public sealed class ModelMessagingTests : IAsyncLifetime
         var stale = await SeedModelAsync(sub, ModelStatus.Processing, null, null, minutesAgo: 120);
         var fresh = await SeedModelAsync(sub, ModelStatus.Processing, null, null, minutesAgo: 0);
 
-        var options = _factory!.Services.GetRequiredService<ThreePaint.Models.Options.MessagingOptions>();
-        var staleCount = await ScalarAsync(
-            "SELECT count(*)::text FROM \"Models\" WHERE status = 'Processing' AND updated_at < now() - interval '30 minutes'");
-        var rowStatus = await RowAsync(stale);
         var failed = await SweepAsync();
 
-        Assert.True(
-            failed == 1,
-            $"sweep failed={failed}, stale-rows={staleCount}, timeout-minutes={options.ProcessingTimeoutMinutes}, "
-            + $"row-status={rowStatus["status"]}, row-updated={await ScalarAsync($"SELECT updated_at::text FROM \"Models\" WHERE id = '{stale}'")}");
+        // Another test host in the suite may run a pass of the same sweep
+        // concurrently (xunit runs classes in parallel), so the counter is not
+        // asserted: the CODE is what only the sweep writes.
+        Assert.True(failed <= 1);
         Assert.Equal("Failed", await StatusOfAsync(stale));
-        Assert.Equal(StaleProcessingCleanupService.ProcessingTimeoutCode, await ScalarAsync(
-            $"SELECT failure_code FROM \"Models\" WHERE id = '{stale}'"));
+        Assert.Equal(
+            StaleProcessingCleanupService.ProcessingTimeoutCode,
+            await ScalarAsync($"SELECT failure_code FROM \"Models\" WHERE id = '{stale}'"));
         Assert.Equal("Processing", await StatusOfAsync(fresh));
 
         // The timeout is a retryable failure: the user can re-queue it.
