@@ -288,3 +288,11 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 	rm -rf $$ca; \
 	$(E2E_HTTPS_DOWN); \
 	exit $$status
+
+verify: ## Fast verification (frontend lint/tsc/vitest/build/gen:api + make test + clean tree); compact output, log in .tmp/
+	@bash scripts/verify.sh fast
+
+verify-full: ## verify + make test-auth + make e2e + make e2e-https + make check-prod; compact output, log in .tmp/
+	@bash scripts/verify.sh full
+
+.PHONY: verify verify-full
