@@ -1,11 +1,29 @@
 {
   "rabbit_version": "3.13.0",
   "users": [
-    { "name": "admin", "password": "__ADMIN_PASSWORD__", "tags": ["administrator"] },
-    { "name": "models", "password": "__MODELS_PASSWORD__", "tags": [] },
-    { "name": "processing", "password": "__PROCESSING_PASSWORD__", "tags": [] }
+    {
+      "name": "admin",
+      "password": "__ADMIN_PASSWORD__",
+      "tags": [
+        "administrator"
+      ]
+    },
+    {
+      "name": "models",
+      "password": "__MODELS_PASSWORD__",
+      "tags": []
+    },
+    {
+      "name": "processing",
+      "password": "__PROCESSING_PASSWORD__",
+      "tags": []
+    }
   ],
-  "vhosts": [{ "name": "3dpaint" }],
+  "vhosts": [
+    {
+      "name": "3dpaint"
+    }
+  ],
   "permissions": [
     {
       "user": "models",
@@ -23,26 +41,132 @@
     }
   ],
   "exchanges": [
-    { "name": "3dpaint.dlx", "vhost": "3dpaint", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
-    { "name": "ModelUploaded", "vhost": "3dpaint", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
-    { "name": "ModelProcessed", "vhost": "3dpaint", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
-    { "name": "ModelProcessingFailed", "vhost": "3dpaint", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
+    {
+      "name": "3dpaint.dlx",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "ModelUploaded",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "ModelProcessed",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "ModelProcessingFailed",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
   ],
   "queues": [
-    { "name": "processing.inbox", "vhost": "3dpaint", "durable": true, "auto_delete": false, "arguments": { "x-dead-letter-exchange": "3dpaint.dlx", "x-dead-letter-routing-key": "processing.inbox" } },
-    { "name": "processing.inbox.dlq", "vhost": "3dpaint", "durable": true, "auto_delete": false, "arguments": {} },
-    { "name": "models.inbox", "vhost": "3dpaint", "durable": true, "auto_delete": false, "arguments": { "x-dead-letter-exchange": "3dpaint.dlx", "x-dead-letter-routing-key": "models.inbox" } },
-    { "name": "models.inbox.dlq", "vhost": "3dpaint", "durable": true, "auto_delete": false, "arguments": {} }
+    {
+      "name": "processing.inbox",
+      "vhost": "3dpaint",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "3dpaint.dlx",
+        "x-dead-letter-routing-key": "processing.inbox"
+      }
+    },
+    {
+      "name": "processing.inbox.dlq",
+      "vhost": "3dpaint",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "models.inbox",
+      "vhost": "3dpaint",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "3dpaint.dlx",
+        "x-dead-letter-routing-key": "models.inbox"
+      }
+    },
+    {
+      "name": "models.inbox.dlq",
+      "vhost": "3dpaint",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
   ],
   "bindings": [
-    { "source": "ModelUploaded", "vhost": "3dpaint", "destination": "processing.inbox", "destination_type": "queue", "routing_key": "ModelUploaded", "arguments": {} },
-    { "source": "ModelProcessed", "vhost": "3dpaint", "destination": "models.inbox", "destination_type": "queue", "routing_key": "ModelProcessed", "arguments": {} },
-    { "source": "ModelProcessingFailed", "vhost": "3dpaint", "destination": "models.inbox", "destination_type": "queue", "routing_key": "ModelProcessingFailed", "arguments": {} },
-    { "source": "3dpaint.dlx", "vhost": "3dpaint", "destination": "processing.inbox.dlq", "destination_type": "queue", "routing_key": "processing.inbox", "arguments": {} },
-    { "source": "3dpaint.dlx", "vhost": "3dpaint", "destination": "models.inbox.dlq", "destination_type": "queue", "routing_key": "models.inbox", "arguments": {} }
+    {
+      "source": "ModelUploaded",
+      "vhost": "3dpaint",
+      "destination": "processing.inbox",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    },
+    {
+      "source": "ModelProcessed",
+      "vhost": "3dpaint",
+      "destination": "models.inbox",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    },
+    {
+      "source": "ModelProcessingFailed",
+      "vhost": "3dpaint",
+      "destination": "models.inbox",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    },
+    {
+      "source": "3dpaint.dlx",
+      "vhost": "3dpaint",
+      "destination": "processing.inbox.dlq",
+      "destination_type": "queue",
+      "routing_key": "processing.inbox",
+      "arguments": {}
+    },
+    {
+      "source": "3dpaint.dlx",
+      "vhost": "3dpaint",
+      "destination": "models.inbox.dlq",
+      "destination_type": "queue",
+      "routing_key": "models.inbox",
+      "arguments": {}
+    }
   ],
   "policies": [
-    { "name": "dlq-retention", "vhost": "3dpaint", "pattern": ".*\\.dlq$", "apply-to": "queues", "definition": { "message-ttl": 604800000 }, "priority": 0 }
+    {
+      "name": "dlq-retention",
+      "vhost": "3dpaint",
+      "pattern": ".*\\.dlq$|.*_error$",
+      "apply-to": "queues",
+      "definition": {
+        "message-ttl": 604800000
+      },
+      "priority": 0
+    }
   ],
   "parameters": [],
   "global_parameters": [],
