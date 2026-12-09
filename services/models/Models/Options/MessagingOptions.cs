@@ -58,4 +58,16 @@ public class MessagingOptions
     /// (POST /api/models/{id}/retry, step 6.1).
     /// </summary>
     public double ProcessingStuckTimeoutSeconds { get; set; } = 900;
+
+    /// <summary>
+    /// Background sweep (step 6.1): a model that has been Processing longer
+    /// than this is moved to Failed with the failure code
+    /// <c>processing_timeout</c> (PROCESSING_TIMEOUT_MINUTES, default 30).
+    /// The sweep is a last-resort net for a lost/dropped event — the worker
+    /// itself has its own, shorter per-file timeout.
+    /// </summary>
+    public double ProcessingTimeoutMinutes { get; set; } = 30;
+
+    /// <summary>How often the Processing-timeout sweep runs (PROCESSING_SWEEP_INTERVAL_SECONDS, default 300).</summary>
+    public double SweepIntervalSeconds { get; set; } = 300;
 }

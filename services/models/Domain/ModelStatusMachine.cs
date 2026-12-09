@@ -19,6 +19,7 @@ public static class ModelStatusMachine
         (ModelStatus.Pending, ModelStatus.Uploaded),    // POST /api/models/{id}/complete
         (ModelStatus.Pending, ModelStatus.Failed),      // the upload deadline expired
         (ModelStatus.Uploaded, ModelStatus.Processing), // the Processing worker took ModelUploaded
+        (ModelStatus.Uploaded, ModelStatus.Failed),     // queueing for processing failed (6.1)
         (ModelStatus.Processing, ModelStatus.Ready),    // ModelProcessed
         (ModelStatus.Processing, ModelStatus.Failed),   // ModelProcessingFailed
         (ModelStatus.Failed, ModelStatus.Uploaded),     // retry

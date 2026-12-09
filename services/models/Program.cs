@@ -205,6 +205,8 @@ else
 builder.Services.AddSingleton(sp => ReadMessagingOptions(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddScoped<PendingModelCleanupService>();
 builder.Services.AddHostedService<PendingModelCleanupWorker>();
+builder.Services.AddScoped<StaleProcessingCleanupService>();
+builder.Services.AddHostedService<StaleProcessingCleanupWorker>();
 
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 // Presigned URLs must be reachable from the browser (TD-3): sign them with the
@@ -660,6 +662,16 @@ static MessagingOptions ReadMessagingOptions(IConfiguration configuration)
     if (double.TryParse(configuration["PROCESSING_STUCK_TIMEOUT_SECONDS"], out var stuckTimeout))
     {
         options.ProcessingStuckTimeoutSeconds = stuckTimeout;
+    }
+
+    if (double.TryParse(configuration["PROCESSING_TIMEOUT_MINUTES"], out var processingTimeoutMinutes))
+    {
+        options.ProcessingTimeoutMinutes = processingTimeoutMinutes;
+    }
+
+    if (double.TryParse(configuration["PROCESSING_SWEEP_INTERVAL_SECONDS"], out var sweepInterval))
+    {
+        options.SweepIntervalSeconds = sweepInterval;
     }
 
     return options;
