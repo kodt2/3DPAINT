@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://3dpaint.local/contracts/events/model-processed.schema.json",
+  "title": "ModelProcessed",
+  "description": "Event: the model was processed successfully (GLB and preview generated). Publisher: Processing, consumer: Models. Field source: ARCHITECTURE.md §7.1.",
+  "type": "object",
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique id of the event; idempotency key for consumers. ARCHITECTURE.md §7.1."
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Correlation id of the request/event chain. ARCHITECTURE.md §7.1."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC timestamp (ISO-8601) when the event occurred. ARCHITECTURE.md §7.1."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Event schema version (breaking change = new version). ARCHITECTURE.md §7.1."
+    },
+    "modelId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Id of the Model (guid, ARCHITECTURE.md §4.2)."
+    },
+    "glbKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "S3 object key of the generated GLB, e.g. {ownerId}/{modelId}/processed/model.glb. ARCHITECTURE.md §4.3."
+    },
+    "previewKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "S3 object key of the generated preview image, e.g. {ownerId}/{modelId}/preview/preview.webp. ARCHITECTURE.md §4.3."
+    },
+    "vertexCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of vertices in the processed model (statistics, ARCHITECTURE.md §3)."
+    },
+    "faceCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of faces in the processed model (statistics, ARCHITECTURE.md §3)."
+    },
+    "boundingBox": {
+      "description": "Bounding box of the model. Stored as jsonb (ARCHITECTURE.md §4.2); the document does not define its shape, so any JSON value is accepted."
+    }
+  },
+  "required": [
+    "eventId",
+    "correlationId",
+    "occurredAt",
+    "schemaVersion",
+    "modelId",
+    "glbKey",
+    "previewKey",
+    "vertexCount",
+    "faceCount",
+    "boundingBox"
+  ],
+  "additionalProperties": false
+}

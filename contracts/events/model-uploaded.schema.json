@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://3dpaint.local/contracts/events/model-uploaded.schema.json",
+  "title": "ModelUploaded",
+  "description": "Event: an uploaded model file is stored and ready for processing. Publisher: Models, consumer: Processing. Field source: ARCHITECTURE.md §7.1.",
+  "type": "object",
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique id of the event; idempotency key for consumers. ARCHITECTURE.md §7.1."
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Correlation id of the request/event chain. ARCHITECTURE.md §7.1."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC timestamp (ISO-8601) when the event occurred. ARCHITECTURE.md §7.1."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Event schema version (breaking change = new version). ARCHITECTURE.md §7.1."
+    },
+    "modelId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Id of the Model (guid, ARCHITECTURE.md §4.2)."
+    },
+    "ownerId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Id of the owner user (guid, no FK to Auth, ARCHITECTURE.md §4.2)."
+    },
+    "objectKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "S3 object key of the original file, e.g. {ownerId}/{modelId}/original/{fileName}. ARCHITECTURE.md §4.3."
+    },
+    "originalFileName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Original file name as uploaded by the user."
+    },
+    "sizeBytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Size of the original file in bytes (verified by HEAD, ARCHITECTURE.md §6.1)."
+    },
+    "contentType": {
+      "type": "string",
+      "minLength": 1,
+      "description": "MIME content type of the original file."
+    }
+  },
+  "required": [
+    "eventId",
+    "correlationId",
+    "occurredAt",
+    "schemaVersion",
+    "modelId",
+    "ownerId",
+    "objectKey",
+    "originalFileName",
+    "sizeBytes",
+    "contentType"
+  ],
+  "additionalProperties": false
+}
