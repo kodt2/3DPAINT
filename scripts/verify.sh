@@ -45,7 +45,9 @@ run() {
 }
 
 run "frontend:lint" bash -c 'cd frontend && npm run lint'
-run "frontend:tsc" bash -c 'cd frontend && npx tsc --noEmit'
+# 'tsc -b' (not 'tsc --noEmit': this project uses build mode / project
+# references, so --noEmit silently checks nothing).
+run "frontend:tsc" bash -c 'cd frontend && npx tsc -b'
 run "frontend:vitest" bash -c 'cd frontend && npx vitest run src'
 run "frontend:build" bash -c 'cd frontend && npm run build'
 run "frontend:gen-api-check" bash -c 'cd frontend && npm run gen:api:check'
