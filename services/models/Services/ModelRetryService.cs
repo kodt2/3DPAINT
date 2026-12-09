@@ -1,7 +1,6 @@
 using ThreePaint.Models.Domain;
 using ThreePaint.Models.Messaging;
 using ThreePaint.Models.Options;
-using MassTransit;
 using Microsoft.EntityFrameworkCore;
 
 namespace ThreePaint.Models.Services;
@@ -61,20 +60,20 @@ public class ModelRetryService : IModelRetryService
     };
 
     private readonly AppDbContext _context;
-    private readonly IServiceProvider _services;
+    private readonly IModelEventPublisher _eventPublisher;
     private readonly ISynchronousFinalizer _synchronousFinalizer;
     private readonly MessagingOptions _messaging;
     private readonly ILogger<ModelRetryService> _logger;
 
     public ModelRetryService(
         AppDbContext context,
-        IServiceProvider services,
+        IModelEventPublisher eventPublisher,
         ISynchronousFinalizer synchronousFinalizer,
         MessagingOptions messaging,
         ILogger<ModelRetryService> logger)
     {
         _context = context;
-        _services = services;
+        _eventPublisher = eventPublisher;
         _synchronousFinalizer = synchronousFinalizer;
         _messaging = messaging;
         _logger = logger;
@@ -170,8 +169,8 @@ public class ModelRetryService : IModelRetryService
 
             var fresh = await _context.Models.FirstAsync(m => m.id == model.id, cancellationToken);
 
-            var publisher = _services.GetRequiredService<IPublishEndpoint>();
-            await publisher.Publish(EventFactory.Uploaded(fresh, Guid.NewGuid()), cancellationToken);
+            var publisher = _eventPublisher;
+            await publisher.PublishUploadedAsync(fresh, cancellationToken);
 
             fresh.MoveTo(ModelStatus.Processing);
 

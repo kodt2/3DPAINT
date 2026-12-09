@@ -2,7 +2,6 @@ using ThreePaint.Models.Domain;
 using ThreePaint.Models.Entities;
 using ThreePaint.Models.Messaging;
 using ThreePaint.Models.Options;
-using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -69,7 +68,7 @@ public class UploadCompletionService : IUploadCompletionService
 {
     private readonly AppDbContext _context;
     private readonly IFileStorageService _fileStorage;
-    private readonly IServiceProvider _services;
+    private readonly IModelEventPublisher _eventPublisher;
     private readonly ISynchronousFinalizer _synchronousFinalizer;
     private readonly MessagingOptions _messaging;
     private readonly long _maxUploadBytes;
@@ -78,7 +77,7 @@ public class UploadCompletionService : IUploadCompletionService
     public UploadCompletionService(
         AppDbContext context,
         IFileStorageService fileStorage,
-        IServiceProvider services,
+        IModelEventPublisher eventPublisher,
         ISynchronousFinalizer synchronousFinalizer,
         MessagingOptions messaging,
         IOptions<UploadOptions> uploadOptions,
@@ -86,7 +85,7 @@ public class UploadCompletionService : IUploadCompletionService
     {
         _context = context;
         _fileStorage = fileStorage;
-        _services = services;
+        _eventPublisher = eventPublisher;
         _synchronousFinalizer = synchronousFinalizer;
         _messaging = messaging;
         _maxUploadBytes = uploadOptions.Value.MaxBytes;
@@ -214,8 +213,8 @@ public class UploadCompletionService : IUploadCompletionService
             var model = await _context.Models
                 .FirstAsync(m => m.id == modelId && m.owner_id == ownerId, cancellationToken);
 
-            var publisher = _services.GetRequiredService<IPublishEndpoint>();
-            await publisher.Publish(EventFactory.Uploaded(model, Guid.NewGuid()), cancellationToken);
+            var publisher = _eventPublisher;
+            await publisher.PublishUploadedAsync(model, cancellationToken);
 
             model.MoveTo(ModelStatus.Processing);
 

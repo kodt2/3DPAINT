@@ -125,13 +125,14 @@ builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
 
 // --- Messaging (step 6.1, ADR 0004 + ADR 0023) ------------------------------
 // The RabbitMQ host/credentials and the behaviour flags are read EAGERLY here
-// (like MaxUploadBytes above): the registration itself depends on the flag, so
-// it cannot be decided later. The stand sets MODELS_FINALIZE_WITHOUT_PROCESSOR
-// through the environment (infra/compose.models-test.yml).
-var messagingOptions = ReadMessagingOptions(builder.Configuration);
-builder.Services.AddSingleton(messagingOptions);
-if (!messagingOptions.FinalizeWithoutProcessor)
+// (like MaxUploadBytes above) for the registration decision only: the Models
+// integration-test stand sets MODELS_FINALIZE_WITHOUT_PROCESSOR=true through
+// the environment and therefore registers no bus at all. The BEHAVIOUR reads
+// the same settings lazily (below), so a test can switch a single class to the
+// asynchronous path and inject its own IModelEventPublisher.
+if (!ReadMessagingOptions(builder.Configuration).FinalizeWithoutProcessor)
 {
+    builder.Services.AddScoped<IModelEventPublisher, MassTransitModelEventPublisher>();
     builder.Services.AddMassTransit(x =>
     {
         // EF Outbox (ADR 0023 §Outbox): the events Models publishes are stored
@@ -149,11 +150,12 @@ if (!messagingOptions.FinalizeWithoutProcessor)
 
         x.UsingRabbitMq((context, cfg) =>
         {
-            cfg.Host(messagingOptions.Host, (ushort)messagingOptions.Port, messagingOptions.VirtualHost, host =>
-            {
-                host.Username(messagingOptions.User);
-                host.Password(messagingOptions.Password);
-            });
+            // Read lazily on purpose: this is the read that sees the
+            // in-memory overrides of the test stand.
+            var options = ReadMessagingOptions(builder.Configuration);
+            cfg.Host(new Uri(
+                $"amqp://{Uri.EscapeDataString(options.User)}:{Uri.EscapeDataString(options.Password)}"
+                + $"@{options.Host}:{options.Port}/{Uri.EscapeDataString(options.VirtualHost)}"));
 
             // Names and the exchange type are part of the contract (ADR 0023):
             // topic exchanges named after the event, one queue per service.
@@ -184,6 +186,14 @@ if (!messagingOptions.FinalizeWithoutProcessor)
         });
     });
 }
+else
+{
+    builder.Services.AddScoped<IModelEventPublisher, NotConfiguredModelEventPublisher>();
+}
+
+// The behaviour flags, read on first use (after the host is built), so the
+// in-memory configuration of the integration tests wins over the environment.
+builder.Services.AddSingleton(sp => ReadMessagingOptions(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddScoped<PendingModelCleanupService>();
 builder.Services.AddHostedService<PendingModelCleanupWorker>();
 
