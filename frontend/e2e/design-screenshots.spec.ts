@@ -57,7 +57,7 @@ async function shot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
   if (WRITE_CANONICAL_SHOTS) {
-    await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png` });
+    await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png`, caret: 'hide' });
   }
 }
 
@@ -66,7 +66,7 @@ async function shot7b2(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
   if (WRITE_CANONICAL_SHOTS) {
-    await page.screenshot({ path: `../docs/screenshots/3c7b2-${name}.png` });
+    await page.screenshot({ path: `../docs/screenshots/3c7b2-${name}.png`, caret: 'hide' });
   }
 }
 
@@ -83,7 +83,7 @@ test.describe('design screenshots', () => {
     await shot(page, 'register-desktop');
 
     // Wrong password: the ProblemDetails message under the form.
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-login');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await page.context().clearCookies();
@@ -123,7 +123,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-library');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
@@ -181,7 +181,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(MOBILE);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-404');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
@@ -216,7 +216,7 @@ test.describe('design screenshots', () => {
   test('model not found (viewer, unknown id)', async ({ page }) => {
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-mobile');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -229,7 +229,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-failed');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -255,7 +255,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-loading');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -282,7 +282,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-webgl');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -311,7 +311,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(180_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-7b2');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
@@ -364,7 +364,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-progress');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -396,7 +396,7 @@ async function shot7b3(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
   if (WRITE_CANONICAL_SHOTS) {
-    await page.screenshot({ path: `../docs/screenshots/3c7b3-${name}.png` });
+    await page.screenshot({ path: `../docs/screenshots/3c7b3-${name}.png`, caret: 'hide' });
   }
 }
 
@@ -414,7 +414,7 @@ test.describe('upload drawer screenshots (3c7b3)', () => {
     test.setTimeout(240_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-7b3');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
