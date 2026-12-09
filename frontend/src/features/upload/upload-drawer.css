@@ -8,10 +8,15 @@
  * library screen (sidebar + upload panel) is already spent.
  */
 
-/* ===== Shell host for the absolutely positioned drawer ===== */
+/* ===== Shell host for the absolutely positioned drawer =====
+   overflow: clip (ADR 0022) — the drawer/backdrop entry animation is a
+   transform; without clipping, every frame of it adds scrollable overflow
+   and flicks a scrollbar on the page. Fixed descendants (the global drag
+   overlay, the sidebar backdrop) are not clipped. */
 
 .app-shell {
   position: relative;
+  overflow: clip;
 }
 
 /* ===== Upload drawer ===== */

@@ -300,66 +300,6 @@ input[type='checkbox'] {
   gap: 0.5rem;
 }
 
-.upload-item {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.55rem 0.8rem;
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
-  background: rgba(13, 13, 18, 0.4);
-}
-
-.upload-item-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.upload-item-size {
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  white-space: nowrap;
-}
-
-.upload-item-control {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.upload-item-status {
-  font-size: 0.85rem;
-  white-space: nowrap;
-  color: var(--text-muted);
-}
-
-.upload-item-error-text {
-  color: var(--danger);
-}
-
-.upload-item-done .upload-item-status {
-  color: var(--success);
-}
-
-.upload-progress {
-  display: inline-block;
-  width: 8rem;
-  height: 0.45rem;
-  border-radius: var(--radius-pill);
-  background: rgba(192, 132, 252, 0.15);
-  overflow: hidden;
-}
-
-.upload-progress-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
-  transition: width 0.2s ease;
-}
-
 /* ===== 3D viewer (step 3c.3; 3c.7b-2: common tokens only, no logic) ===== */
 
 .viewer-page {

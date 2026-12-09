@@ -50,8 +50,10 @@
   border-left-color: var(--danger);
 }
 
-.upload-row-canceled {
-  opacity: 0.7;
+/* A canceled row stays readable: the name goes muted instead of dimming the
+   whole row with opacity (opacity dropped the AA contrast of its text). */
+.upload-row-canceled .upload-row-name {
+  color: var(--text-muted);
 }
 
 .upload-row-head {
@@ -67,6 +69,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text);
 }
 
 .upload-row-size {
