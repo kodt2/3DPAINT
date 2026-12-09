@@ -330,9 +330,16 @@ public sealed class ModelMessagingTests : IAsyncLifetime
         var stale = await SeedModelAsync(sub, ModelStatus.Processing, null, null, minutesAgo: 120);
         var fresh = await SeedModelAsync(sub, ModelStatus.Processing, null, null, minutesAgo: 0);
 
+        var options = _factory!.Services.GetRequiredService<ThreePaint.Models.Options.MessagingOptions>();
+        var staleCount = await ScalarAsync(
+            "SELECT count(*)::text FROM \"Models\" WHERE status = 'Processing' AND updated_at < now() - interval '30 minutes'");
+        var rowStatus = await RowAsync(stale);
         var failed = await SweepAsync();
 
-        Assert.Equal(1, failed);
+        Assert.True(
+            failed == 1,
+            $"sweep failed={failed}, stale-rows={staleCount}, timeout-minutes={options.ProcessingTimeoutMinutes}, "
+            + $"row-status={rowStatus["status"]}, row-updated={await ScalarAsync($"SELECT updated_at::text FROM \"Models\" WHERE id = '{stale}'")}");
         Assert.Equal("Failed", await StatusOfAsync(stale));
         Assert.Equal(StaleProcessingCleanupService.ProcessingTimeoutCode, await ScalarAsync(
             $"SELECT failure_code FROM \"Models\" WHERE id = '{stale}'"));
@@ -362,6 +369,18 @@ public sealed class ModelMessagingTests : IAsyncLifetime
             },
             TestServices = services =>
             {
+                // The app starts its background sweeps at boot; in the tests
+                // they would mutate the rows under assertion (and make the
+                // timeout test a race). The tests call the sweep explicitly.
+                foreach (var hosted in services
+                             .Where(d => d.ServiceType == typeof(IHostedService))
+                             .Where(d => d.ImplementationType?.Name is
+                                 "PendingModelCleanupWorker" or "StaleProcessingCleanupWorker")
+                             .ToList())
+                {
+                    services.Remove(hosted);
+                }
+
                 services.AddSingleton<UploadedRecorder>();
                 services.AddSingleton<ThrowingPublisher>();
                 services.AddSingleton<RecordingPublisher>();
