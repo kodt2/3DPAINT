@@ -142,3 +142,68 @@
    библиотека) и публикует `ModelProcessed` со статистикой (vertex/face count,
    bbox min/max). 6.2 заменяет fake реальным рендером — контракт события не
    меняется.
+
+## Поправка 6.1 (2): реализация, лицензия, header, S3 (2026-12-09)
+
+Записано по итогам шага 6.1 (факты проверены в живом стенде и в nuget-метаданных).
+
+1. **Лицензия MassTransit — 8.x, а не 9.x.** Проверено по метаданным nuget:
+   `8.5.12` опубликован **2026-10-21** с `licenseExpression = Apache-2.0`;
+   первая стабильная 9-я ветка — `9.0.0` (2026-02-07), у неё
+   `licenseUrl = https://massient.com/license` (коммерческая), и последняя на
+   сегодня `9.3.0` (2026-11-18) тоже. Вывод: **9.x — платная**, 8.x остаётся
+   Apache-2.0. Мы запинены на `MassTransit`/`MassTransit.RabbitMQ`/
+   `MassTransit.EntityFrameworkCore` **8.5.12**.
+   **Срок поддержки 8.x официально не подтверждён**: страница
+   `massient.com/license` из этой среды недоступна (`curl` не отвечает), а
+   README репозитория (ветка `develop`) по-прежнему называет проект «Apache
+   2.0» и не описывает окно поддержки. Наблюдаемый факт: 8.5.11 (2026-09-30)
+   и 8.5.12 (2026-10-21) вышли **после** релиза 9.0, то есть линию 8.x пока
+   сопровождают параллельно.
+   **План выхода** (TD-45): до 6.3 следим за релизами 8.5.x; если поддержка
+   прекратится — вариант A: коммерческая лицензия 9.x (оценить цену), вариант
+   B: уход с MassTransit на `RabbitMQ.Client` + собственный Outbox-диспетчер
+   (наш код уже почти не зависит от MT: `IModelEventPublisher`, EF Outbox
+   таблицы и консьюмеры — тонкий слой). Решение — за человеком, не за агентом.
+2. **Сырой JSON + `MT-MessageType`.** `UseRawJsonSerializer` +
+   `UseRawJsonDeserializer` (иначе aio-pika не может разобрать конверт MT).
+   Raw-сериализатор MT работает через Newtonsoft.Json и **игнорирует**
+   `[JsonPropertyName]` System.Text.Json, поэтому контрактные record'ы несут
+   ДВА атрибута (`JsonPropertyName` + `JsonProperty`) — wire-имена совпадают со
+   схемами при любом сериализаторе.
+   Тип сообщения MT определяет по заголовку **`MT-MessageType`** =
+   `urn:message:{namespace}:{type}`. Python-издатель обязан его ставить
+   (значение — CLR-имя типа из C#). Единственный источник значения —
+   `contracts/events/message-types.json`; его сверяют оба теста:
+   `services/models/tests/ContractSchemaConformanceTests.cs` (против реального
+   CLR-namespace) и `services/processing/tests/test_schemas.py` (что реально
+   отправляет publisher). Смена namespace/имени record'а ломает тест, а не
+   конвейер.
+   *Альтернатива без заголовка* (проверено, но не выбрано): по одной очереди на
+   тип события (`models.inbox.processed`, `models.inbox.failed`), тогда тип
+   известен из endpoint'а. Отвергнуто: это новая топология (ADR 0023 §Топология
+   — одна очередь на сервис), больше сущностей в definitions и правах, и
+   усложнение DLQ-разбора. Заголовок дешевле и оставлен.
+3. **Права сервисных пользователей.** `models` пишет в свои обменники, читает
+   `models.inbox` (+ `models.inbox.*` для error-очередей MT) и `3dpaint.dlx`;
+   `processing` — зеркально. Управление (management API) — только `admin`,
+   сервисные пользователи на mgmt API получают **401** (проверено живьём).
+   MT объявляет очередь `models.inbox` с теми же `x-dead-letter-*`, что
+   definitions, иначе брокер отвечает 406.
+4. **`S3_ENDPOINT` процессора — `http://storage:9000`.** SeaweedFS в нашем
+   compose слушает S3 API на 9000 (8333 — это filer/другой роли порт стека
+   `caddy`/dev); ошибка в этом значении даёт `EndpointConnectionError` и
+   `processing_error` на каждом файле. Конфигурация только через переменные
+   окружения (ADR 0009), в коде путей нет.
+5. **Диагностика конвейера.** Живая проверка (готовый GLB → `complete`) дала:
+   `Processing` → через ~3 c `Ready`, в БД `glb_object_key`/`preview_object_key`
+   заполнены, `vertex_count`/`face_count` = 8/12, `thumbnailUrl` непустой.
+   Дубликат доставки обработался один раз (`ProcessedEvents`), удалённая во
+   время обработки модель — consume без зацикливания и удаление артефактов,
+   зависший `Processing` — свип `processing_timeout` → `/retry` 200.
+6. **Python-консьюмер: ack/nack вручную.** `async with message.process()` сам
+   подтверждает сообщение, поэтому вызов `ack()` внутри даёт
+   «Message already processed» и брокер переотдаёт сообщение (двойная
+   обработка). Обработчик шага 6.1 подтверждает вручную: успех → `ack`,
+   `InvalidEventError` → `nack(requeue=False)` в DLQ, прочие ошибки → событие
+   `*Failed` уже опубликовано, затем `nack(requeue=False)`.

@@ -167,6 +167,11 @@ services:
       - MODELS_FINALIZE_WITHOUT_PROCESSOR=${MODELS_FINALIZE_WITHOUT_PROCESSOR:-false}
       # A model stuck in Processing longer than this may be retried.
       - PROCESSING_STUCK_TIMEOUT_SECONDS=${PROCESSING_STUCK_TIMEOUT_SECONDS:-900}
+      # Background sweep: a model that stays Processing longer than
+      # PROCESSING_TIMEOUT_MINUTES is failed with `processing_timeout`
+      # (a lost/dropped event cannot leave a model in limbo forever).
+      - PROCESSING_TIMEOUT_MINUTES=${PROCESSING_TIMEOUT_MINUTES:-30}
+      - PROCESSING_SWEEP_INTERVAL_SECONDS=${PROCESSING_SWEEP_INTERVAL_SECONDS:-300}
     depends_on:
       db:
         condition: service_started
