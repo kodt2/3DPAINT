@@ -121,6 +121,22 @@
 
 **Ждёт человека:** принять и слить `step/6.1-outbox-consumers` в `main`. 6.2 (реальный рендер + измерение характеристик модели) и 6.3 (удаление TEMP-режима) — только по команде человека.
 
+## 2f. Шаг 6.2 (реальный процессор: разбор, рендер, песочница) (2026-12-09, закоммичен, не слит)
+
+Ветка `step/6.2-processing-real` (от `main` tip `705f17a` = merge 6.1). Цель — заменить фейковый процессор реальным, не меняя контракт событий. Выбор инструментов — измерением (ADR 0024).
+
+- **Пререквизиты (3 коммита):** `ip_range` для динамических адресов app-network (`172.28.0.0/25`, фиксированные IP — вне диапазона; `make e2e-https` 3 прогона подряд зелёные) + `docker pause/unpause` вместо stop/start для воркера; **TD-47** (`ModelDto.failureCode`, SPA скрывает «Повторить» для неретраибельных кодов, список — `contracts/events/failure-codes.json`, сверяется тестами с `ModelRetryService.NonRetryableCodes`); **TD-46** (`/api/config` отдаёт `processingTimeoutSeconds`, SPA больше не держит свою константу).
+- **Контракт:** `ModelProcessed.hasUv` — опциональное поле (Models не падает без него, значение пишется в `Model.has_uv`); `contracts/events/failure-codes.json` — единый список кодов и их ретраибельности.
+- **Разбор GLB — собственный stdlib-парсер** (`services/processing/src/processing/glb.py`): заголовок/чанки/границы/`extensionsRequired`/запрет `uri` в буферах и изображениях + лимиты (вершины, полигоны, меши, материалы, текстуры, их размер и разрешение, глубина узлов, размер JSON-чанка, циклы в графе узлов). Измерение на 500k-сфере: 7.3 мс / 10.8 MiB против 26 мс / 21 MiB (`pygltflib`) и 14 мс / 26 MiB (`trimesh`); pygltflib не декодирует Draco, trimesh не умеет Meshopt (ADR 0024, таблица).
+- **Рендер — headless Chromium + three.js 0.187 (SwiftShader) через CDP** (`sandbox.py`, `assets/render.html`): тот же код/версия, что во вьюере (фон `#0d0d12`, hemisphere+directional, камера по bbox), локальные декодеры Draco/Meshopt, WebP 512×512. Локальный HTTP-сервер отдаёт только `index.html`, `three/**`, `draco/**` и файл модели; Chromium запускается с `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, `--no-sandbox` (zygote-песочница в контейнере не стартует — TD-49), лимитом heap и жёстким таймаутом.
+- **Песочница:** разбор — в дочернем процессе с `RLIMIT_AS` (`PARSER_MEMORY_LIMIT_MB`, 512 МБ); рендер — в отдельном процессе, убиваемом по `PROCESSING_TASK_TIMEOUT_SECONDS` (120 с прод / 240 с стенд) вместе с группой процессов; один автоматический повтор, если Chromium упал на старте (наблюдалось под нагрузкой). Контейнер: `read_only`, tmpfs `/tmp` и `/dev/shm`, `cap_drop: ALL`, `no-new-privileges`, `cpus 4`, `mem_limit 3g`, `pids_limit 512`, сеть `processing-net` (`internal: true`; в ней только `storage` и `rabbitmq`). SeaweedFS вынужден слушать все интерфейсы (`-ip=0.0.0.0`) — иначе он привязывается к одному IP и воркер не видит S3 во второй сети.
+- **Коды ошибок:** `not_glb`, `corrupt`, `limits_exceeded`, `unsupported_extension` (с именем расширения), `unsupported_compression`, `timeout`, `render_failed`, `internal`; плохой файл → `ModelProcessingFailed` + `ack`, невалидное сообщение → DLQ.
+- **Артефакты:** `{owner}/{model}/processed/model.glb` (копия исходного) и `{owner}/{model}/preview/preview.webp`; `ack` только после записи обоих и публикации результата; повторная доставка перезаписывает те же ключи (идемпотентность проверена тестом).
+- **Метрики в лог:** `download_ms`, `parse_ms`, `render_ms`, `upload_ms`, `total_ms`, `input_bytes`, счётчики, `result`; `PROCESSING_PREFETCH=1`.
+- **Проверено (2026-12-09):** pytest processing — **34** теста (все синтетические модели: куб, 500k-сфера, PNG-текстура, Draco, Meshopt, битый, внешний URI → в т.ч. «внешний URI не делает сетевых запросов», kill по таймауту и по памяти, идемпотентность); нагрузочно — 21 последовательная загрузка (**21/21 `Ready`**, ~2.3 с на модель) и 8 параллельных (**8/8 `Ready`**); реальные превью — 239 оттенков у куба (Pillow, тест); `make e2e` — **106 passed / 3 skipped**, `make e2e-https` — **108 passed / 1 skipped**; `make verify-full` — PASS.
+
+**Ждёт человека:** принять и слить `step/6.2-processing-real`. 6.3 (удаление TEMP-режима `MODELS_FINALIZE_WITHOUT_PROCESSOR`) — только по команде.
+
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)
