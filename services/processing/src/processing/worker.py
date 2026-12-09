@@ -1,10 +1,13 @@
 """Processing logic: one ``ModelUploaded`` message -> ModelProcessed / Failed.
 
-The worker treats every input as untrusted (AGENTS.md §5): the declared size
-is checked against the limit BEFORE anything is downloaded, the whole
-processing runs under a hard timeout, and every failure turns into a
-``ModelProcessingFailed`` event with a stable code instead of an exception
-that would requeue the message forever.
+The worker treats every input as untrusted (AGENTS.md §5):
+- declared AND downloaded object sizes are checked against MAX_PROCESSING_BYTES;
+- GLB structure/limits/URIs are parsed and validated in an isolated child
+  process (RLIMIT_AS);
+- WebGL preview rendering (WebP 512x512) runs in an isolated headless Chromium
+  child process killed on timeout (PROCESSING_TASK_TIMEOUT_SECONDS);
+- every failure maps to a stable ModelProcessingFailed code and acks the
+  message, while invalid/poison payloads raise InvalidEventError -> DLQ.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import tempfile
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +32,9 @@ from .events import (
     parse_uploaded_event,
 )
 from .fake import fake_process
+from .glb import GlbLimits
 from .s3 import S3Storage, preview_key, processed_glb_key
+from .sandbox import find_chromium_binary, run_sandboxed_task
 
 
 class EventPublisher(Protocol):
@@ -82,52 +88,118 @@ class ProcessingWorker:
             # user sees a Failed model with a retry option instead.
             self._log.exception("processing_failed_unexpectedly", model_id=str(event.model_id))
             await self._publish_failed(
-                event, "processing_error", "Внутренняя ошибка обработки. Попробуйте ещё раз."
+                event, "internal", "Внутренняя ошибка обработки. Попробуйте ещё раз."
             )
 
     async def _process(self, event: ModelUploaded) -> None:
+        t_start = time.perf_counter()
         if event.size_bytes > self._settings.max_processing_bytes:
             raise ProcessingError(
-                "file_too_large",
+                "limits_exceeded",
                 f"Файл больше лимита обработки ({self._settings.max_processing_bytes} байт).",
-            )
-
-        if not self._settings.processing_fake:
-            # 6.2 replaces this branch with the real renderer; until then the
-            # honest answer is a clear failure, not a silent 6.1 placeholder.
-            raise ProcessingError(
-                "renderer_unavailable",
-                "Реальный рендер появится в шаге 6.2 (PROCESSING_FAKE=false).",
             )
 
         workdir = Path(tempfile.mkdtemp(prefix="3dpaint-processing-"))
         try:
-            original = workdir / "original.bin"
-            await asyncio.to_thread(self._storage.download_to_file, event.object_key, original)
-
-            result = await asyncio.wait_for(
-                asyncio.to_thread(fake_process, original, workdir / "out", event.content_type),
-                timeout=self._settings.processing_timeout_seconds,
-            )
-
-            if result.face_count > self._settings.max_polygons:
-                raise ProcessingError(
-                    "limit_exceeded",
-                    f"Модель содержит больше полигонов, чем разрешено "
-                    f"({self._settings.max_polygons}).",
+            t_dl = time.perf_counter()
+            original = workdir / "original.glb"
+            try:
+                actual_bytes = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._download_with_limit,
+                        event.object_key,
+                        original,
+                    ),
+                    timeout=self._settings.processing_timeout_seconds,
                 )
+            except ValueError as exc:
+                raise ProcessingError(
+                    "limits_exceeded",
+                    f"Скачанный объект превышает лимит ({self._settings.max_processing_bytes} Б).",
+                ) from exc
+            download_ms = (time.perf_counter() - t_dl) * 1000.0
+            if actual_bytes is None:
+                actual_bytes = original.stat().st_size
 
             owner_id = str(event.owner_id)
             model_id = str(event.model_id)
             glb_key = processed_glb_key(owner_id, model_id)
-            preview = preview_key(owner_id, model_id)
 
-            await asyncio.to_thread(
-                self._storage.upload_file, result.glb_path, glb_key, "model/gltf-binary"
-            )
-            await asyncio.to_thread(
-                self._storage.upload_bytes, preview, result.preview_png, "image/png"
-            )
+            if self._settings.processing_fake:
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(fake_process, original, workdir / "out", event.content_type),
+                    timeout=self._settings.processing_timeout_seconds,
+                )
+                if result.face_count > self._settings.max_polygons:
+                    raise ProcessingError(
+                        "limits_exceeded",
+                        f"Превышен лимит полигонов ({self._settings.max_polygons}).",
+                    )
+                preview = preview_key(owner_id, model_id, ext="png")
+                await asyncio.to_thread(
+                    self._storage.upload_file, result.glb_path, glb_key, "model/gltf-binary"
+                )
+                await asyncio.to_thread(
+                    self._storage.upload_bytes, preview, result.preview_png, "image/png"
+                )
+                vertex_count = result.vertex_count
+                face_count = result.face_count
+                bounding_box = result.bounding_box
+                has_uv: bool | None = None
+                parse_ms = 0.0
+                render_ms = 0.0
+                upload_ms = 0.0
+            else:
+                limits = GlbLimits(
+                    max_file_bytes=self._settings.max_processing_bytes,
+                    max_json_bytes=self._settings.max_json_bytes,
+                    max_vertices=self._settings.max_vertices,
+                    max_triangles=self._settings.max_polygons,
+                    max_meshes=self._settings.max_meshes,
+                    max_materials=self._settings.max_materials,
+                    max_textures=self._settings.max_textures,
+                    max_texture_bytes=self._settings.max_texture_bytes,
+                    max_texture_dimension=self._settings.max_texture_dimension,
+                    max_node_depth=self._settings.max_node_depth,
+                    allow_compressed=self._settings.allow_compressed_glb,
+                )
+                chromium = find_chromium_binary(self._settings.chromium_executable_path)
+                task_timeout = min(
+                    self._settings.processing_timeout_seconds,
+                    self._settings.processing_task_timeout_seconds,
+                )
+                sandbox_res = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        run_sandboxed_task,
+                        original,
+                        workdir,
+                        limits=limits,
+                        timeout_seconds=task_timeout,
+                        chromium_path=chromium,
+                        chromium_no_sandbox=self._settings.chromium_no_sandbox,
+                        parser_memory_limit_mb=self._settings.parser_memory_limit_mb,
+                    ),
+                    timeout=self._settings.processing_timeout_seconds,
+                )
+
+                t_up = time.perf_counter()
+                preview = preview_key(owner_id, model_id, ext="webp")
+                await asyncio.to_thread(
+                    self._storage.upload_file, sandbox_res.glb_path, glb_key, "model/gltf-binary"
+                )
+                await asyncio.to_thread(
+                    self._storage.upload_file,
+                    sandbox_res.preview_webp_path,
+                    preview,
+                    "image/webp",
+                )
+                upload_ms = (time.perf_counter() - t_up) * 1000.0
+                vertex_count = sandbox_res.vertex_count
+                face_count = sandbox_res.face_count
+                bounding_box = sandbox_res.bounding_box
+                has_uv = sandbox_res.has_uv
+                parse_ms = sandbox_res.parse_ms
+                render_ms = sandbox_res.render_ms
 
             processed = ModelProcessed(
                 event_id=uuid.uuid4(),
@@ -137,24 +209,44 @@ class ProcessingWorker:
                 model_id=event.model_id,
                 glb_key=glb_key,
                 preview_key=preview,
-                vertex_count=result.vertex_count,
-                face_count=result.face_count,
-                bounding_box=result.bounding_box,
+                vertex_count=vertex_count,
+                face_count=face_count,
+                bounding_box=bounding_box,
+                has_uv=has_uv,
             )
             await self._publisher.publish(
                 self._settings.model_processed_exchange, processed.to_json()
             )
 
+            total_ms = (time.perf_counter() - t_start) * 1000.0
             self._log.info(
                 "model_processed",
                 model_id=model_id,
+                input_bytes=actual_bytes,
                 glb_key=glb_key,
                 preview_key=preview,
-                vertex_count=result.vertex_count,
-                face_count=result.face_count,
+                vertex_count=vertex_count,
+                face_count=face_count,
+                has_uv=has_uv,
+                download_ms=round(download_ms, 1),
+                parse_ms=round(parse_ms, 1),
+                render_ms=round(render_ms, 1),
+                upload_ms=round(upload_ms, 1),
+                total_ms=round(total_ms, 1),
+                result="processed",
             )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
+
+    def _download_with_limit(self, key: str, dest: Path) -> int:
+        try:
+            size = self._storage.download_to_file(
+                key, dest, max_bytes=self._settings.max_processing_bytes
+            )
+        except TypeError:
+            # Backward-compat for test fakes that implement (key, dest).
+            size = self._storage.download_to_file(key, dest)
+        return int(size) if size is not None else dest.stat().st_size
 
     async def _publish_failed(self, event: ModelUploaded, code: str, reason: str) -> None:
         failed = ModelProcessingFailed(
@@ -170,5 +262,9 @@ class ProcessingWorker:
             self._settings.model_processing_failed_exchange, failed.to_json()
         )
         self._log.warning(
-            "model_processing_failed", model_id=str(event.model_id), code=code, reason=reason
+            "model_processing_failed",
+            model_id=str(event.model_id),
+            code=code,
+            reason=reason,
+            result="failed",
         )

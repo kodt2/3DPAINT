@@ -128,7 +128,7 @@ async def test_file_over_the_limit_fails_without_touching_storage(settings: Sett
     assert storage.uploads == [] and storage.bytes_uploads == []
     exchange, payload = publisher.published[0]
     assert exchange == settings.model_processing_failed_exchange
-    assert payload["code"] == "file_too_large"
+    assert payload["code"] == "limits_exceeded"
 
 
 async def test_timeout_publishes_a_failure(settings: Settings) -> None:
@@ -144,15 +144,16 @@ async def test_timeout_publishes_a_failure(settings: Settings) -> None:
     assert storage.uploads == []
 
 
-async def test_real_renderer_is_not_silently_faked(settings: Settings) -> None:
+async def test_real_renderer_runs_when_fake_is_disabled(settings: Settings) -> None:
     settings.processing_fake = False
     publisher = RecordingPublisher()
 
+    # FakeStorage writes 32 zero bytes after 'glTF' -> real parser rejects as not_glb (version 0).
     await build_worker(settings, FakeStorage(), publisher).handle(
         uploaded_event().to_json().encode()
     )
 
-    assert publisher.published[0][1]["code"] == "renderer_unavailable"
+    assert publisher.published[0][1]["code"] == "not_glb"
 
 
 async def test_upload_failure_publishes_a_failure_and_does_not_raise(settings: Settings) -> None:
@@ -162,7 +163,7 @@ async def test_upload_failure_publishes_a_failure_and_does_not_raise(settings: S
         uploaded_event().to_json().encode()
     )
 
-    assert publisher.published[0][1]["code"] == "processing_error"
+    assert publisher.published[0][1]["code"] == "internal"
 
 
 async def test_invalid_json_raises_invalid_event_for_the_dlq(settings: Settings) -> None:

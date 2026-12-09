@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>3DPAINT Preview Renderer</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 512px;
+        height: 512px;
+        overflow: hidden;
+        background: #0d0d12;
+      }
+      canvas {
+        display: block;
+        width: 512px;
+        height: 512px;
+      }
+    </style>
+  </head>
+  <body>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/three/build/three.module.js",
+          "three/examples/jsm/": "/three/examples/jsm/"
+        }
+      }
+    </script>
+    <script type="module">
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+      import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+      import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+
+      // Match frontend/src/features/viewer/ModelScene.tsx so thumbnails look
+      // identical to the interactive 3D viewer.
+      const BACKGROUND = new THREE.Color('#0d0d12');
+      const WIDTH = 512;
+      const HEIGHT = 512;
+      const WEBP_QUALITY = 0.88;
+
+      function isSafeInternalUrl(url, blobUrl) {
+        if (url === blobUrl) return true;
+        if (url.startsWith('blob:') || url.startsWith('data:')) return true;
+        return url.startsWith(location.origin + '/draco/');
+      }
+
+      window.renderGlbFromUrl = async (glbEndpoint, timeoutMs = 60000) => {
+        const res = await fetch(glbEndpoint, { cache: 'no-store' });
+        if (!res.ok) {
+          return { ok: false, code: 'internal', error: `local fetch failed: ${res.status}` };
+        }
+        const buf = await res.arrayBuffer();
+        const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+
+        const renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          alpha: false,
+          preserveDrawingBuffer: true,
+        });
+        renderer.setSize(WIDTH, HEIGHT, false);
+        renderer.setPixelRatio(1);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        document.body.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = BACKGROUND;
+        scene.add(new THREE.HemisphereLight('#bfd4ff', '#3a3222', 0.9));
+        const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
+        keyLight.position.set(5, 10, 7);
+        scene.add(keyLight);
+        const fillLight = new THREE.DirectionalLight(0xffffff, 0.4);
+        fillLight.position.set(-6, -4, -5);
+        scene.add(fillLight);
+
+        const manager = new THREE.LoadingManager();
+        const blocked = [];
+        manager.setURLModifier((url) => {
+          if (isSafeInternalUrl(url, blobUrl)) {
+            return url;
+          }
+          blocked.push(url);
+          return 'data:application/octet-stream;base64,';
+        });
+
+        const loader = new GLTFLoader(manager);
+        const draco = new DRACOLoader(manager);
+        draco.setDecoderPath(location.origin + '/draco/');
+        loader.setDRACOLoader(draco);
+        await MeshoptDecoder.ready;
+        loader.setMeshoptDecoder(MeshoptDecoder);
+
+        let root = null;
+        try {
+          const gltf = await Promise.race([
+            loader.loadAsync(blobUrl),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error('render_load_timeout')), timeoutMs),
+            ),
+          ]);
+          if (blocked.length > 0) {
+            return { ok: false, code: 'corrupt', error: `blocked external URI: ${blocked[0]}` };
+          }
+          root = gltf.scene;
+          scene.add(root);
+
+          // Exact geometry stats after Draco/Meshopt decoding (covers compressed meshes).
+          let decodedVertices = 0;
+          let decodedTriangles = 0;
+          let hasUv = false;
+          root.updateMatrixWorld(true);
+          root.traverse((obj) => {
+            if (!obj.isMesh || !obj.geometry) return;
+            const geom = obj.geometry;
+            const pos = geom.getAttribute('position');
+            if (pos) decodedVertices += pos.count;
+            if (geom.getAttribute('uv')) hasUv = true;
+            const idx = geom.getIndex();
+            if (idx) {
+              decodedTriangles += Math.floor(idx.count / 3);
+            } else if (pos) {
+              decodedTriangles += Math.floor(pos.count / 3);
+            }
+          });
+
+          const box = new THREE.Box3().setFromObject(root);
+          if (box.isEmpty()) {
+            return { ok: false, code: 'corrupt', error: 'empty geometry bounding box' };
+          }
+          const center = box.getCenter(new THREE.Vector3());
+          const size = box.getSize(new THREE.Vector3());
+          const maxDim = Math.max(size.x, size.y, size.z) || 1;
+
+          const camera = new THREE.PerspectiveCamera(
+            45,
+            1,
+            Math.max(maxDim / 1000, 0.0001),
+            maxDim * 100,
+          );
+          const dist = (maxDim / (2 * Math.tan((45 * Math.PI) / 360))) * 1.6;
+          camera.position
+            .copy(center)
+            .add(new THREE.Vector3(1, 0.45, 1).normalize().multiplyScalar(dist));
+          camera.lookAt(center);
+          camera.updateProjectionMatrix();
+
+          renderer.render(scene, camera);
+          const webpDataUrl = renderer.domElement.toDataURL('image/webp', WEBP_QUALITY);
+          if (!webpDataUrl.startsWith('data:image/webp;base64,')) {
+            return { ok: false, code: 'render_failed', error: 'canvas did not output WebP' };
+          }
+
+          return {
+            ok: true,
+            webpBase64: webpDataUrl.slice('data:image/webp;base64,'.length),
+            vertexCount: decodedVertices,
+            faceCount: decodedTriangles,
+            hasUv,
+            boundingBox: {
+              min: box.min.toArray(),
+              max: box.max.toArray(),
+            },
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg === 'render_load_timeout') {
+            return { ok: false, code: 'timeout', error: msg };
+          }
+          return { ok: false, code: 'render_failed', error: msg };
+        } finally {
+          URL.revokeObjectURL(blobUrl);
+          if (root) {
+            root.traverse((obj) => {
+              if (obj.geometry) obj.geometry.dispose();
+              const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+              for (const m of mats) {
+                for (const key of Object.keys(m)) {
+                  const v = m[key];
+                  if (v && typeof v === 'object' && v.isTexture) v.dispose();
+                }
+                m.dispose();
+              }
+            });
+          }
+          draco.dispose();
+          renderer.dispose();
+          renderer.domElement.remove();
+        }
+      };
+
+      window.__RENDER_READY = true;
+    </script>
+  </body>
+</html>
