@@ -161,8 +161,15 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
     await expect(
       page.getByText('Файл не является GLB: заголовок не соответствует контейнеру glTF.').first(),
     ).toBeVisible();
-    // 422 is a content error: no retry button.
-    expect(await page.getByRole('button', { name: 'Повторить' }).count()).toBe(0);
+    // 422 is a content error: the QUEUE row offers no retry (the Failed card
+    // does — its retry asks the API, which answers 409 for a non-retryable
+    // code, step 6.1).
+    expect(
+      await page
+        .getByRole('region', { name: 'Загрузка моделей' })
+        .getByRole('button', { name: 'Повторить' })
+        .count(),
+    ).toBe(0);
     // The model is Failed on the server: the card is visible with the badge.
     const grid = page.locator('ul.library-grid');
     // A Failed model has no server preview: the placeholder SVG carries the

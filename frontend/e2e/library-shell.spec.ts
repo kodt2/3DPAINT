@@ -88,7 +88,11 @@ test('a broken thumbnail falls back to the SVG placeholder', async ({ page }) =>
   await expect(page).toHaveURL(/\/spa\/library/);
   const { name } = await uploadModel(page, 'thumb-broken.glb');
 
-  // Break every thumbnail request (the presigned GET on the S3 endpoint).
+  // Break every preview request (the presigned GET on the S3 endpoint): since
+  // step 6.1 the thumbnail is the processed objects' preview PNG
+  // ({owner}/{model}/preview/preview.png), the legacy SVG lived under
+  // /thumbnails/. Both patterns are aborted so the card must fall back.
+  await page.route('**/preview/**', (route) => route.abort());
   await page.route('**/thumbnails/**', (route) => route.abort());
   await page.goto('/spa/library');
 
@@ -176,8 +180,10 @@ test('the model card preview keeps a fixed 16:10 slot with or without an image',
   expect(readyWrap).not.toBeNull();
   expect(readyWrap!.width / readyWrap!.height).toBeCloseTo(16 / 10, 1);
 
-  // Break thumbnails: the (still Ready) model falls back to the SVG
-  // placeholder inside the very same slot.
+  // Break the preview images: the (still Ready) model falls back to the SVG
+  // placeholder inside the very same slot. Since step 6.1 the thumbnail is
+  // the processed preview PNG ({owner}/{model}/preview/preview.png).
+  await page.route('**/preview/**', (route) => route.abort());
   await page.route('**/thumbnails/**', (route) => route.abort());
   await page.goto('/spa/library');
   const fallbackWrap = await readyCard.locator('.library-preview-wrap').boundingBox();

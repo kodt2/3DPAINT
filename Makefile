@@ -40,6 +40,10 @@ E2E_FILER_PORT ?= 18888
 # Gateway. The stand runs with a small upload limit (32 MiB) so the
 # over-limit test files stay a few tens of MB.
 E2E_MODELS_PORT ?= 18081
+# The RabbitMQ management UI is published on loopback in the dev override
+# (127.0.0.1:15672). The e2e stand runs ALONGSIDE the dev stack, so it needs
+# its own port — otherwise `make e2e` dies with "port is already allocated".
+E2E_RABBITMQ_MGMT_PORT ?= 15673
 E2E_MAX_UPLOAD_BYTES := 33554432
 # Environment variables are prepended to the compose command: they take
 # precedence over infra/.env and apply only to this stand. The S3 filer UI
@@ -59,6 +63,7 @@ COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
     MODELS_PENDING_QUOTA=3 \
     APP_NETWORK_SUBNET=172.29.0.0/16 \
     WEB_DEV_PORT=18098 AUTH_DEV_PORT=18099 \
+    RABBITMQ_MGMT_PORT=$(E2E_RABBITMQ_MGMT_PORT) \
     $(COMPOSE) -p 3dpaint-e2e -f infra/compose.e2e.yml
 E2E_DOWN := $(COMPOSE) -p 3dpaint-e2e down --volumes --remove-orphans
 

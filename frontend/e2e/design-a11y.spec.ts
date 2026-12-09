@@ -248,7 +248,13 @@ test.describe('axe: upload drawer (3c.7b-3)', () => {
       // 2. A failed row: the corrupt GLB is tiny, so its PUT completes at
       // once and «complete» answers 422.
       await pick('st-error.glb', Buffer.from(corruptGlb()));
-      await expect(page.getByText(/Файл не является GLB/)).toBeVisible({ timeout: 30_000 });
+      // Step 6.1: the reason is also shown on the Failed library card, so the
+      // assertion is scoped to the queue panel.
+      await expect(
+        page
+          .getByRole('region', { name: 'Загрузка моделей' })
+          .getByText(/Файл не является GLB/),
+      ).toBeVisible({ timeout: 30_000 });
 
       // 3. Two rows in flight (concurrency 2) and two waiting.
       const big = Buffer.from(buildLargeGlb({ vertexCount: 1_000_000, triangleCount: 800_000 }));
