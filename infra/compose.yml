@@ -469,7 +469,7 @@ networks:
   app-network:
     driver: bridge
     # Pinned subnet (step H, ADR 0016): the https profile pins Caddy to the
-    # fixed address 172.28.0.10 on this network and sets the gateway's
+    # fixed address 172.28.0.250 on this network and sets the gateway's
     # KNOWN_PROXIES to exactly that IP, so the rate-limit client key is
     # taken from X-Forwarded-For only for connections from Caddy. The
     # values must stay in sync with infra/compose.https.yml.
