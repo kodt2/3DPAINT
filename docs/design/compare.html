@@ -149,6 +149,7 @@
     <a href="#s-7b2">Библиотека 3c.7b-2 (old/3c.6/new)</a>
     <a href="#s-7b2a">Auth: фикс viewport (3c.7b-2a)</a>
     <a href="#s-7b2b">Auth: фикс шва на границе 60% (3c.7b-2b)</a>
+    <a href="#s-7b3">Загрузка: drawer вместо панели (3c.7b-3)</a>
   </nav>
 </header>
 <main>
@@ -595,11 +596,64 @@
     </div>
   </section>
 
+  <section id="s-7b3">
+    <h2>15. Загрузка: drawer вместо встроенной панели (3c.7b-3, P6)</h2>
+    <p class="note">
+      Панель загрузки стала drawer'ом: desktop — колонка 420px справа, ≤768px — bottom-sheet;
+      открывается кнопкой «Загрузить» в сайдбаре (на мобильном — в шапке). Очередь переехала на
+      уровень страницы: закрытие drawer'а (Esc, backdrop, кнопка) <b>не прерывает</b> идущие
+      загрузки, а счётчик активных виден бейджем у триггера. Внутри — drop-zone с кнопкой
+      «Выбрать файл» (клавиатура) и pipeline «Подготовка → Загрузка NN% → Проверка → Готово»
+      (ошибка помечает стадию); при перетаскивании файлов в любое место окна показывается
+      глобальный оверлей. Страж'и: <code>frontend/e2e/upload-drawer.spec.ts</code>,
+      <code>viewport-overflow.spec.ts</code> (открытый drawer/оверлей не растягивают документ),
+      axe на панели (пустая / все стадии / ошибка). ADR 0022 «Поправка 3c.7b-3».
+    </p>
+    <div class="widths">
+      <div class="pair">
+        <figure>
+          <img src="../screenshots/3c7b3-before-panel-desktop.png" alt="Встроенная панель загрузки до 3c.7b-3, 1280">
+          <figcaption><span class="tag old">ДО</span><span>1280×800 · панель внутри библиотеки</span></figcaption>
+        </figure>
+        <figure>
+          <img src="../screenshots/3c7b3-drawer-empty-desktop.png" alt="Drawer загрузки, пустая очередь, 1280">
+          <figcaption><span class="tag new">ПОСЛЕ</span><span>1280×800 · drawer справа, пустая очередь</span></figcaption>
+        </figure>
+      </div>
+      <div class="pair">
+        <figure>
+          <img src="../screenshots/3c7b3-before-library-desktop.png" alt="Библиотека со встроенной панелью, 1280">
+          <figcaption><span class="tag old">ДО</span><span>1280×800 · панель в потоке страницы</span></figcaption>
+        </figure>
+        <figure>
+          <img src="../screenshots/3c7b3-drawer-queue-desktop.png" alt="Drawer с очередью во всех стадиях, 1280">
+          <figcaption><span class="tag new">ПОСЛЕ</span><span>1280×800 · готово / ошибка / загрузка / очередь</span></figcaption>
+        </figure>
+      </div>
+      <div class="pair">
+        <figure>
+          <img src="../screenshots/3c7b3-before-library-mobile.png" alt="Библиотека со встроенной панелью, 390">
+          <figcaption><span class="tag old">ДО</span><span>390×844 · панель в потоке</span></figcaption>
+        </figure>
+        <figure>
+          <img src="../screenshots/3c7b3-drawer-queue-mobile.png" alt="Drawer загрузки в bottom-sheet, 390">
+          <figcaption><span class="tag new">ПОСЛЕ</span><span>390×844 · bottom-sheet 88dvh</span></figcaption>
+        </figure>
+      </div>
+      <div class="pair single">
+        <figure>
+          <img src="../screenshots/3c7b3-drag-overlay-desktop.png" alt="Глобальный drag-оверлей, 1280">
+          <figcaption><span class="tag new">ПОСЛЕ</span><span>1280×800 · оверлей при перетаскивании файлов</span></figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
 </main>
 <footer>
-  3c.7a / 3c.7b-2 / 3c.7b-2a / 3c.7b-2b · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
+  3c.7a / 3c.7b-2 / 3c.7b-2a / 3c.7b-2b / 3c.7b-3 · старое: тег <code>pre-razor-removal</code>, живой стенд (18290), снимки в <code>docs/screenshots/legacy/</code>;
   3c.6: <code>docs/screenshots/3c6-*.png</code>; 3c.7b-2: <code>docs/screenshots/3c7b2-*.png</code>; фикс viewport: <code>docs/screenshots/3c7b2a-*.png</code>;
-  фикс шва: <code>docs/screenshots/3c7b2b-*.png</code>.
+  фикс шва: <code>docs/screenshots/3c7b2b-*.png</code>; 3c.7b-3 (upload drawer): <code>docs/screenshots/3c7b3-*.png</code> (архив «до» — <code>3c7b3-before-*</code>).
   Расхождения — <code>DISCREPANCIES.md</code>, план переноса — <code>PORT_PLAN.md</code>, полный инвентарь — <code>LEGACY_UI.md</code>.
 </footer>
 </body>

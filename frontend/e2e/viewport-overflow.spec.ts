@@ -159,6 +159,35 @@ for (const size of SIZES) {
     const m = await measure(page);
     expectNoDocumentOverflow(m, `${size.name} /spa/library (with a model)`);
 
+    // 3c.7b-3: the upload drawer (open) and the global file-drag overlay are
+    // absolutely/fixed positioned surfaces — they must not stretch the
+    // document either (desktop column and mobile bottom sheet alike).
+    const topbarToggle = page.locator('.app-topbar .app-upload-toggle');
+    if (await topbarToggle.isVisible()) {
+      await topbarToggle.click();
+    } else {
+      await page.locator('.sidebar-upload-trigger').click();
+    }
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
+    // The drawer entry animation (transform, 0.25 s) is a transient: the rule
+    // applies to the resting screen (.app-shell also clips it now).
+    await page.waitForTimeout(400);
+    const mDrawer = await measure(page);
+    expectNoDocumentOverflow(mDrawer, `${size.name} /spa/library (upload drawer open)`);
+
+    // The overlay only appears when the drag carries FILES.
+    const dataTransfer = await page.evaluateHandle(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([1])], 'probe.glb', { type: 'model/gltf-binary' }));
+      return dt;
+    });
+    await page.dispatchEvent('.app-content', 'dragenter', { dataTransfer });
+    await expect(page.getByText('Отпустите файлы, чтобы загрузить')).toBeVisible();
+    const mOverlay = await measure(page);
+    expectNoDocumentOverflow(mOverlay, `${size.name} /spa/library (drag overlay)`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('Отпустите файлы, чтобы загрузить')).toHaveCount(0);
+
     await ctx.close();
   });
 }

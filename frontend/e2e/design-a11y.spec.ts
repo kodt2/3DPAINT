@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { buildCubeGlb } from '../src/test/glbfactory';
+import { buildCubeGlb, buildLargeGlb } from '../src/test/glbfactory';
 import {
   corruptGlb,
   createPendingModel,
@@ -199,6 +199,84 @@ test.describe('axe: library shell (3c.7b-2)', () => {
   });
 });
 
+/**
+ * 3c.7b-3: the upload drawer — empty, then carrying a queue whose rows cover
+ * every visible stage (done, error, uploading, queued, canceled).
+ */
+test.describe('axe: upload drawer (3c.7b-3)', () => {
+  test('empty drawer', async ({ page }) => {
+    const login = uniqueLogin('a11y_up_empty');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+    await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
+
+    await page.locator('.sidebar-upload-trigger').click();
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
+    await expect(await seriousViolations(page)).toEqual([]);
+  });
+
+  test('drawer with a queue in every stage', async ({ page }) => {
+    test.setTimeout(150_000);
+    const login = uniqueLogin('a11y_up_queue');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+    await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
+
+    await page.locator('.sidebar-upload-trigger').click();
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
+    const pick = (name: string, buffer: Buffer) =>
+      page.getByLabel('Файлы для загрузки').setInputFiles({
+        name,
+        mimeType: 'model/gltf-binary',
+        buffer,
+      });
+
+    // 1. A finished row (fast, no throttling yet).
+    await pick('st-done.glb', Buffer.from(buildCubeGlb()));
+    await expect(page.getByText('Готово').first()).toBeVisible();
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', {
+      offline: false,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: 1.5 * 1024 * 1024,
+    });
+
+    try {
+      // 2. A failed row: the corrupt GLB is tiny, so its PUT completes at
+      // once and «complete» answers 422.
+      await pick('st-error.glb', Buffer.from(corruptGlb()));
+      await expect(page.getByText(/Файл не является GLB/)).toBeVisible({ timeout: 30_000 });
+
+      // 3. Two rows in flight (concurrency 2) and two waiting.
+      const big = Buffer.from(buildLargeGlb({ vertexCount: 1_000_000, triangleCount: 800_000 }));
+      await pick('st-uploading-a.glb', big);
+      await pick('st-uploading-b.glb', big);
+      await pick('st-queued-a.glb', big);
+      await pick('st-queued-b.glb', big);
+      await expect(page.getByRole('progressbar').first()).toBeVisible();
+
+      // 4. Cancel the last (still queued) row: «Отменено» next to the queue.
+      await page.getByRole('button', { name: 'Отменить' }).last().click();
+      await expect(page.getByText('Отменено')).toBeVisible();
+
+      for (const stage of ['Готово', 'Загрузка', 'Проверка', 'Отменено']) {
+        await expect(page.getByText(stage).first()).toBeVisible();
+      }
+      await expect(await seriousViolations(page)).toEqual([]);
+    } finally {
+      await cdp.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+      });
+    }
+  });
+});
+
 test.describe('keyboard Tab order', () => {
   test('login form: fields, submit, switch link; hidden face and «Скоро» are skipped', async ({
     page,
@@ -218,19 +296,20 @@ test.describe('keyboard Tab order', () => {
     expect(seq.filter((s) => s.includes('скоро'))).toEqual([]);
   });
 
-  test('library: sidebar first (nav, logout), then the upload panel', async ({ page }) => {
+  test('library: the sidebar (nav, upload, logout) comes first; the queue is a drawer', async ({
+    page,
+  }) => {
     const login = uniqueLogin('a11y');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
-    await expect(page.getByRole('button', { name: 'Выбрать файлы (GLB)' })).toBeVisible();
-    // 3c.7b-2: the sidebar (nav «Библиотека», «Выйти») precedes the main
-    // content, so it must come first in the Tab order.
+    await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
+    // 3c.7b-3: the sidebar («Библиотека», «Загрузить», «Выйти») precedes the
+    // main content; the upload queue is a DRAWER now, so its controls are not
+    // in the document tab order until the user opens it.
     const seq = await tabSequence(page, 8);
-    expectSubsequence(
-      seq,
-      ['Библиотека', 'Выйти', 'Выбрать файлы (GLB)', 'Файлы для загрузки (GLB)'],
-      'library tab order',
-    );
+    expectSubsequence(seq, ['Библиотека', 'Загрузить', 'Выйти'], 'library tab order');
+    expect(seq.filter((s) => s.includes('Выбрать файл'))).toEqual([]);
+    expect(seq.filter((s) => s.includes('Файлы для загрузки'))).toEqual([]);
   });
 
   test('login form: the focused control shows a visible focus ring', async ({ page }) => {
@@ -307,13 +386,16 @@ test.describe('mobile 390px: no overflow, touch targets >= 44px', () => {
     await expectTouchTargets(page, 'login');
   });
 
-  test('library: upload panel fits 390px, controls are 44px+', async ({ page }) => {
+  test('library: the upload drawer fits 390px, controls are 44px+', async ({ page }) => {
     const login = uniqueLogin('a11y');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
-    await expect(page.getByRole('button', { name: 'Выбрать файлы (GLB)' })).toBeVisible();
+    await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
+    // 3c.7b-3: the queue lives in a drawer (bottom sheet at 390px).
+    await page.locator('.app-topbar .app-upload-toggle').click();
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(overflow, 'horizontal overflow at 390px').toBeLessThanOrEqual(390);
-    await expectTouchTargets(page, 'library');
+    await expectTouchTargets(page, 'upload drawer');
   });
 });

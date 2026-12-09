@@ -1,0 +1,212 @@
+/*
+ * Upload queue rows, pipeline strip and progress (step 3c.7b-3, P6).
+ *
+ * The panel chrome (.upload-panel), the list (.upload-list) and the drop
+ * zone classes live in the global index.css (3c.7b-2) — this file styles
+ * ONLY the new classes rendered by UploadQueueItem / UploadPipeline.
+ * No backdrop-filter here: the panel itself is the second static blur
+ * layer of the library screen (ADR 0022 blur budget).
+ *
+ * Tokens from src/styles/tokens.css only. Focus-visible and the
+ * coarse-pointer target size of <button> are global (index.css); the
+ * «Открыть» link gets its own coarse-pointer rule below.
+ */
+
+/* ===== Empty-queue hint ===== */
+
+.upload-panel-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+/* ===== Queue row ===== */
+
+.upload-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--glass-border);
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-sm);
+  background: rgba(13, 13, 18, 0.4);
+}
+
+/* In flight: the accent edge marks the live row. */
+.upload-row-queued,
+.upload-row-preparing,
+.upload-row-uploading,
+.upload-row-checking {
+  border-left-color: var(--accent-bright);
+}
+
+.upload-row-done {
+  border-left-color: var(--success);
+}
+
+.upload-row-error {
+  border-left-color: var(--danger);
+}
+
+/* A canceled row stays readable: the name goes muted instead of dimming the
+   whole row with opacity (opacity dropped the AA contrast of its text). */
+.upload-row-canceled .upload-row-name {
+  color: var(--text-muted);
+}
+
+.upload-row-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.upload-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.upload-row-size {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* ===== Pipeline strip ===== */
+
+.upload-pipeline {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+}
+
+/* pending: muted; the states below mirror the library status badges. */
+.upload-stage {
+  padding: 0.1rem 0.55rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.upload-stage-active {
+  border-color: rgba(156, 77, 255, 0.5);
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+.upload-stage-failed {
+  border-color: rgba(255, 123, 159, 0.55);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.upload-stage-done {
+  border-color: rgba(124, 244, 202, 0.45);
+  background: rgba(124, 244, 202, 0.1);
+  color: var(--success);
+}
+
+/* ===== Progress bar (uploading only) ===== */
+
+.upload-progressbar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-border);
+  overflow: hidden;
+}
+
+/* scaleX (transform only — no layout pass), set inline by the row. */
+.upload-progressbar-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-cyan-gradient);
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+
+/* ===== Row actions ===== */
+
+.upload-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.upload-row-actions button {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.9rem;
+}
+
+.upload-row-error-text {
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.upload-row-canceled {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* «Открыть» for a finished upload: the primary button metrics (a plain
+   <a> has no button chrome). White on --accent = 6.0:1 (AA). */
+.upload-row-open {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--accent-gradient);
+  box-shadow: var(--accent-glow);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.upload-row-open:hover {
+  filter: brightness(1.1);
+}
+
+/* The global coarse-pointer rule covers <button>; the link needs its own
+   target size. */
+@media (pointer: coarse) {
+  .upload-row-open {
+    min-height: var(--touch-target);
+  }
+}
+
+/* ===== Screen-reader live region ===== */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Reduced motion: the only animation of this panel is the transform
+   transition of the progress fill — disable it. */
+@media (prefers-reduced-motion: reduce) {
+  .upload-progressbar-fill {
+    transition: none;
+    animation: none;
+  }
+}

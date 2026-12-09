@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { buildCubeGlb } from '../src/test/glbfactory';
+import { buildCubeGlb, buildLargeGlb } from '../src/test/glbfactory';
 import {
   authFace,
   corruptGlb,
@@ -57,7 +57,7 @@ async function shot(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
   if (WRITE_CANONICAL_SHOTS) {
-    await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png` });
+    await page.screenshot({ path: `../docs/screenshots/3c6-${name}.png`, caret: 'hide' });
   }
 }
 
@@ -66,7 +66,7 @@ async function shot7b2(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
   if (WRITE_CANONICAL_SHOTS) {
-    await page.screenshot({ path: `../docs/screenshots/3c7b2-${name}.png` });
+    await page.screenshot({ path: `../docs/screenshots/3c7b2-${name}.png`, caret: 'hide' });
   }
 }
 
@@ -83,7 +83,7 @@ test.describe('design screenshots', () => {
     await shot(page, 'register-desktop');
 
     // Wrong password: the ProblemDetails message under the form.
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-login');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await page.context().clearCookies();
@@ -123,7 +123,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-library');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
@@ -141,12 +141,15 @@ test.describe('design screenshots', () => {
     await page.getByRole('button', { name: 'Отмена' }).click();
 
     // Upload error state: the server rejects a non-GLB extension on create.
+    // 3c.7b-3: the queue lives in the drawer — open it before feeding files.
+    await page.locator('.sidebar-upload-trigger').click();
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
     await page.setInputFiles('input.upload-input', {
       name: 'bad.bin',
       mimeType: 'application/octet-stream',
       buffer: minimalGlb(),
     });
-    await expect(page.locator('.upload-item-error-text')).toBeVisible();
+    await expect(page.locator('.upload-row-error-text')).toBeVisible();
     await shot(page, 'upload-error-desktop');
 
     // Re-upload a real cube: the empty minimalGlb never triggers the drawn
@@ -178,7 +181,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(MOBILE);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-404');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
@@ -213,7 +216,7 @@ test.describe('design screenshots', () => {
   test('model not found (viewer, unknown id)', async ({ page }) => {
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-mobile');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -226,7 +229,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-failed');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -252,7 +255,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-loading');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -279,7 +282,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-webgl');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -308,7 +311,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(180_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot7b2');
+    const login = uniqueLogin('shot-7b2');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
     await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
@@ -361,7 +364,7 @@ test.describe('design screenshots', () => {
     test.setTimeout(90_000);
     await page.setViewportSize(DESKTOP);
 
-    const login = uniqueLogin('shot');
+    const login = uniqueLogin('shot-progress');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
 
@@ -370,17 +373,99 @@ test.describe('design screenshots', () => {
       await new Promise((resolve) => setTimeout(resolve, 6000));
       await route.continue();
     });
+    // 3c.7b-3: the queue lives in the drawer — open it before feeding files.
+    await page.locator('.sidebar-upload-trigger').click();
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
     await page.setInputFiles('input.upload-input', {
       name: 'shot-progress.glb',
       mimeType: 'model/gltf-binary',
       buffer: minimalGlb(),
     });
-    await expect(page.locator('.upload-item')).toBeVisible();
+    await expect(page.locator('.upload-row')).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 800));
     await shot(page, 'upload-progress-desktop');
     await page.unroute('**/userdata/**');
     await expect(
       page.getByRole('region', { name: 'Загрузка моделей' }).getByText('Готово', { exact: true }),
     ).toBeVisible();
+  });
+});
+
+/** Canonical frame helper for the 3c.7b-3 upload drawer set. */
+async function shot7b3(page: Page, name: string) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(300);
+  if (WRITE_CANONICAL_SHOTS) {
+    await page.screenshot({ path: `../docs/screenshots/3c7b3-${name}.png`, caret: 'hide' });
+  }
+}
+
+/**
+ * Upload drawer canonical frames (step 3c.7b-3, P6): empty drawer, a queue
+ * covering the visible stages, the mobile bottom sheet and the global
+ * file-drag overlay. The uploading rows are frozen by holding the presigned
+ * PUT (the same technique as the 3c6 upload-progress frame), so the frames
+ * are deterministic for a fixed Chromium build.
+ */
+test.describe('upload drawer screenshots (3c7b3)', () => {
+  test('3c7b3: empty drawer, queue in every stage, mobile sheet, drag overlay', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize(DESKTOP);
+
+    const login = uniqueLogin('shot-7b3');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+    await expect(page.getByText('У вас пока нет моделей.')).toBeVisible();
+
+    const pick = (name: string, buffer: Buffer) =>
+      page.setInputFiles('input.upload-input', {
+        name,
+        mimeType: 'model/gltf-binary',
+        buffer,
+      });
+
+    // 1. Empty drawer (desktop: the right column).
+    await page.locator('.sidebar-upload-trigger').click();
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
+    await shot7b3(page, 'drawer-empty-desktop');
+
+    // 2. A finished row, then a failed one (both upload at full speed).
+    await pick('7b3-done.glb', Buffer.from(buildCubeGlb()));
+    await expect(page.getByText('Готово').first()).toBeVisible();
+    await pick('7b3-error.glb', Buffer.from(corruptGlb()));
+    await expect(page.getByText(/Файл не является GLB/)).toBeVisible({ timeout: 30_000 });
+
+    // 3. Freeze the PUT: two rows in flight, two waiting in the queue.
+    await page.route('**/userdata/**', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 12_000));
+      await route.continue();
+    });
+    const big = Buffer.from(buildLargeGlb({ vertexCount: 1_000_000, triangleCount: 800_000 }));
+    await pick('7b3-uploading-a.glb', big);
+    await pick('7b3-uploading-b.glb', big);
+    await pick('7b3-queued-a.glb', big);
+    await pick('7b3-queued-b.glb', big);
+    await expect(page.getByRole('progressbar').first()).toBeVisible();
+    await shot7b3(page, 'drawer-queue-desktop');
+
+    // 4. Mobile: the very same queue in the bottom sheet.
+    await page.setViewportSize(MOBILE);
+    await expect(page.getByRole('dialog', { name: 'Загрузка моделей' })).toBeVisible();
+    await shot7b3(page, 'drawer-queue-mobile');
+
+    // 5. Global drag overlay over the whole window.
+    await page.setViewportSize(DESKTOP);
+    const dataTransfer = await page.evaluateHandle(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([1])], 'overlay.glb', { type: 'model/gltf-binary' }));
+      return dt;
+    });
+    await page.dispatchEvent('.app-content', 'dragenter', { dataTransfer });
+    await expect(page.getByText('Отпустите файлы, чтобы загрузить')).toBeVisible();
+    await shot7b3(page, 'drag-overlay-desktop');
+
+    await page.unroute('**/userdata/**');
   });
 });

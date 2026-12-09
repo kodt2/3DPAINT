@@ -1,7 +1,7 @@
 # Текущее состояние системы (3DPAINT)
 
-> **Обновлено: 2026-12-08.** Активная ветка: `main` (tip — merge `5c11719` = 3c.7b-2 + 3c.7b-2a + 3c.7b-2b, 2026-12-08). Дерево чистое.
-> Дальше — 3c.7b-3 (P6) — **только по явной команде человека**.
+> **Обновлено: 2026-12-09.** Активная ветка: `step/3c7b3-upload-drawer` (от `main` tip `490682f`); дерево чистое.
+> Шаг 3c.7b-3 (P6) реализован, закоммичен локально и проверен (`make verify-full` = PASS) — **не слит**, ждёт человека (§2c).
 > Пошаговое детальное состояние до компактирования (разделы 0–30) — `docs/history/current-state-20261203-snapshot.md`.
 > План и открытые задачи — `IMPLEMENTATION_PLAN.md`; техдолг — `docs/TECH_DEBT.md`; ADR — `docs/adr/`; правила работы — `AGENTS.md`.
 
@@ -17,7 +17,7 @@
   - `services/processing`, `services/ai`, RabbitMQ — **ещё не созданы** (Фазы 6+).
 - Загрузка — **только presigned** (`create` → PUT в S3 из браузера → `complete`; ADR 0021 §11); multipart удалён в 5.5.
 - **TEMP (до Фазы 6):** после `complete` модель сразу в `Ready` без обработки; превью — SVG-заглушка (TD-18), реальных превью/GLB-конвертации нет.
-- Фазы 0–2, 4, 5 — завершены; **Фаза 3 (frontend) — в работе**: 3c.7b-1 слита (`de057f5`), **3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты (merge `5c11719`, 2026-12-08, §2/§2a/§2b)**; 3c.7b-3/3c.7b-4 — только по явной команде человека. Фазы 6+ — не начаты.
+- Фазы 0–2, 4, 5 — завершены; **Фаза 3 (frontend) — в работе**: 3c.7b-1 слита (`de057f5`), 3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты (merge `5c11719`), **3c.7b-3 (P6) реализована и закоммичена в `step/3c7b3-upload-drawer` (§2c), ждёт слияния человеком**; 3c.7b-4 отложен до после Фазы 6. Фазы 6+ — не начаты.
 
 ## 2. 3c.7b-2 (2026-12-03, слита в main 2026-12-08)
 
@@ -71,11 +71,31 @@
 
 **Статус (2026-12-08):** человек принял («багфикс принят, проблема решена») — слита в `main` (merge `5c11719`).
 
+## 2c. Шаг 3c.7b-3 (P6: upload drawer) (2026-12-09, закоммичен, не слит)
+
+Ветка `step/3c7b3-upload-drawer` (от `main` tip `490682f`). Область — только **оформление и способ открытия загрузки**; поведение presigned-флоу, API, тексты ошибок, лимиты, очередь (до 2 одновременно), отмена/повтор, hidden-model-ids — **не изменены**.
+
+- **Очередь на уровне страницы**: `UploadProvider` (`features/upload/upload-context.tsx`) владеет `UploadQueue`, `GET /api/config`, hidden-model-ids и картой `stageById`; `UploadPanel` стал видом без своей очереди. `UploadQueue.getModelId` — публичный id модели (живой/финальный).
+- **Drawer**: desktop — колонка 420px справа; ≤768px — bottom-sheet `max-height:88dvh`; `role=dialog aria-modal`, Esc/backdrop/кнопка, focus-trap, возврат фокуса на триггер, `inert` фона; анимация входа — только `transform/opacity` (+ reduced-motion).
+- **Триггеры**: пункт «Загрузить» в сайдбаре (сначала закрывает мобильное меню) и кнопка в мобильной шапке; счётчик активных — бейдж **справа от кнопки** (вне кнопки) + `aria-label`.
+- **Drop-zone + глобальный DnD**: drop-zone (кнопка «Выбрать файл» → скрытый focusable `input`, `accept` из конфига); оверлей только при `Files` в `dataTransfer.types`, счётчик dragenter/dragleave, сброс → открыть drawer + очередь.
+- **Pipeline**: 4 стадии (Подготовка → Загрузка NN% → Проверка → Готово), список стадий — задел под «Обработка»; ошибка помечает стадию; `role=progressbar` + `aria-valuenow/valuetext`; один throttled `role="status"` (≤1/с), список не `aria-live`; заливка — `transform: scaleX`.
+- **Найдено гвардами и исправлено**: `.app-shell { overflow: clip }` (кадры входной анимации drawer'а растягивали документ на +296px); `opacity:0.7` у отменённой строки ронял AA-контраст; бейдж внутри подписанной кнопки — axe serious `label-content-name-mismatch`; ссылка на вьюер давала `/spa/spa/models/...` (лишний префикс при `basename=/spa`); удалён мёртвый CSS `.upload-item*`/`.upload-progress*` из `index.css`.
+- **Страж'и**: `e2e/upload-drawer.spec.ts` (6 тестов), `viewport-overflow.spec.ts` (+drawer/мобильная панель/оверлей), axe на панели (пустая/все стадии/ошибка), Tab-порядок/тач-мишени; `upload.spec.ts` переписан под drawer (8 тестов).
+- **Кадры**: `3c7b3-drawer-empty-desktop`, `3c7b3-drawer-queue-{desktop,mobile}`, `3c7b3-drag-overlay-desktop`; архив «до» — `3c7b3-before-*` (из git, встроенная панель); `compare.html` — раздел 15.
+- **TD-42 закрыт** (фиксированные логины + `caret: 'hide'`); **TD-43** — измеренный остаточный шум растеризации (`changed(>7)≈1.1–1.4k px`, `avgD≤0.11` на статичных кадрах; mid-flip — 11.5k px).
+- **Бандл** к базе 3c.7b-2b (gzip -9, по собранным артефактам): CSS 29,517 → 34,295 B (+660 B), index JS 338,896 → 345,795 B (+1,734 B), ViewerPage без изменений — +2.3 kB gzip (бюджет ≤15 kB).
+- **Инфраструктура**: `make verify` / `make verify-full` (`scripts/verify.sh`, компактный stdout, полные логи в `.tmp/`, проверка чистоты дерева); в раннере тип-чек — `tsc -b` (`tsc --noEmit` в этом проекте молча ничего не проверяет).
+- **Проверено (2026-12-09, `make verify-full` = PASS)**: lint/tsc 0; vitest 169 (17 файлов); build ✓ (index JS 345.80 kB / gzip 107.98 kB); `gen:api:check` ✓; `make test` — Models 81 + Gateway 111; `make test-auth` — 32; `make e2e` — 99 passed / 3 skipped; `make e2e-https` — 101 passed / 1 skipped; `make check-prod` — PASS; `make screenshots` — 12 passed / 1 skipped.
+
+**Ждёт человека:** принять и слить `step/3c7b3-upload-drawer` в `main` (пуш — человек); визуально подтвердить кадры `3c7b3-*` и раздел `#s-7b3` в `compare.html`. 3c.7b-4 — до после Фазы 6.
+
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)
 - [x] **3c.7b-2 + 3c.7b-2a + 3c.7b-2b — слиты в `main`** (merge `5c11719`, 2026-12-08, человек подтвердил; §2/§2a/§2b)
-- [ ] 3c.7b-3 (P6: upload drawer + pipeline) — **только по явной команде человека**
+- [ ] **3c.7b-3 — merge** (реализована и закоммичена: `step/3c7b3-upload-drawer`, `make verify-full` = PASS, §2c; ждёт подтверждения человека)
+- [ ] 3c.7b-4 (P7: 3D-сцена в вьюере + адаптивный менеджер качества по Q2 + оптимизация `auth-object.glb` ≤ ~300 КБ) — **отложен до после Фазы 6; только по явной команде человека**
 - [ ] 3c.7b-4 (P7: 3D-сцена в вьюере + адаптивный менеджер качества по Q2 + оптимизация `auth-object.glb` ≤ ~300 КБ) — **только по явной команде человека**
 - [ ] Остальные экраны из инвентаря (Фаза 3)
 - [ ] «Paint»-функционал → `frontend/src/features/...` (Фаза 3)
@@ -97,6 +117,7 @@
 
 ## 4. Последние значимые действия (новые сверху)
 
+1. **2026-12-09 — 3c.7b-3 (P6, upload drawer)**: очередь переехала на уровень страницы (`UploadProvider`), панель стала drawer'ом (справа / bottom-sheet) с drop-zone, глобальным DnD-оверлеем и pipeline из 4 стадий; триггер «Загрузить» в сайдбаре/шапке со счётчиком; axe-фиксы (бейдж вне кнопки, контраст отменённой строки), `.app-shell { overflow: clip }`, мёртвый CSS убран, ссылка на вьюер без лишнего `/spa`; страж'и `upload-drawer.spec.ts` + overflow/axe; кадры `3c7b3-*` + раздел 15 compare; TD-42 закрыт, TD-43 зафиксирован; ADR 0022 «Поправка 3c.7b-3». Закоммичен на `step/3c7b3-upload-drawer`; `make verify-full` = PASS; ждёт слияния человеком (§2c).
 1. **2026-12-08 — 3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты в `main`** (merge `5c11719`): человек принял каркас библиотеки (P4/P5) и оба auth-bugfix'а («багфикс принят, проблема решена»); пуш — за человеком. Стоп до 3c.7b-3 — только по явной команде.
 2. **2026-12-08 — 3c.7b-2b (bugfix)**: шов на границе 60% — лампы переехали из `.auth-panel` на полновьюпортный слой `.auth-lamps` (обрезает только экран), тень карточки — auth-only `--auth-shadow-card` blur 70px (hover 78px; глобальный `--shadow-card` не тронут); страж `e2e/auth-seam.spec.ts`; кадры `3c7b2b-before-*` + перегенерация `3c6-*`/`3c7b2-*`/`3c7b2a-*`; раздел `#s-7b2b` в compare; ADR 0022 «Поправка 3c.7b-2b». Закоммичена на `step/3c7b2b-auth-seam-fix`, ждёт подтверждения человека (§2b).
 3. **2026-12-05 — 3c.7b-2a (bugfix)**: auth viewport — лампы без отрицательных сдвигов, `.auth-page` ровно `100dvh` + `overflow: clip`, внутренний скролл карточки; страж `viewport-overflow.spec.ts` + классический скроллбар-проект; кадры `3c7b2a-*` + раздел `#s-7b2a` в compare; ADR 0022 «Поправка 3c.7b-2a»; TD-42. Закоммичена на `step/3c7b2a-auth-viewport-fix`, ждёт подтверждения человека (§2a).
@@ -148,6 +169,8 @@
 
 ## 7. Последние результаты проверок
 
+**2026-12-09 (3c.7b-3, §2c; `make verify-full` = PASS):** lint 0 / `tsc -b` ✓; vitest **169 passed** (17 файлов); `npm run build` ✓ (index JS 345.80 kB / gzip 107.98 kB; CSS 34.30 kB / gzip 7.59 kB; ViewerPage без изменений); `gen:api:check` ✓; `make test` — Models 81 + Gateway 111 (0 failed); `make test-auth` — 32; `make e2e` — **99 passed / 3 skipped**; `make e2e-https` — **101 passed / 1 skipped**; `make check-prod` — PASS; `make screenshots` — 12 passed / 1 skipped. Бандл к 3c.7b-2b: +2.3 kB gzip (≤15 kB).
+
 **2026-12-08 (3c.7b-2b, §2b; слиянное дерево = `448ef97`, merge `5c11719`):** lint/tsc 0; vitest 159 passed; build ✓; `gen:api:check` ✓; `make test` — Models 81 + Gateway 111 (0 failed); `make e2e` — 89 passed / 3 skipped; `make e2e-https` — 91 passed / 1 skipped; `make check-prod` — PASS; `make screenshots` — 12 passed / 1 skipped.
 
 **2026-12-03 (3c.7b-2, §2):** `make test` — Models 81 + Gateway 111 (0 failed); `make e2e` — 80/80; `make e2e-https` — 82/82; `make check-prod` — PASS; frontend — 159 vitest, lint/tsc/build ✓, axe 0 violations, blur-бюджет ≤ 2 ✓.
@@ -158,6 +181,6 @@
 
 ## 8. Следующий шаг
 
-1. **3c.7b-3** (P6: upload drawer + pipeline) — **только по явной команде человека** (3c.7b-2 + 3c.7b-2a + 3c.7b-2b слиты в `main`, merge `5c11719`, 2026-12-08).
-2. **3c.7b-4** (P7: 3D-сцена в вьюере + `auth-object.glb`) и остальные экраны Фазы 3 — **только по явной команде человека**.
-3. После закрытия Фазы 3 — **Фаза 6** (RabbitMQ + Processing Worker) по `IMPLEMENTATION_PLAN.md`.
+1. **Слияние 3c.7b-3** человеком (`step/3c7b3-upload-drawer` → `main`; пуш — за человеком).
+2. **3c.7b-4** (P7: 3D-сцена вьюера + адаптивный менеджер качества + `auth-object.glb` ≤ ~300 КБ) — **отложен до после Фазы 6**, только по явной команде.
+3. Затем **Фаза 6** (RabbitMQ + Processing Worker) по `IMPLEMENTATION_PLAN.md`.
