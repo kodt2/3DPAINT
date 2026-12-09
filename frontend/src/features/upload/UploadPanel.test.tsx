@@ -104,7 +104,7 @@ describe('UploadPanel (step 3c.7b-3)', () => {
     );
 
     const link = screen.getByRole('link', { name: 'Открыть' });
-    expect(link.getAttribute('href')).toBe('/spa/models/model-1');
+    expect(link.getAttribute('href')).toBe('/models/model-1');
   });
 
   it('shows the server message and a retry only for retryable failures', () => {

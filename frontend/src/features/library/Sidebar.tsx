@@ -223,10 +223,15 @@ export function Sidebar({ open, onOpenChange, onUploadClick, activeUploads }: Si
                 <span>Библиотека</span>
               </Link>
             </li>
-            <li>
+            <li className="sidebar-upload-item">
               <button
                 type="button"
-                className="sidebar-nav-item"
+                className="sidebar-upload-trigger"
+                aria-label={
+                  activeUploads > 0
+                    ? `Загрузить, активных загрузок: ${activeUploads}`
+                    : 'Загрузить'
+                }
                 onClick={() => {
                   // Close the mobile menu first (otherwise the click is
                   // swallowed by the backdrop / focus trap), then open the
@@ -251,12 +256,12 @@ export function Sidebar({ open, onOpenChange, onUploadClick, activeUploads }: Si
                   <path d="M4 20h16" />
                 </svg>
                 <span>Загрузить</span>
-                {activeUploads > 0 && (
-                  <span className="sidebar-upload-badge" aria-hidden="true">
-                    {activeUploads}
-                  </span>
-                )}
               </button>
+              {activeUploads > 0 && (
+                <span className="sidebar-upload-badge" aria-hidden="true">
+                  {activeUploads}
+                </span>
+              )}
             </li>
           </ul>
         </nav>

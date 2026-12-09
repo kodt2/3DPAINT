@@ -553,11 +553,19 @@
 
 /* ===== Upload triggers + global drag overlay (step 3c.7b-3) ===== */
 
-/* The count badge of the «Загрузить» nav button (sidebar). White on
-   --accent = 6.0:1 (AA). margin-left: auto is shared with
-   upload-drawer.css (same value). */
+/* The count badge of the «Загрузить» nav entry (sidebar). It sits NEXT to the
+   button, not inside it: a visible badge inside a labelled button is an
+   axe label-content-name-mismatch (the number is not part of the accessible
+   name). White on --accent = 6.0:1 (AA). */
+.sidebar-upload-item {
+  position: relative;
+}
+
 .sidebar-upload-badge {
-  margin-left: auto;
+  position: absolute;
+  top: 50%;
+  right: 0.75rem;
+  transform: translateY(-50%);
   min-width: 1.4rem;
   padding: 0.1rem 0.45rem;
   border-radius: var(--radius-pill);

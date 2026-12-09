@@ -73,7 +73,9 @@ export function UploadQueueItem({ item }: UploadQueueItemProps) {
           </>
         )}
         {status.state === 'done' && modelId !== undefined && (
-          <Link className="upload-row-open" to={`/spa/models/${modelId}`}>
+          // The router runs with basename="/spa": the path must NOT repeat
+          // the prefix (a `/spa/models/...` target 404s).
+          <Link className="upload-row-open" to={`/models/${modelId}`}>
             Открыть
           </Link>
         )}
