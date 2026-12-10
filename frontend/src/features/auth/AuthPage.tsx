@@ -1,8 +1,33 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, login, meQueryKey, register, useMe } from '../../api/auth';
+import { EffectsToggle } from './EffectsToggle';
+import { readEffectsMode, writeEffectsMode } from './scene/effects';
+import { AUTH_SCENE_STILL_URL } from './scene/auth-scene-still';
+import type { AuthVisualStage } from './scene/auth-scene-renderer';
+import type { EffectsMode } from './scene/quality';
+import { isWebGLAvailable } from '../viewer/webgl';
 import './auth.css';
+
+/**
+ * The scene chunk is imported only when it is needed and only after the form
+ * has painted (see the scheduling effect below): three.js must stay out of
+ * the initial bundle (PORT_PLAN §5). `AuthScene` is the only module that
+ * reaches into `scene/auth-scene-renderer`, so the dynamic import is the
+ * single chunk boundary.
+ */
+const AuthScene = lazy(() => import('./AuthScene'));
 
 type AuthSide = 'login' | 'register';
 
@@ -54,6 +79,49 @@ export function AuthPage() {
   // Flip transition is armed after the first frame (direct loads do not
   // animate — see .auth-flip.is-ready in auth.css).
   const [flipReady, setFlipReady] = useState(false);
+
+  // --- 3D scene (3c.7b-4) ----------------------------------------------
+  // Capability and preference are read once: they decide whether the lazy
+  // chunk is fetched at all.
+  const [webglAvailable] = useState(() => isWebGLAvailable());
+  const [effectsMode, setEffectsMode] = useState<EffectsMode>(() => readEffectsMode());
+  const [sceneEnabled, setSceneEnabled] = useState(false);
+  const [sceneLive, setSceneLive] = useState(false);
+  const [stillVisible, setStillVisible] = useState(true);
+  // Number of filled register fields: it drives the material stages.
+  const [registerFilled, setRegisterFilled] = useState(0);
+
+  const effectsOff = effectsMode === 'off';
+
+  /**
+   * Start the scene only after the first frame of the form: the login screen
+   * must paint (and stay interactive) before three.js is even fetched.
+   */
+  useEffect(() => {
+    if (!webglAvailable || effectsOff) return undefined;
+    const idle = (
+      window as Window & {
+        requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
+        cancelIdleCallback?: (handle: number) => void;
+      }
+    ).requestIdleCallback;
+    if (idle) {
+      const handle = idle(() => setSceneEnabled(true), { timeout: 2_000 });
+      return () => (window as unknown as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback?.(handle);
+    }
+    const timer = window.setTimeout(() => setSceneEnabled(true), 200);
+    return () => window.clearTimeout(timer);
+  }, [webglAvailable, effectsOff]);
+
+  const handleEffectsMode = useCallback((mode: EffectsMode) => {
+    writeEffectsMode(mode);
+    setEffectsMode(mode);
+  }, []);
+
+  const stage = useMemo<AuthVisualStage>(
+    () => ({ mode: side, filled: side === 'register' ? registerFilled : 0 }) as AuthVisualStage,
+    [side, registerFilled],
+  );
   useEffect(() => {
     const raf = requestAnimationFrame(() => setFlipReady(true));
     return () => cancelAnimationFrame(raf);
@@ -98,8 +166,30 @@ export function AuthPage() {
           continuously instead of being cut into a vertical seam. */}
       <div className="auth-lamps" aria-hidden="true" />
       <div className="auth-visual">
-        {/* 3c.7b-4: the Three.js scene (auth-object.glb) mounts here. */}
-        <div className="auth-scene" data-auth-scene aria-hidden="true" />
+        {/* 3c.7b-4: the still image is always there; the live scene fades in
+            over it once the lazy chunk has drawn its first frame. */}
+        <div
+          className="auth-scene"
+          data-auth-scene
+          data-auth-scene-state={sceneLive ? 'live' : 'still'}
+          aria-hidden="true"
+        >
+          {stillVisible && (
+            <img
+              className="auth-scene-still"
+              data-auth-scene-still
+              src={AUTH_SCENE_STILL_URL}
+              alt=""
+              draggable={false}
+              onError={() => setStillVisible(false)}
+            />
+          )}
+          {webglAvailable && sceneEnabled && !effectsOff && (
+            <Suspense fallback={null}>
+              <AuthScene stage={stage} mode={effectsMode} onLiveChange={setSceneLive} />
+            </Suspense>
+          )}
+        </div>
         <header className="auth-brand">
           <div className="auth-brand-logo">
             3D<span>PAINT</span>
@@ -110,6 +200,9 @@ export function AuthPage() {
           <h1>{HERO[heroSide].title}</h1>
           <p>{HERO[heroSide].subtitle}</p>
         </div>
+        {webglAvailable && (
+          <EffectsToggle mode={effectsMode} onChange={handleEffectsMode} />
+        )}
         <div className="auth-sr-only" role="status" aria-live="polite">
           {announcement}
         </div>
@@ -154,6 +247,7 @@ export function AuthPage() {
               hidden={side !== 'register'}
               active={side === 'register'}
               busy={mePending}
+              onFilledChange={setRegisterFilled}
             />
           </div>
         </div>
@@ -361,10 +455,13 @@ function RegisterFace({
   hidden,
   active,
   busy,
+  onFilledChange,
 }: {
   hidden: boolean;
   active: boolean;
   busy: boolean;
+  /** Number of non-empty fields -> the scene's material stage (3c.7b-4). */
+  onFilledChange?: (filled: number) => void;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -376,6 +473,13 @@ function RegisterFace({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+
+  const filled = [fullName, birthDate, loginValue, password].filter(
+    (value) => value.trim().length > 0,
+  ).length;
+  useEffect(() => {
+    onFilledChange?.(filled);
+  }, [filled, onFilledChange]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

@@ -60,8 +60,11 @@
 }
 
 /*
- * 3c.7b-4 placeholder: the Three.js scene (auth-object.glb) mounts here.
- * It is decorative (aria-hidden) until the scene ships.
+ * 3c.7b-4: the scene layer. It fills the visual column only, so the model can
+ * never sit under the glass card (the card's backdrop-filter stays the only
+ * one on the screen — a blur over a WebGL canvas would force a full-viewport
+ * composite on every frame, ADR 0022). The layer is decorative: aria-hidden,
+ * and pointer-events: none so the form stays fully clickable through it.
  */
 .auth-scene {
   position: absolute;
@@ -70,10 +73,110 @@
   pointer-events: none;
 }
 
+/* The still frame: what a visitor without WebGL (or with effects off) sees,
+   and what covers the live canvas until its first frame is drawn. */
+.auth-scene-still,
+.auth-scene-canvas-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* object-fit: cover keeps the composition on very wide/narrow columns. */
+.auth-scene-still {
+  object-fit: cover;
+  object-position: 50% 62%;
+  opacity: 1;
+  transition: opacity 420ms ease;
+}
+
+.auth-scene-canvas-host {
+  /* Hidden until a real frame exists: no black flash before the GLB loads. */
+  opacity: 0;
+  transition: opacity 420ms ease;
+}
+
+.auth-scene-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.auth-scene[data-auth-scene-state='live'] .auth-scene-canvas-host {
+  opacity: 1;
+}
+
+.auth-scene[data-auth-scene-state='live'] .auth-scene-still {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-scene-still,
+  .auth-scene-canvas-host {
+    transition: none;
+  }
+}
+
 .auth-visual > .auth-brand,
 .auth-visual > .auth-hero {
   position: relative;
   z-index: 1;
+}
+
+/* ===== «Эффекты» switch (3c.7b-4) ===== */
+
+.auth-effects {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1.4rem;
+  pointer-events: auto;
+  font-size: 0.82rem;
+}
+
+.auth-effects-label {
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.auth-effects-group {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--glass-panel);
+}
+
+.auth-effects-option {
+  padding: 0.28rem 0.7rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.auth-effects-option:hover {
+  color: var(--text-main);
+}
+
+.auth-effects-option-active {
+  background: var(--glass-strong);
+  color: var(--text-main);
+}
+
+.auth-effects-option:focus-visible {
+  outline: 2px solid var(--auth-neon-cyan);
+  outline-offset: 2px;
 }
 
 .auth-brand-logo {
