@@ -120,17 +120,14 @@ builder.Services.Configure<PresignedUploadOptions>(
     builder.Configuration.GetSection(PresignedUploadOptions.SectionName));
 builder.Services.AddHttpClient("s3");
 builder.Services.AddScoped<IUploadCompletionService, UploadCompletionService>();
-builder.Services.AddScoped<ISynchronousFinalizer, SynchronousFinalizer>();
 builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
 
 // --- Messaging (step 6.1, ADR 0004 + ADR 0023) ------------------------------
-// The RabbitMQ host/credentials and the behaviour flags are read EAGERLY here
-// (like MaxUploadBytes above) for the registration decision only: the Models
-// integration-test stand sets MODELS_FINALIZE_WITHOUT_PROCESSOR=true through
-// the environment and therefore registers no bus at all. The BEHAVIOUR reads
-// the same settings lazily (below), so a test can switch a single class to the
-// asynchronous path and inject its own IModelEventPublisher.
-if (!ReadMessagingOptions(builder.Configuration).FinalizeWithoutProcessor)
+// Messaging is always registered (step 6.3 removed the TEMP
+// "finalize without processor" mode): Models publishes ModelUploaded through
+// the EF Outbox and consumes ModelProcessed/ModelProcessingFailed. The
+// integration-test stand injects its own IModelEventPublisher (a test
+// processor) instead of a broker.
 {
     builder.Services.AddScoped<IModelEventPublisher, MassTransitModelEventPublisher>();
     builder.Services.AddMassTransit(x =>
@@ -194,10 +191,6 @@ if (!ReadMessagingOptions(builder.Configuration).FinalizeWithoutProcessor)
             });
         });
     });
-}
-else
-{
-    builder.Services.AddScoped<IModelEventPublisher, NotConfiguredModelEventPublisher>();
 }
 
 // The behaviour flags, read on first use (after the host is built), so the
@@ -635,8 +628,8 @@ static MinioOptions ReadMinioOptions(IConfiguration configuration)
 
 /// <summary>
 /// Messaging settings from the top-level environment variables (ADR 0023):
-/// RABBITMQ_HOST/PORT/USER/PASSWORD/VHOST, MODELS_FINALIZE_WITHOUT_PROCESSOR
-/// and PROCESSING_STUCK_TIMEOUT_SECONDS. Missing values fall back to the
+/// RABBITMQ_HOST/PORT/USER/PASSWORD/VHOST, PROCESSING_STUCK_TIMEOUT_SECONDS
+/// and the Processing sweep settings. Missing values fall back to the
 /// defaults of <see cref="MessagingOptions"/>.
 /// </summary>
 static MessagingOptions ReadMessagingOptions(IConfiguration configuration)
@@ -652,11 +645,6 @@ static MessagingOptions ReadMessagingOptions(IConfiguration configuration)
     if (int.TryParse(configuration["RABBITMQ_PORT"], out var port))
     {
         options.Port = port;
-    }
-
-    if (bool.TryParse(configuration["MODELS_FINALIZE_WITHOUT_PROCESSOR"], out var finalizeWithoutProcessor))
-    {
-        options.FinalizeWithoutProcessor = finalizeWithoutProcessor;
     }
 
     if (double.TryParse(configuration["PROCESSING_STUCK_TIMEOUT_SECONDS"], out var stuckTimeout))

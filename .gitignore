@@ -389,3 +389,7 @@ IMPLEMENTATION_PLAN.md
 /.smoke.sh
 /.validate-*.sh
 /.jwtbearer-handler.cs
+
+# Processing renderer assets: generated from frontend/node_modules/three at
+# image build time (npm ci) or by scripts/sync-three-assets.mjs locally (6.3).
+services/processing/src/processing/assets/three/

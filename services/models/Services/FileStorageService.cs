@@ -166,18 +166,6 @@ public class FileStorageService : IFileStorageService
         return buffer.AsSpan(0, read).ToArray();
     }
 
-    public Task<string> CreatePreviewForModelAsync(Model model, CancellationToken cancellationToken = default)
-    {
-        // The same placeholder-preview mechanism the v1 upload uses
-        // (CreateAndUploadThumbnailAsync): the real thumbnails come with the
-        // processing pipeline in Phase 6 (ADR 0021 §5).
-        return CreateAndUploadThumbnailAsync(
-            model.owner_id,
-            model.id,
-            string.IsNullOrWhiteSpace(model.original_file_name) ? model.name : model.original_file_name,
-            cancellationToken);
-    }
-
     public async Task DeleteObjectAsync(string objectKey, CancellationToken cancellationToken = default)
     {
         try
@@ -255,41 +243,4 @@ public class FileStorageService : IFileStorageService
             }
         }
     }
-
-    private async Task<string> CreateAndUploadThumbnailAsync(string userId, Guid fileId, string fileName, CancellationToken cancellationToken)
-    {
-        var extension = Path.GetExtension(fileName).TrimStart('.').ToUpperInvariant();
-        var label = fileName.Length > 24 ? fileName[..24] + "…" : fileName;
-
-        var svg = $"""
-            <svg xmlns='http://www.w3.org/2000/svg' width='512' height='320'>
-              <defs>
-                <linearGradient id='g' x1='0%' y1='0%' x2='100%' y2='100%'>
-                  <stop offset='0%' stop-color='#171726'/>
-                  <stop offset='100%' stop-color='#1f0e32'/>
-                </linearGradient>
-              </defs>
-              <rect width='100%' height='100%' fill='url(#g)'/>
-              <rect x='24' y='24' width='464' height='272' rx='24' fill='none' stroke='#00F0FF' stroke-width='3' stroke-opacity='0.6'/>
-              <text x='48' y='130' fill='#ffffff' font-size='52' font-family='Inter, Arial, sans-serif'>{extension}</text>
-              <text x='48' y='190' fill='#9ca4bc' font-size='24' font-family='Inter, Arial, sans-serif'>{System.Security.SecurityElement.Escape(label)}</text>
-            </svg>
-            """;
-
-        var thumbnailPath = $"{userId}/thumbnails/{fileId}.svg";
-        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(svg));
-
-        var args = new PutObjectArgs()
-            .WithBucket(_options.BucketName)
-            .WithObject(thumbnailPath)
-            .WithStreamData(stream)
-            .WithObjectSize(stream.Length)
-            .WithContentType("image/svg+xml");
-
-        await _minioClient.PutObjectAsync(args, cancellationToken);
-
-        return thumbnailPath;
-    }
 }
-
-

@@ -99,3 +99,45 @@ Meshopt) и Blender (другой шейдинг, больше образ).
 «внешний URI не делает запросов» + идемпотентность), Models 100, Gateway 115,
 frontend 178, e2e 106/3 skipped, e2e-https 108/1 skipped, нагрузка 21 подряд и 8
 параллельно — все `Ready`, `make verify-full` PASS.
+
+## Шаг 6.3 — финализация Фазы 6 (2026-12-09, ветка `step/6.3-finalize-processing`)
+
+Финальный шаг фазы: убрать временное, закрыть дублирование ассетов, добавить
+наблюдаемость и операционные процедуры.
+
+1. **Ассеты рендера больше не в git.** ~2.6 МБ three.js/Draco/Meshopt, которые в
+   6.2 были закоммичены, теперь приносит build-stage образа (`npm ci` по
+   `frontend/package-lock.json` → `/app/three-assets`), а для локальных прогонов —
+   `services/processing/scripts/sync-three-assets.mjs`. Рассинхрон версий ловят
+   `scripts/check-three-version.mjs` (`make verify`) и pytest. Сеть нужна только
+   при сборке образа (runtime ничего не скачивает).
+2. **Временное удалено:** `MODELS_FINALIZE_WITHOUT_PROCESSOR`, `ISynchronousFinalizer`/
+   `SynchronousFinalizer`, `NotConfiguredModelEventPublisher` и серверный
+   SVG-превью. Единственный путь — асинхронный. Стенд Models-тестов получил
+   собственный брокер и **тестовый процессор** (`tests/TestProcessor.cs`),
+   который применяет эффекты воркера; `ModelMessagingTests` снимает регистрации
+   MassTransit и ставит свой in-memory bus.
+3. **Коды и повтор:** `contracts/events/failure-codes.json` согласован с
+   `ModelRetryService.NonRetryableCodes` (C#-тест), vitest и pytest; постоянные
+   причины (`not_glb`, `corrupt`, `limits_exceeded`, `unsupported_*`) — кнопки
+   «Повторить» нет, сервер отвечает 409; временные (`timeout`, `render_failed`,
+   `internal`, `processing_error`, `renderer_unavailable`, `enqueue_failed`,
+   `processing_timeout`) — кнопка есть.
+4. **Наблюдаемость:** `/health/ready` Processing (`broker`, `s3`, версия three,
+   наличие ассетов, счётчики), периодическая строка `event=processing_metrics`,
+   `modelId`+`correlationId` в логах задач, `make queues` (глубина inbox+DLQ,
+   dev-only), `make audit-storage` (отчёт «в S3 без строки» / «строка без
+   объекта», ничего не удаляет), клапан `PROCESSING_MAX_TASKS` для перезапуска
+   воркера после N задач.
+5. **RUNBOOK.md** и **`make acceptance`** (одноразовый стенд, свежие тома:
+   регистрация → загрузка (обычный/Draco/Meshopt) → Ready → непустое превью →
+   вьюер → битый файл без «Повторить» → удаление → отсутствие сирот → пауза
+   Processing и восстановление; компактный PASS/FAIL).
+
+**Блокер прогона:** `make test-models`/`make test` не выполняются в текущем
+окружении — `api.nuget.org` недоступен (NU1301), локальный кэш NuGet неполный
+(в старом томе нет MassTransit 8.5.12). Python-часть и сборка образа processing
+проверены; .NET-изменения 6.3 ожидают прогона (TD-51). Дополнительно в 6.3
+сделан общий кэш NuGet (`models-test-nuget-cache`, external volume) и
+`--network none`-совместимая сборка, чтобы стенды не зависели от доступности
+nuget.org, когда кэш полон.

@@ -354,19 +354,43 @@ public sealed class ModelMessagingTests : IAsyncLifetime
     // helpers
     // =====================================================================
 
+    /// <summary>
+    /// Drops the application's MassTransit registrations (a host may call
+    /// AddMassTransit only once) before the test installs its in-memory bus.
+    /// </summary>
+    private static void RemoveMassTransitRegistrations(IServiceCollection services)
+    {
+        static bool IsMassTransit(Type? type) =>
+            type?.Namespace?.StartsWith("MassTransit", StringComparison.Ordinal) == true;
+
+        foreach (var descriptor in services.ToList())
+        {
+            if (IsMassTransit(descriptor.ServiceType)
+                || IsMassTransit(descriptor.ImplementationType)
+                || IsMassTransit(descriptor.ImplementationFactory?.Method.DeclaringType))
+            {
+                services.Remove(descriptor);
+            }
+        }
+    }
+
     /// <summary>A factory with a real MassTransit bus over the in-memory transport.</summary>
     private ModelsAppFactory NewFactory(bool deliverOutbox = true)
         => new(_jwks.Url)
         {
             ExtraConfig = new Dictionary<string, string?>
             {
-                // The async path of complete()/retry(): the event goes through
-                // the outbox instead of the synchronous TEMP finalizer.
-                ["MODELS_FINALIZE_WITHOUT_PROCESSOR"] = "false",
                 ["PROCESSING_TIMEOUT_MINUTES"] = "30",
             },
             TestServices = services =>
             {
+                // The application now ALWAYS registers MassTransit (the TEMP
+                // "no messaging" mode was removed in 6.3), so the test host
+                // first drops every MassTransit registration and then installs
+                // its own bus over the in-memory transport (ADR 0023: the same
+                // serializer, outbox and consumers; only the transport differs).
+                RemoveMassTransitRegistrations(services);
+
                 // The app starts its background sweeps at boot; in the tests
                 // they would mutate the rows under assertion (and make the
                 // timeout test a race). The tests call the sweep explicitly.
@@ -383,9 +407,10 @@ public sealed class ModelMessagingTests : IAsyncLifetime
                 services.AddSingleton<ThrowingPublisher>();
                 services.AddSingleton<RecordingPublisher>();
                 services.RemoveAll<IModelEventPublisher>();
-                // The app skipped its messaging block (the stand exports
-                // MODELS_FINALIZE_WITHOUT_PROCESSOR=true), so the production
-                // publisher has to be registered here for the proxy to reuse it.
+                // The stand's default test services replaced the application
+                // publisher with the fake one; the proxy needs the production
+                // publisher to reuse it (the real in-memory bus is registered
+                // below in the same collection).
                 services.AddScoped<MassTransitModelEventPublisher>();
                 services.AddScoped<IModelEventPublisher, RecordingPublisherProxy>();
 

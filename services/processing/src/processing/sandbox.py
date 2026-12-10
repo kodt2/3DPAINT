@@ -39,9 +39,35 @@ import websockets
 from .glb import GlbLimits, GlbValidationError, parse_and_validate_glb
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
-THREE_DIR = ASSETS_DIR / "three"
-DRACO_DIR = THREE_DIR / "examples" / "jsm" / "libs" / "draco" / "gltf"
 RENDER_HTML = ASSETS_DIR / "render.html"
+# Configured asset root (container: /app/three-assets, generated at build time
+# from frontend/package-lock.json); the service-local directory is the fallback
+# for local runs (`make test-processing` syncs it first).
+CONFIGURED_ASSETS_DIR = os.environ.get("THREE_ASSETS_DIR", "").strip()
+THREE_DIR = (
+    Path(CONFIGURED_ASSETS_DIR)
+    if CONFIGURED_ASSETS_DIR
+    else ASSETS_DIR / "three"
+)
+DRACO_DIR = THREE_DIR / "examples" / "jsm" / "libs" / "draco" / "gltf"
+
+
+def three_version() -> str:
+    """three.js version of the bundled assets (empty when unknown)."""
+    version_file = THREE_DIR / "VERSION"
+    package_file = THREE_DIR / "package.json"
+    if version_file.is_file():
+        return version_file.read_text(encoding="utf-8").strip()
+    if package_file.is_file():
+        import json as _json
+
+        return str(_json.loads(package_file.read_text(encoding="utf-8")).get("version", ""))
+    return ""
+
+
+def assets_ready() -> bool:
+    """True when the renderer assets are present (used by /health/ready)."""
+    return (THREE_DIR / "build" / "three.module.js").is_file() and RENDER_HTML.is_file()
 
 _CHROMIUM_CACHE_PATTERNS = (
     "chromium-*/chrome-linux*/chrome",

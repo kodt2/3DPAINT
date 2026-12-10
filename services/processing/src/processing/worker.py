@@ -33,6 +33,7 @@ from .events import (
 )
 from .fake import fake_process
 from .glb import GlbLimits
+from .metrics import METRICS
 from .s3 import S3Storage, preview_key, processed_glb_key
 from .sandbox import find_chromium_binary, run_sandboxed_task
 
@@ -219,8 +220,10 @@ class ProcessingWorker:
             )
 
             total_ms = (time.perf_counter() - t_start) * 1000.0
+            METRICS.record_processed(total_ms)
             self._log.info(
                 "model_processed",
+                correlation_id=str(event.correlation_id),
                 model_id=model_id,
                 input_bytes=actual_bytes,
                 glb_key=glb_key,
@@ -261,8 +264,10 @@ class ProcessingWorker:
         await self._publisher.publish(
             self._settings.model_processing_failed_exchange, failed.to_json()
         )
+        METRICS.record_failed(code)
         self._log.warning(
             "model_processing_failed",
+            correlation_id=str(event.correlation_id),
             model_id=str(event.model_id),
             code=code,
             reason=reason,

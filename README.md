@@ -75,6 +75,11 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 `Uploaded/Processing`. Внешние URI в glTF запрещены, сеть воркера ограничена
 S3 и брокером (`processing-net`, `internal: true`), контейнер — read-only rootfs
 с tmpfs. Фейковый режим (`PROCESSING_FAKE=true`) остался только для отладки.
+Ассеты three.js/декодеров в образ приносит build-stage из `frontend/package-lock.json`
+(`npm ci`; в git их нет — локально копирует `services/processing/scripts/sync-three-assets.mjs`,
+расхождение версий ловит `make verify`). Операционные процедуры (очереди, DLQ,
+повтор, лимиты, осиротевшие объекты, реплики) — `docs/RUNBOOK.md`; проверки:
+`make queues`, `make audit-storage`, `make acceptance`.
 
 Запуск и переменные (полный список — `infra/env/.env.example`):
 
@@ -85,7 +90,10 @@ docker compose -f infra/compose.yml -f infra/compose.override.yml logs -f proces
 
 | Переменная | Смысл |
 |---|---|
-| `PROCESSING_FAKE` | `false` (по умолчанию) — реальный разбор и рендер; `true` — фейковый процессор (отладка/6.1) |
+| `PROCESSING_FAKE` | `false` (по умолчанию) — реальный разбор и рендер; `true` — фейковый процессор (отладка) |
+| `PROCESSING_METRICS_INTERVAL_SECONDS` | период строки `processing_metrics` в логе (60) |
+| `PROCESSING_MAX_TASKS` | защитный клапан: завершить воркер после N задач (0 — выключено) |
+| `THREE_ASSETS_DIR` | каталог ассетов рендера (`/app/three-assets` в образе) |
 | `PROCESSING_TIMEOUT_SECONDS` | жёсткий дедлайн одного прогона воркера (300) |
 | `PROCESSING_TASK_TIMEOUT_SECONDS` | дедлайн дочерней задачи (разбор+рендер), убивается с группой процессов (120) |
 | `MAX_PROCESSING_BYTES` / `MAX_POLYGONS` / `MAX_VERTICES` | лимиты недоверенного файла (256 МиБ / 2 млн полигонов / 2 млн вершин) |

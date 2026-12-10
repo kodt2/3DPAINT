@@ -41,11 +41,5 @@ public interface IFileStorageService
     /// Creates the model's preview object (placeholder SVG; TEMP until
     /// Phase 6, ADR 0021 §5) and returns its key.
     /// </summary>
-    Task<string> CreatePreviewForModelAsync(Model model, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Deletes a single object. S3 DELETE is a no-op for a missing object,
-    /// so the call is idempotent.
-    /// </summary>
     Task DeleteObjectAsync(string objectKey, CancellationToken cancellationToken = default);
 }

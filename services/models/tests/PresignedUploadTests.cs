@@ -85,9 +85,18 @@ public sealed class PresignedUploadTests : IAsyncLifetime
                 root);
     }
 
+    /// <summary>
+    /// complete() + the test processor (step 6.3): complete only QUEUES the
+    /// model, so the stand's TestProcessor applies what the real worker does
+    /// (artifacts + statistics + Ready) before the assertions run.
+    /// </summary>
     private async Task<HttpResponseMessage> CompleteAsync(string token, string id)
-        => await ApiHelpers.Send(_factory, HttpMethod.Post, $"/api/models/{id}/complete",
-            jwtToken: token);
+    {
+        var response = await ApiHelpers.Send(
+            _factory, HttpMethod.Post, $"/api/models/{id}/complete", jwtToken: token);
+        await _factory.Services.GetRequiredService<TestProcessor>().DrainAsync();
+        return response;
+    }
 
     private async Task<JsonElement> GetDetailAsync(string token, string id)
     {

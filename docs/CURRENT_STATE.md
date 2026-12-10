@@ -137,6 +137,20 @@
 
 **Ждёт человека:** принять и слить `step/6.2-processing-real`. 6.3 (удаление TEMP-режима `MODELS_FINALIZE_WITHOUT_PROCESSOR`) — только по команде.
 
+## 2g. Шаг 6.3 (финализация Фазы 6: ассеты, TEMP, наблюдаемость, RUNBOOK) (2026-12-09, частично проверен)
+
+Ветка `step/6.3-finalize-processing` (от `main` tip `8901e22` = merge 6.2).
+
+- **Ассеты:** `assets/three` убраны из git; образ собирает их build-stage'ом (`npm ci` по `frontend/package-lock.json`, копия в `/app/three-assets`, `THREE_ASSETS_DIR`), локально — `services/processing/scripts/sync-three-assets.mjs`. `scripts/check-three-version.mjs` (в `make verify`) и pytest-тест падают при расхождении версий frontend/processing. Сеть нужна только на сборке образа.
+- **TEMP удалён:** `MODELS_FINALIZE_WITHOUT_PROCESSOR`, `ISynchronousFinalizer`/`SynchronousFinalizer`, `NotConfiguredModelEventPublisher`, серверный SVG-превью (`CreatePreviewForModelAsync`/`CreateAndUploadThumbnailAsync`). Стенд Models-тестов: собственный broker + `TestProcessor` (применяет эффекты воркера: артефакты, статистика, Ready) вместо флага; `ModelMessagingTests` снимает регистрации MassTransit и ставит свой in-memory bus.
+- **Коды:** `contracts/events/failure-codes.json` — источник истины по ретраибельности; сверяется C#-тестом (`ModelRetryService.NonRetryableCodes`), vitest и pytest; постоянные коды → нет кнопки «Повторить» (409 на API), временные → кнопка есть.
+- **Наблюдаемость:** `/health/ready` Processing отдаёт `broker`, `s3`, `three_version`, `renderer_assets`, `metrics` (processed/failed/failed_by_code/average_ms/tasks); раз в `PROCESSING_METRICS_INTERVAL_SECONDS` — строка `event=processing_metrics`; логи задач содержат `modelId`+`correlationId`; `make queues` (dev-only, management API, глубина inbox+DLQ), `make audit-storage` (отчёт S3↔БД, ничего не удаляет), защитный клапан `PROCESSING_MAX_TASKS`.
+- **Документы:** `docs/RUNBOOK.md` (диагностика, DLQ, повтор, лимиты, сироты, реплики, безопасность), поправки в ADR 0023/0024, README.
+- **Проверено:** `make test-processing` — 35 тестов + три-версия guard; сборка образа processing с ассетами из npm; `docker run` проверка `three_version=0.187.0, assets ready=true`.
+- **НЕ проверено (TD-51):** .NET-тесты и `make verify-full` — `api.nuget.org` недоступен (NU1301), локальный NuGet-кэш неполный; `make test-models` падает на restore. Изменения Models (п. «TEMP удалён») написаны, прогон ожидается после восстановления сети.
+
+**Ждёт человека:** принять ветку, восстановить доступ к nuget.org и прогнать `make test-models` + `make verify-full`; затем `make acceptance`.
+
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)

@@ -155,3 +155,38 @@
   (`CHROMIUM_NO_SANDBOX=false`).
 * Реальный рендер зависит от `chromium` в образе: обновление базового образа —
   отдельное решение (проверять `processing.spec.ts` + pytest).
+
+## Поправка 6.3 (2026-12-09): ассеты из npm при сборке, ретраи, наблюдаемость
+
+1. **Ассеты three.js больше не лежат в git.** В релизе 6.2 ~2.6 МБ (three +
+   Draco/Meshopt) были закоммичены в `services/processing/src/processing/assets/three`.
+   Теперь их получает **build-stage образа** (`FROM node:... AS three-assets` →
+   `npm ci` по `frontend/package.json` + `frontend/package-lock.json`) и копирует
+   в `/app/three-assets` (`THREE_ASSETS_DIR`). Сеть нужна только на сборке
+   образа, во время работы контейнер ничего не скачивает. Для локальных прогонов
+   тот же набор копирует `services/processing/scripts/sync-three-assets.mjs` из
+   `frontend/node_modules/three`; каталог в `.gitignore`.
+   Рассинхрон версий ловит `scripts/check-three-version.mjs` (в `make verify`) и
+   pytest-тест `test_three_assets_match_the_frontend_lockfile`.
+2. **Ретраибельность кодов** закреплена контрактом
+   `contracts/events/failure-codes.json`: повторяемые (`timeout`,
+   `render_failed`, `internal`, `processing_error`, `renderer_unavailable`,
+   `enqueue_failed`, `processing_timeout`) → кнопка «Повторить» есть; постоянные
+   (`not_glb`, `corrupt`, `limits_exceeded`, `file_too_large`, `limit_exceeded`,
+   `unsupported_extension`, `unsupported_compression`, `size_mismatch`) → кнопки
+   нет, сервер отвечает 409 с `failureCode`. Согласованность проверяют
+   C#-тест, vitest и pytest.
+3. **Наблюдаемость без внешних систем.** `/health/ready` Processing отдаёт
+   `broker`, `s3`, `three_version`, `renderer_assets` и счётчики
+   (`metrics.processed/failed/failed_by_code/average_processed_ms/tasks`);
+   с той же периодичностью (`PROCESSING_METRICS_INTERVAL_SECONDS`) сводка
+   пишется строкой `event=processing_metrics`. Логи задач несут `modelId` и
+   `correlationId`. Глубина очередей и DLQ — `make queues` (dev, management API),
+   осиротевшие объекты — `make audit-storage` (только отчёт).
+4. **Защитный клапан памяти:** `PROCESSING_MAX_TASKS` (>0) завершает воркер
+   после N задач (событие `processing_worker_recycling`), restart-политика
+   поднимает свежий процесс. По умолчанию 0 — выключено.
+5. **TEMP-режим удалён** (`MODELS_FINALIZE_WITHOUT_PROCESSOR`,
+   `ISynchronousFinalizer`, серверный SVG-превью): единственный путь —
+   асинхронный. Стенд Models-тестов использует тестовый процессор
+   (`services/models/tests/TestProcessor.cs`) и реальный брокер.

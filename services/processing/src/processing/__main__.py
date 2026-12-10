@@ -11,6 +11,7 @@ import structlog
 from .broker import run
 from .config import Settings
 from .health import start_health_server
+from .metrics import METRICS
 
 
 def main() -> None:
@@ -30,16 +31,20 @@ def main() -> None:
         cache_logger_on_first_use=True,
     )
 
-    ready = False
+    readiness: dict[str, object] = {}
 
-    def is_ready() -> bool:
-        return ready
+    def probe() -> tuple[bool, dict[str, object]]:
+        # Ready only when the worker can really work: consumer + S3 + assets.
+        ready = bool(readiness) and bool(readiness.get("s3")) and bool(
+            readiness.get("renderer_assets")
+        )
+        return ready, dict(readiness)
 
-    def mark_ready() -> None:
-        nonlocal ready
-        ready = True
+    def mark_ready(details: dict[str, object] | None = None) -> None:
+        if details:
+            readiness.update(details)
 
-    start_health_server(settings.health_port, is_ready)
+    start_health_server(settings.health_port, probe, METRICS.snapshot)
     structlog.get_logger(__name__).info(
         "processing_worker_starting",
         queue=settings.processing_queue,

@@ -51,6 +51,8 @@ services:
         condition: service_healthy
       models-test-storage:
         condition: service_healthy
+      models-test-rabbitmq:
+        condition: service_healthy
     environment:
       # Needed by the one-shot `migrate` command below (the in-process app
       # under test gets its own connection string from the test factory).
@@ -61,11 +63,16 @@ services:
       # suite assumes).
       ConnectionStrings__DefaultConnection: "Host=models-test-db;Port=5432;Database=models_test;Username=app;Password=app"
       MaxUploadBytes: "10485760"
-      # Step 6.1: the test stand has no Processing worker and no broker,
-      # so the Models service keeps the pre-6.1 synchronous finalize and
-      # registers no messaging at all (the async path is covered by the
-      # dedicated 6.1 tests and by the e2e stand).
-      MODELS_FINALIZE_WITHOUT_PROCESSOR: "true"
+      # Messaging (step 6.3): the stand's broker. These are the top-level keys
+      # Program.ReadMessagingOptions reads.
+      RABBITMQ_HOST: "models-test-rabbitmq"
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: "models"
+      RABBITMQ_PASSWORD: "app"
+      RABBITMQ_VHOST: "3dpaint"
+      # Step 6.3: the stand runs the REAL async path (no TEMP flag); the
+      # test factory replaces IModelEventPublisher with TestProcessor, which
+      # applies what the Processing worker does (artifacts + statistics).
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
     volumes:
@@ -86,10 +93,32 @@ services:
     networks:
       - models-test-net
 
+  # Broker for the stand (step 6.3): the Models service always registers
+  # MassTransit now (the TEMP "no messaging" flag is gone), so the stand needs
+  # a reachable broker. The test factory replaces IModelEventPublisher with
+  # TestProcessor, so nothing is actually published here — the bus just has to
+  # start; ModelMessagingTests installs its own in-memory transport instead.
+  models-test-rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: models
+      RABBITMQ_DEFAULT_PASS: app
+      RABBITMQ_DEFAULT_VHOST: 3dpaint
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - models-test-net
+
 networks:
   models-test-net:
 
 volumes:
-  # NuGet cache for the throwaway stand (restored on first run, then reused
-  # for subsequent runs until the stand is torn down with --volumes).
+  # Explicit name (step 6.3): the NuGet cache is shared by every .NET build
+  # (Makefile `test`/`test-models`) and survives `down -v`, so builds do not
+  # depend on nuget.org being reachable on every run.
   models-test-nuget:
+    name: models-test-nuget-cache
