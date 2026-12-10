@@ -81,9 +81,13 @@ export function AuthPage() {
   const [flipReady, setFlipReady] = useState(false);
 
   // --- 3D scene (3c.7b-4) ----------------------------------------------
-  // Capability and preference are read once: they decide whether the lazy
-  // chunk is fetched at all.
-  const [webglAvailable] = useState(() => isWebGLAvailable());
+  // The WebGL probe is NOT taken during the first render: right after the
+  // document loads, the browser's GPU process may not be ready, and a one-shot
+  // "false" would silently disable the scene for the whole session (measured:
+  // plain headless Chromium answers null at first paint and a working context
+  // ~300 ms later). It is probed again when the idle callback fires — still
+  // after the first frame of the form, which is what PORT_PLAN §5 requires.
+  const [webglAvailable, setWebglAvailable] = useState(false);
   const [effectsMode, setEffectsMode] = useState<EffectsMode>(() => readEffectsMode());
   const [sceneEnabled, setSceneEnabled] = useState(false);
   const [sceneLive, setSceneLive] = useState(false);
@@ -98,7 +102,14 @@ export function AuthPage() {
    * must paint (and stay interactive) before three.js is even fetched.
    */
   useEffect(() => {
-    if (!webglAvailable || effectsOff) return undefined;
+    const enableScene = () => {
+      if (!isWebGLAvailable()) return;
+      // The probe result also decides whether the «Эффекты» switch exists —
+      // it must appear even when the scene is off, otherwise the user could
+      // never turn the effects back on.
+      setWebglAvailable(true);
+      if (!effectsOff) setSceneEnabled(true);
+    };
     const idle = (
       window as Window & {
         requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
@@ -106,12 +117,12 @@ export function AuthPage() {
       }
     ).requestIdleCallback;
     if (idle) {
-      const handle = idle(() => setSceneEnabled(true), { timeout: 2_000 });
+      const handle = idle(enableScene, { timeout: 2_000 });
       return () => (window as unknown as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback?.(handle);
     }
-    const timer = window.setTimeout(() => setSceneEnabled(true), 200);
+    const timer = window.setTimeout(enableScene, 200);
     return () => window.clearTimeout(timer);
-  }, [webglAvailable, effectsOff]);
+  }, [effectsOff]);
 
   const handleEffectsMode = useCallback((mode: EffectsMode) => {
     writeEffectsMode(mode);
