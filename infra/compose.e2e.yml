@@ -7,6 +7,14 @@
 # port. The main/dev/prod stacks never publish it either.
 # Never used by the main or dev stacks.
 services:
+  web:
+    # Step 3c.7b-4: the WebGL specs assert on the live auth scene, so the
+    # stand's SPA is built with the diagnostics hook enabled
+    # (window.__authSceneStats). A normal build has it compiled out.
+    build:
+      args:
+        VITE_E2E_DIAGNOSTICS: "1"
+
   models:
     ports:
       - "${E2E_MODELS_PORT:-18081}:8080"

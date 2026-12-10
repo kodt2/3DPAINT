@@ -8,6 +8,10 @@ RUN npm ci
 COPY . .
 # Production build: base "/", the Gateway serves the SPA under /spa/**
 # (prefix stripped) and the hashed assets under /assets/** (ADR 0011).
+# VITE_E2E_DIAGNOSTICS=1 (the e2e stand only, infra/compose.e2e.yml) exposes
+# window.__authSceneStats so the WebGL specs can assert on the real renderer.
+ARG VITE_E2E_DIAGNOSTICS=0
+ENV VITE_E2E_DIAGNOSTICS=$VITE_E2E_DIAGNOSTICS
 RUN npm run build
 
 # Stage 2: nginx serves the build with an SPA fallback and sane cache rules.

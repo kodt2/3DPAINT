@@ -27,3 +27,15 @@
    заявленным glTF-блокам и покрыта тестом загрузки.
 3. Адаптивный менеджер качества сцены (FPS/DPR/battery/saveData/reduced-motion)
    описан в `PORT_PLAN.md` (P7) и реализуется в том же шаге.
+
+### Оптимизация и использование в SPA (3c.7b-4, 2026-12-09)
+
+| Шаг | Значение |
+|---|---|
+| Пайплайн | `frontend/scripts/optimize-auth-object.mjs` (dev-only): dedup/prune/weld → текстуры 1024 PNG → **512 WebP q82** → Meshopt-геометрия (`--check` сверяет контент-хэш с `src/generated/auth-model-version.ts`) |
+| Размер | **3648 KB → 209 KB (−94.4%)**; текстуры 3153 KB → 85 KB (4 файла) |
+| Исходник | только в истории git (`git show 0f9c868:wwwroot/models/auth-object.glb > .tmp/auth-object.glb`) |
+| В сборке | `frontend/public/assets/models/auth-object.glb` (URL с `?v=<hash>`, `/assets/**` — immutable-кэш) |
+| Статичный кадр | `frontend/public/assets/models/auth-scene-fallback.webp` (~9 KB, реальный кадр сцены; `npm run gen:auth-still`) |
+| До/после | `docs/screenshots/3c7b4-glb-before-after.png` (`npm run compare:auth-object`) |
+| Визуальная проверка | пиксельные метрики одинаковы для исходного и оптимизированного GLB (одна область: 464 vs 475 «ярких» пикселей, одинаковые p90/p99) |

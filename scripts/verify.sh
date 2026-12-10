@@ -8,6 +8,11 @@
 # Full output goes to .tmp/verify-<mode>.log; stdout shows only the failing
 # blocks (the last lines of that block) and the final PASS/FAIL line. The
 # clean-tree check can be skipped for development runs with VERIFY_ALLOW_DIRTY=1.
+#
+# VERIFY_SKIP_DOTNET=1 drops the .NET steps (make test / test-auth / the part
+# of e2e that builds the services). It exists for frontend-only work while
+# nuget.org is unreachable (TD-51) — a merge into main always needs the FULL
+# run, and any report quoting a skipped run must say so explicitly.
 set -uo pipefail
 
 mode="${1:-fast}"
@@ -52,9 +57,14 @@ run "frontend:vitest" bash -c 'cd frontend && npx vitest run src'
 run "frontend:build" bash -c 'cd frontend && npm run build'
 run "frontend:gen-api-check" bash -c 'cd frontend && npm run gen:api:check'
 run "processing:make-test-processing" make test-processing
-run "backend:make-test" make test
+run "frontend:auth-asset-guard" bash -c 'cd frontend && node scripts/optimize-auth-object.mjs --check'
+if [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ]; then
+  run "backend:make-test" make test
+else
+  printf '\n===== backend:make-test (SKIPPED: VERIFY_SKIP_DOTNET=1) =====\n' >>"$log"
+fi
 
-if [ "$mode" = "full" ]; then
+if [ "$mode" = "full" ] && [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ]; then
   run "auth:make-test-auth" make test-auth
   run "e2e:make-e2e" make e2e
   run "e2e:make-e2e-https" make e2e-https

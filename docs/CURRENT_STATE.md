@@ -137,6 +137,17 @@
 
 **Ждёт человека:** принять и слить `step/6.2-processing-real`. 6.3 (удаление TEMP-режима `MODELS_FINALIZE_WITHOUT_PROCESSOR`) — только по команде.
 
+## 2h. Шаг 3c.7b-4 (живая 3D-сцена входа, P7) — 2026-12-09
+
+Ветка `step/3c7b4-auth-scene` (от `main` = merge 6.2).
+
+- **Ассет**: `frontend/public/assets/models/auth-object.glb` — 209 KB (было 3648 KB в истории: −94.4%). Оптимизатор `frontend/scripts/optimize-auth-object.mjs` (gltf-transform + sharp, dev-only): текстуры 1024 PNG → 512 WebP, геометрия Meshopt; URL версионирован контент-хэшем (`src/generated/auth-model-version.ts`, `--check` в `make verify`). Исходник — только в истории git. До/после: `docs/screenshots/3c7b4-glb-before-after.png`.
+- **Статичный кадр**: `frontend/public/assets/models/auth-scene-fallback.webp` (~9 KB), генерируется `npm run gen:auth-still` (реальный кадр сцены из headless-браузера).
+- **Сцена**: `frontend/src/features/auth/scene/auth-scene-renderer.ts` (порт `auth-visuals.js`), `scene/quality.ts` (менеджер качества, 14 unit-тестов), `scene/effects.ts` (localStorage), `AuthScene.tsx` (lazy, собственный canvas, диагностика для e2e), `EffectsToggle.tsx` (Авто/Вкл/Выкл). `AuthPage.tsx` грузит сцену после первого кадра формы и рисует статичный кадр сразу.
+- **Тесты**: vitest 215 (19 новых: качество, effects, probes, компонент), e2e `auth-scene.spec.ts` (живая сцена по пикселям через `chromium-webgl`, реакция на ввод, fallback без WebGL, «Эффекты: Выкл» + reload, 10 заходов без утечки), `design-screenshots-3c7b4.spec.ts` (6 кадров).
+- **Инфра/док**: Playwright-проект `chromium-webgl` (SwiftShader), `VITE_E2E_DIAGNOSTICS` как build-arg стенда, `scripts/verify.sh` (guard ассета + `VERIFY_SKIP_DOTNET`), `npm run screenshots` включает 3c7b4-кадры; обновлены PORT_PLAN (P7/P8 ✅), ADR 0022 (поправка 3c.7b-4), ASSETS.md, README.
+- **Проверено без .NET**: tsc, eslint, vitest, сборка, e2e 3c7b4 (5 passed/3 skipped), скриншоты, guard ассета. **Не проверено:** `axe`/`viewport-overflow` в полном прогоне и `make screenshots` на стенде — нужен `make test`/стенд (NuGet, TD-51).
+
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)

@@ -111,5 +111,25 @@ export default defineConfig({
       },
       testMatch: ['**/viewport-overflow.spec.ts', '**/design-screenshots-3c7b2a.spec.ts'],
     },
+    {
+      // Step 3c.7b-4: the auth screen's live 3D scene needs a WebGL context.
+      // Plain headless Chromium has none, so the live-scene assertions run
+      // here with SwiftShader (the same approach as the processing
+      // renderer). Only the specs that really need WebGL are matched: the
+      // canonical design frames stay on the default project.
+      name: 'chromium-webgl',
+      use: {
+        browserName: 'chromium',
+        launchOptions: {
+          args: [
+            ...chromiumArgs,
+            '--enable-unsafe-swiftshader',
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+          ],
+        },
+      },
+      testMatch: ['**/auth-scene.spec.ts', '**/design-screenshots-3c7b4.spec.ts'],
+    },
   ],
 });

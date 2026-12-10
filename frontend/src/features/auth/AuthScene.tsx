@@ -39,6 +39,26 @@ type NavigatorWithSignals = Navigator & {
 
 const DIAGNOSTICS_ENABLED = import.meta.env.VITE_E2E_DIAGNOSTICS === '1';
 
+/**
+ * E2E-only diagnostics (VITE_E2E_DIAGNOSTICS=1, set by the e2e stand build):
+ * the WebGL specs assert that the canvas really drew the model, that form
+ * input changes it and that repeated visits do not leak renderers. Nothing
+ * here exists in a normal build.
+ */
+interface SceneDebug {
+  created: number;
+  disposed: number;
+  fps: number;
+  state: string;
+}
+type DiagnosticsWindow = Window & {
+  __authSceneDebug?: SceneDebug;
+  __authSceneStats?: () => Record<string, unknown> | null;
+  /** E2E-only: relaxes the FPS floors (SwiftShader is slower than any real
+   * device, so the live-scene specs could never observe a running scene). */
+  __authSceneQualityOverride?: { degradedFps?: number; staticFps?: number };
+};
+
 export default function AuthScene({ stage, mode, onLiveChange }: AuthSceneProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<AuthSceneRenderer | null>(null);
@@ -58,10 +78,24 @@ export default function AuthScene({ stage, mode, onLiveChange }: AuthSceneProps)
     const host = hostRef.current;
     if (!host || !isWebGLAvailable()) return undefined;
 
+    const DEBUG = DIAGNOSTICS_ENABLED
+      ? ((window as DiagnosticsWindow).__authSceneDebug ??= {
+          created: 0,
+          disposed: 0,
+          fps: 0,
+          state: 'full',
+        })
+      : null;
+    let frameCount = 0;
+    let debugWindowStart = 0;
     const navigatorWithSignals = navigator as NavigatorWithSignals;
+    const override = DEBUG
+      ? (window as DiagnosticsWindow).__authSceneQualityOverride
+      : undefined;
     const quality = new QualityManager(
       {
         fullDpr: cappedDpr(window.devicePixelRatio || 1),
+        ...(override ?? {}),
       },
       mode,
       {
@@ -81,10 +115,30 @@ export default function AuthScene({ stage, mode, onLiveChange }: AuthSceneProps)
     let disposed = false;
     let currentDpr = quality.getDpr();
 
+    if (DEBUG) {
+      DEBUG.created += 1;
+      const startedAt = performance.now();
+      // The FPS window starts once the model is in the scene.
+      debugWindowStart = startedAt;
+    }
+
     const renderer = new AuthSceneRenderer(host, {
       parallax: !isCoarsePointer(),
       onFrame: (nowMs) => {
+        // The warm-up window must not include the loading cost (chunk parse,
+        // GLB decode, texture upload): a heavy first second is not a slow
+        // device, and freezing on it would punish every visitor once.
+        if (!renderer.isLoaded) return;
         quality.recordFrame(nowMs);
+        if (DEBUG) {
+          frameCount += 1;
+          const elapsed = nowMs - debugWindowStart;
+          if (elapsed >= 500) {
+            DEBUG.fps = Math.round((frameCount * 1000) / elapsed);
+            frameCount = 0;
+            debugWindowStart = nowMs;
+          }
+        }
         const dpr = quality.getDpr();
         if (dpr === 0) {
           // Frozen: stop drawing, keep the still image until unmount.
@@ -117,10 +171,14 @@ export default function AuthScene({ stage, mode, onLiveChange }: AuthSceneProps)
     renderer.setDpr(quality.getDpr());
     renderer.load();
 
-    if (DIAGNOSTICS_ENABLED) {
+    if (DEBUG) {
       Object.defineProperty(window, '__authSceneStats', {
         configurable: true,
-        value: () => rendererRef.current?.getResourceStats() ?? null,
+        value: () => {
+          const stats = rendererRef.current?.getResourceStats() ?? null;
+          DEBUG.state = quality.getState();
+          return stats ? { ...stats, ...DEBUG } : { ...DEBUG };
+        },
       });
     }
 
@@ -188,6 +246,7 @@ export default function AuthScene({ stage, mode, onLiveChange }: AuthSceneProps)
 
     return () => {
       disposed = true;
+      if (DEBUG) DEBUG.disposed += 1;
       document.removeEventListener('visibilitychange', onVisibility);
       motionQuery?.removeEventListener?.('change', onMotion);
       connection?.removeEventListener?.('change', onConnection);
@@ -197,8 +256,8 @@ export default function AuthScene({ stage, mode, onLiveChange }: AuthSceneProps)
       rendererRef.current = null;
       qualityRef.current = null;
       setLiveNow(false);
-      if (DIAGNOSTICS_ENABLED) {
-        delete (window as unknown as Record<string, unknown>).__authSceneStats;
+      if (DEBUG) {
+        delete (window as DiagnosticsWindow).__authSceneStats;
       }
     };
     // `mode` only: the stage is applied by the effect below, callbacks are
