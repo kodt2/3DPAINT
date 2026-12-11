@@ -29,6 +29,7 @@
  *   "Поправка 3c.7b-4").
  */
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { disposeSceneObject } from '../../viewer/scene-dispose';
@@ -64,6 +65,12 @@ interface MaterialStage {
   readonly keyIntensity: number;
   readonly fillIntensity: number;
   readonly coloredLights: boolean;
+  /**
+   * Weight of the RoomEnvironment reflection (3c.7b-4a). Low for the flat
+   * stages (wireframe, clay), high where the object is polished: the whole
+   * point is that the metal stage shows its form instead of a silhouette.
+   */
+  readonly envIntensity: number;
 }
 
 const LOGIN_STAGE: MaterialStage = {
@@ -72,9 +79,10 @@ const LOGIN_STAGE: MaterialStage = {
   roughness: 0.22,
   metalness: 0.9,
   emissive: 0x1f0a3f,
-  keyIntensity: 36,
-  fillIntensity: 32,
+  keyIntensity: 41,
+  fillIntensity: 37,
   coloredLights: true,
+  envIntensity: 0.5,
 };
 
 const REGISTER_STAGES: readonly MaterialStage[] = [
@@ -85,9 +93,10 @@ const REGISTER_STAGES: readonly MaterialStage[] = [
     roughness: 1,
     metalness: 0,
     emissive: FALLBACK_COLOR,
-    keyIntensity: 20,
-    fillIntensity: 15,
+    keyIntensity: 23,
+    fillIntensity: 17,
     coloredLights: false,
+    envIntensity: 0.06,
   },
   // One field: matte clay.
   {
@@ -96,9 +105,10 @@ const REGISTER_STAGES: readonly MaterialStage[] = [
     roughness: 1,
     metalness: 0,
     emissive: 0x000000,
-    keyIntensity: 25,
-    fillIntensity: 20,
+    keyIntensity: 29,
+    fillIntensity: 23,
     coloredLights: false,
+    envIntensity: 0.12,
   },
   // Two fields: the first coat of colour.
   {
@@ -107,9 +117,10 @@ const REGISTER_STAGES: readonly MaterialStage[] = [
     roughness: 1,
     metalness: 0,
     emissive: FALLBACK_EMISSIVE,
-    keyIntensity: 25,
-    fillIntensity: 20,
+    keyIntensity: 29,
+    fillIntensity: 23,
     coloredLights: false,
+    envIntensity: 0.25,
   },
   // Three fields: the coloured lights come back.
   {
@@ -118,9 +129,10 @@ const REGISTER_STAGES: readonly MaterialStage[] = [
     roughness: 1,
     metalness: 0,
     emissive: FALLBACK_EMISSIVE,
-    keyIntensity: 30,
-    fillIntensity: 25,
+    keyIntensity: 34,
+    fillIntensity: 29,
     coloredLights: true,
+    envIntensity: 0.25,
   },
   // Ready to submit: the polished login look.
   LOGIN_STAGE,
@@ -135,8 +147,14 @@ export function materialStage(stage: AuthVisualStage): MaterialStage {
 /** Legacy light/camera setup (`init3D`). */
 const CAMERA_FOV = 55;
 const CAMERA_Z = 7.3;
-const ANCHOR_NDC_X = -0.4;
-const ANCHOR_Y = -1.8;
+/**
+ * Model placement (3c.7b-4a): anchored to the right/lower side of the visual
+ * column (just left of the glass card, clear of the brand header above and the
+ * hero copy below) instead of sitting behind the hero headline.
+ */
+const ANCHOR_NDC_X = 0.34;
+const ANCHOR_Y = 0.78;
+const MODEL_SCALE = 4.0;
 const KEY_LIGHTS: readonly [number, number, number][] = [
   [4, 3, 5],
   [4, 3, 3],
@@ -144,7 +162,7 @@ const KEY_LIGHTS: readonly [number, number, number][] = [
 ];
 const KEY_LIGHT_COLOR = 0xa358e8;
 /** The two lights the legacy never touched: intensity 100, distance 25. */
-const KEY_LIGHT_BASE_INTENSITY = 100;
+const KEY_LIGHT_BASE_INTENSITY = 115; // legacy 100 x1.15 (3c.7b-4a: measured, not doubled)
 /** The only key light whose intensity the legacy varied per stage. */
 const KEY_LIGHT_STAGE_INDEX = 2;
 const FILL_LIGHT_COLOR = 0xf0f0ff;
@@ -191,6 +209,8 @@ export class AuthSceneRenderer {
   private readonly rimLight: THREE.DirectionalLight;
   private readonly ambient: THREE.AmbientLight;
   private readonly owned: { dispose(): void }[] = [];
+  private readonly environmentTarget: THREE.WebGLRenderTarget;
+  private fallbackMesh: THREE.Mesh | null = null;
 
   private model: THREE.Object3D | null = null;
   private loaded = false;
@@ -228,6 +248,17 @@ export class AuthSceneRenderer {
       powerPreference: 'high-performance',
     });
     this.renderer.setClearAlpha(0);
+
+    // Environment lighting (3c.7b-4a): RoomEnvironment is a procedural scene
+    // shipped with three (no asset files, no external requests), pre-filtered
+    // through PMREM once. It is the only light source that makes a metalness
+    // 0.9 material show its form; the per-stage weight is envIntensity.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.environmentTarget = pmrem.fromScene(room, 0.04);
+    room.dispose();
+    pmrem.dispose();
+    this.scene.environment = this.environmentTarget.texture;
 
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.1, 100);
     this.camera.position.set(0, 0, CAMERA_Z);
@@ -277,7 +308,7 @@ export class AuthSceneRenderer {
           return;
         }
         const model = gltf.scene;
-        model.scale.setScalar(10);
+        model.scale.setScalar(MODEL_SCALE);
         model.traverse((child) => {
           const mesh = child as THREE.Mesh;
           if (!mesh.isMesh) return;
@@ -392,6 +423,8 @@ export class AuthSceneRenderer {
     this.rimLight.dispose();
     this.ambient.dispose();
 
+    this.scene.environment = null;
+    this.environmentTarget.dispose();
     this.renderer.dispose();
     // Free the context immediately instead of waiting for GC: a leaked
     // context keeps the GPU memory of the whole scene alive, and browsers
@@ -414,6 +447,7 @@ export class AuthSceneRenderer {
     this.owned.push(geometry, material);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'auth-scene-fallback';
+    this.fallbackMesh = mesh;
     return mesh;
   }
 
@@ -428,6 +462,10 @@ export class AuthSceneRenderer {
 
   private applyStage(): void {
     const stage = materialStage(this.stage);
+    const fallbackMaterial = this.fallbackMesh?.material;
+    if (fallbackMaterial instanceof THREE.MeshStandardMaterial) {
+      fallbackMaterial.envMapIntensity = stage.envIntensity;
+    }
     const target = this.model ?? null;
 
     if (target) {
@@ -442,6 +480,7 @@ export class AuthSceneRenderer {
           material.roughness = stage.roughness;
           material.metalness = stage.metalness;
           material.emissive.setHex(stage.emissive);
+          material.envMapIntensity = stage.envIntensity;
           material.needsUpdate = true;
         }
       });
@@ -461,8 +500,12 @@ export class AuthSceneRenderer {
   private updateAnchor(): void {
     const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
     const viewHalfWidth = Math.tan(halfFov) * CAMERA_Z * this.camera.aspect;
-    this.anchorX = ANCHOR_NDC_X * viewHalfWidth;
-    this.anchorY = ANCHOR_Y;
+    // Desktop puts the object in the open space above/right of the hero
+    // block, never overlapping the brand header or the glass card; narrow
+    // screens put it above the card/hero.
+    const narrow = this.camera.aspect < 0.85;
+    this.anchorX = (narrow ? 0 : ANCHOR_NDC_X) * viewHalfWidth;
+    this.anchorY = narrow ? 0.55 : ANCHOR_Y;
   }
 
   private readonly handleResize = (): void => this.resize();
