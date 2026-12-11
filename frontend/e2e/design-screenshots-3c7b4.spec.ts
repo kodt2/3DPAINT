@@ -89,7 +89,7 @@ test.describe('design screenshots 3c7b4 (live auth scene)', () => {
   test('still image without WebGL', async ({ page }) => {
     await page.addInitScript(() => {
       // Runs inside the page: a browser with no WebGL at all.
-      // eslint-disable-next-line no-undef
+       
       HTMLCanvasElement.prototype.getContext = () => null;
     });
     await page.setViewportSize(DESKTOP);

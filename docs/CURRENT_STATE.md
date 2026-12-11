@@ -148,6 +148,15 @@
 - **Инфра/док**: Playwright-проект `chromium-webgl` (SwiftShader), `VITE_E2E_DIAGNOSTICS` как build-arg стенда, `scripts/verify.sh` (guard ассета + `VERIFY_SKIP_DOTNET`), `npm run screenshots` включает 3c7b4-кадры; обновлены PORT_PLAN (P7/P8 ✅), ADR 0022 (поправка 3c.7b-4), ASSETS.md, README.
 - **Проверено без .NET**: tsc, eslint, vitest, сборка, e2e 3c7b4 (5 passed/3 skipped), скриншоты, guard ассета. **Не проверено:** `axe`/`viewport-overflow` в полном прогоне и `make screenshots` на стенде — нужен `make test`/стенд (NuGet, TD-51).
 
+## 2i. Шаг 3c.7b-4a (доработки сцены и формы входа) — 2026-12-09
+
+Ветка `step/3c7b4a-scene-polish` (от `step/3c7b4-auth-scene`, без .NET).
+
+- **Свет и композиция**: `RoomEnvironment` + PMREM (внутри `three/examples`, без внешних файлов) с `envMapIntensity` по стадиям (`0.06..0.5`), свет ×1.15 к legacy; модель уменьшена и сдвинута над hero-текстом (`0 px²` перекрытий на 1280/1920/1366). Металл: p50 `8 → 54`, p90 `43 → 138`, p99 `63 → 227`.
+- **Форма входа/регистрации**: мобильный тумблер «Эффекты» в углу сцены (≥44px, без перекрытий), стилизованное нативное поле даты (`color-scheme: dark` + `accent-color`; проверено на Chromium, Firefox/Safari — см. отчёт), ошибки полей списком (`aria-describedby`), локальный индикатор силы пароля (`password-strength.ts`, 4 уровня по минимуму 10 символов, `aria-live="polite"`, отправку не блокирует), подписи отправки «Входим…» / «Регистрируем…» с `aria-busy` и защитой от двойной отправки.
+- **Тесты**: vitest **215** (6 тестов силы пароля + 3 теста формы), e2e `auth-polish.spec.ts` + `auth-scene.spec.ts` (axe 0 serious/critical на обеих сторонах при живой сцене), `design-screenshots-3c7b4a.spec.ts` (10 кадров + сводка `3c7b4a-stages-before-after.png`), overflow 0 на 1280/1920/1366/390.
+- **Проверено без .NET**: `VERIFY_SKIP_DOTNET=1 make verify` + локальные Playwright-прогоны. Полный `verify-full` и проверка на Firefox/Safari ожидают стенда/NuGet.
+
 ## 3. Открытые задачи
 
 ### Фаза 3 (frontend)

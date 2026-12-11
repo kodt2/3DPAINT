@@ -68,14 +68,14 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 nuget.org — TD-51) выбрасывает .NET-шаги; такие прогоны в отчётах помечаются явно,
 слияние в main требует полного `verify-full`.
 
-**Живая 3D-сцена на экране входа (3c.7b-4, PORT_PLAN P7).** `auth-object.glb`
+**Живая 3D-сцена и форма входа (3c.7b-4 / 3c.7b-4a, PORT_PLAN P7).** `auth-object.glb`
 (209 KB после оптимизации) грузится ленивым чанком ПОСЛЕ первого кадра формы, не
 входит ни в `index`, ни в чанк вьюера (`three.js` — общий vendor-чанк для
 auth/viewer). Статичный кадр сцены показывается, пока сцена не готова, при
 отсутствии WebGL, при потере контекста и когда менеджер качества
 (`features/auth/scene/quality.ts`: FPS 40/24, батарея, save-data,
 reduced-motion, `document.hidden`, DPR ≤ 2) переводит сцену в `static`;
-тумблер «Эффекты» (Авто/Вкл/Выкл) хранится в localStorage. E2E: живая сцена
+тумблер «Эффекты» (Авто/Вкл/Выкл, на мобильных в углу сцены) хранится в localStorage; свет дополнен `RoomEnvironment` + PMREM (встроенный, без файлов), форма регистрации показывает локальную оценку силы пароля (минимум 10, как на сервере). E2E: живая сцена
 проверяется в Playwright-проекте `chromium-webgl` (SwiftShader) по пикселям,
 fallback — в любом проекте; стенд собирается с `VITE_E2E_DIAGNOSTICS=1`
 (`infra/compose.e2e.yml`), чтобы спеки видели счётчики рендерера.
