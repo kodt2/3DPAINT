@@ -13,6 +13,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, login, meQueryKey, register, useMe } from '../../api/auth';
 import { EffectsToggle } from './EffectsToggle';
+import { evaluatePasswordStrength } from './password-strength';
 import { readEffectsMode, writeEffectsMode } from './scene/effects';
 import { AUTH_SCENE_STILL_URL } from './scene/auth-scene-still';
 import type { AuthVisualStage } from './scene/auth-scene-renderer';
@@ -310,6 +311,8 @@ function AuthField({
   onChange,
   errors,
   autoComplete,
+  describedBy,
+  children,
 }: {
   id: string;
   label: string;
@@ -319,30 +322,44 @@ function AuthField({
   onChange: (value: string) => void;
   errors?: string[];
   autoComplete?: string;
+  /** Additional aria-describedby id (e.g. password strength gauge). */
+  describedBy?: string;
+  children?: ReactNode;
 }) {
   const errorId = `${id}-error`;
+  const hasErrors = Boolean(errors && errors.length > 0);
+  const ariaDescribedBy =
+    [hasErrors ? errorId : null, describedBy].filter(Boolean).join(' ') || undefined;
   return (
     <div className="auth-field">
-      <span className="auth-field-icon" aria-hidden="true">
-        {icon}
-      </span>
-      <label className="auth-field-label">
-        <input
-          id={id}
-          className="auth-input"
-          type={type}
-          placeholder=" "
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          autoComplete={autoComplete}
-          aria-describedby={errors && errors.length > 0 ? errorId : undefined}
-        />
-        <span className="auth-label">{label}</span>
-      </label>
-      {errors && errors.length > 0 && (
-        <p className="auth-field-error" id={errorId}>
-          {errors.join('; ')}
-        </p>
+      <div className="auth-field-control">
+        <span className="auth-field-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <label className="auth-field-label">
+          <input
+            id={id}
+            className="auth-input"
+            type={type}
+            placeholder=" "
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            autoComplete={autoComplete}
+            aria-invalid={hasErrors || undefined}
+            aria-describedby={ariaDescribedBy}
+          />
+          <span className="auth-label">{label}</span>
+        </label>
+      </div>
+      {children}
+      {hasErrors && (
+        <ul className="auth-field-errors" id={errorId}>
+          {errors!.map((message, index) => (
+            <li key={`${index}-${message}`} className="auth-field-error">
+              {message}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -388,12 +405,14 @@ function LoginFace({ hidden, active, busy }: { hidden: boolean; active: boolean;
   const [loginValue, setLoginValue] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!loginValue || !password) return;
+    if (submittingRef.current || !loginValue || !password) return;
+    submittingRef.current = true;
     setError(null);
     setFieldErrors({});
     setSubmitting(true);
@@ -413,6 +432,7 @@ function LoginFace({ hidden, active, busy }: { hidden: boolean; active: boolean;
         setError('Не удалось соединиться с сервером.');
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -449,8 +469,9 @@ function LoginFace({ hidden, active, busy }: { hidden: boolean; active: boolean;
           type="submit"
           className={'auth-submit' + (submitting ? ' loading' : '')}
           disabled={submitting || busy}
+          aria-busy={submitting || undefined}
         >
-          <span className="auth-btn-text">Войти</span>
+          <span className="auth-btn-text">{submitting ? 'Входим…' : 'Войти'}</span>
           {submitting && <span className="auth-btn-loader" aria-hidden="true" />}
         </button>
       </form>
@@ -482,8 +503,11 @@ function RegisterFace({
   const [loginValue, setLoginValue] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const strength = evaluatePasswordStrength(password);
+  const strengthId = 'auth-register-password-strength';
 
   const filled = [fullName, birthDate, loginValue, password].filter(
     (value) => value.trim().length > 0,
@@ -494,7 +518,8 @@ function RegisterFace({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!fullName || !birthDate || !loginValue || !password) return;
+    if (submittingRef.current || !fullName || !birthDate || !loginValue || !password) return;
+    submittingRef.current = true;
     setError(null);
     setFieldErrors({});
     setSubmitting(true);
@@ -514,6 +539,7 @@ function RegisterFace({
         setError('Не удалось соединиться с сервером.');
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -563,13 +589,38 @@ function RegisterFace({
           onChange={setPassword}
           errors={fieldErrors.password}
           autoComplete="new-password"
-        />
+          describedBy={strength.level > 0 ? strengthId : undefined}
+        >
+          <div
+            id={strengthId}
+            className="auth-strength"
+            data-strength={strength.level}
+            aria-live="polite"
+            hidden={strength.level === 0}
+          >
+            <div className="auth-strength-bars" aria-hidden="true">
+              {[1, 2, 3, 4].map((bar) => (
+                <span
+                  key={bar}
+                  className={
+                    'auth-strength-bar' +
+                    (bar <= strength.level ? ' auth-strength-bar-filled' : '')
+                  }
+                />
+              ))}
+            </div>
+            <span className="auth-strength-label">{strength.label}</span>
+          </div>
+        </AuthField>
         <button
           type="submit"
           className={'auth-submit auth-submit-cyan' + (submitting ? ' loading' : '')}
           disabled={submitting || busy}
+          aria-busy={submitting || undefined}
         >
-          <span className="auth-btn-text">Зарегистрироваться</span>
+          <span className="auth-btn-text">
+            {submitting ? 'Регистрируем…' : 'Зарегистрироваться'}
+          </span>
           {submitting && <span className="auth-btn-loader" aria-hidden="true" />}
         </button>
       </form>

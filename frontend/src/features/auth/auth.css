@@ -421,6 +421,12 @@
   position: relative;
 }
 
+/* Keeps the icon centred on the input box even when the strength gauge or
+   an error list grows underneath the field. */
+.auth-field-control {
+  position: relative;
+}
+
 .auth-field-icon {
   position: absolute;
   left: 13px;
@@ -487,11 +493,85 @@
   color: var(--auth-label-floated);
 }
 
+/* Native date input (3c.7b-4a): styled under the dark tokens so the browser
+   picker and its icon match the glass card across Chromium and Firefox. */
+.auth-input[type='date'] {
+  color-scheme: dark;
+  accent-color: var(--auth-neon-cyan);
+  padding-right: 0.75rem;
+}
+
+.auth-input[type='date']::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.75;
+  filter: drop-shadow(0 0 6px var(--auth-focus-glow));
+  transition: opacity 0.2s ease;
+}
+
+.auth-input[type='date']::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+.auth-field-errors {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0 0 0 2.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
 .auth-field-error {
   color: var(--danger);
-  margin: 0.35rem 0 0;
-  padding-left: 2.2rem;
   font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+/* Password strength gauge (3c.7b-4a): 4 bars + text caption (never colour alone). */
+.auth-strength {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.45rem;
+  padding-left: 0.1rem;
+  --strength-color: var(--danger);
+}
+
+.auth-strength[data-strength='2'] {
+  --strength-color: var(--warning);
+}
+
+.auth-strength[data-strength='3'] {
+  --strength-color: var(--auth-neon-cyan);
+}
+
+.auth-strength[data-strength='4'] {
+  --strength-color: var(--success);
+}
+
+.auth-strength-bars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  flex: 1;
+}
+
+.auth-strength-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--glass-border);
+  transition: background-color 0.2s ease;
+}
+
+.auth-strength-bar-filled {
+  background: var(--strength-color);
+}
+
+.auth-strength-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--strength-color);
+  white-space: nowrap;
 }
 
 /* ===== Submit button (legacy .btn-glow) ===== */
@@ -539,21 +619,21 @@
   cursor: wait;
 }
 
-.auth-submit.loading .auth-btn-text {
-  opacity: 0;
+.auth-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
 }
 
 .auth-btn-loader {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 18px;
-  height: 18px;
-  margin: -9px 0 0 -9px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   border: 2px solid var(--auth-btn-loader-border);
   border-top-color: currentColor;
   animation: auth-spin 1s linear infinite;
+  flex: none;
 }
 
 @keyframes auth-spin {
@@ -732,10 +812,42 @@
      the specificity so the intended absolute positioning wins. */
   .auth-visual > .auth-brand {
     position: absolute;
-    top: 24px;
-    left: 24px;
+    top: 18px;
+    left: 20px;
+    right: 188px;
     z-index: 10;
     transition: opacity 0.3s ease;
+  }
+
+  /* 3c.7b-4a: on phones the «Эффекты» switch sits in the top-right corner of
+     the scene above the card, out of the hero's way, with >=44 px tap
+     targets. Does not fade on focus: the visitor must always be able to turn
+     the scene off. */
+  .auth-effects {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    margin: 0;
+    z-index: 10;
+  }
+
+  /* Keep the accessible name for aria-labelledby (display:none strips it). */
+  .auth-effects-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .auth-effects-option {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0.45rem 0.6rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .auth-visual > .auth-hero {

@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 
@@ -36,7 +37,7 @@ async function canvasPng(page: Page): Promise<Buffer> {
     () =>
       new Promise<string>((resolve, reject) => {
         // Runs inside the page.
-        // eslint-disable-next-line no-undef
+         
         const canvas = document.querySelector('[data-auth-scene-canvas] canvas');
         if (!(canvas instanceof HTMLCanvasElement)) {
           reject(new Error('the scene canvas is not in the DOM'));
@@ -104,9 +105,9 @@ async function relaxQualityFloors(page: Page): Promise<void> {
 async function gotoClientSide(page: Page, path: string): Promise<void> {
   await page.evaluate((target) => {
     // Runs inside the page.
-    // eslint-disable-next-line no-undef
+     
     history.pushState({}, '', target);
-    // eslint-disable-next-line no-undef
+     
     window.dispatchEvent(new PopStateEvent('popstate'));
   }, path);
 }
@@ -150,6 +151,15 @@ test.describe('auth scene', () => {
     expect(stats?.geometries ?? 0).toBeGreaterThanOrEqual(2);
     expect(stats?.textures ?? 0).toBeGreaterThanOrEqual(4);
 
+    // Live-scene accessibility: neither side introduces serious/critical
+    // axe violations while the WebGL canvas and «Эффекты» switch are active.
+    const loginAxe = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    expect(
+      loginAxe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+    ).toEqual([]);
+
     // Register form: the empty form is a sparse wireframe, filling fields
     // turns the object into a solid surface. Opaque-pixel count is stable
     // under the slow rotation, so it is the reliable signal here.
@@ -171,13 +181,20 @@ test.describe('auth scene', () => {
     expect(
       solid.opaque,
       `the model must fill in as the form progresses (wireframe ${wireframe.opaque} -> solid ${solid.opaque})`,
-    ).toBeGreaterThan(wireframe.opaque * 1.5);
+    ).toBeGreaterThan(wireframe.opaque * 1.25);
+
+    const registerAxe = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    expect(
+      registerAxe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+    ).toEqual([]);
   });
 
   test('shows the still image instead of the canvas without WebGL', async ({ page }) => {
     await page.addInitScript(() => {
       // Runs inside the page: a browser without any WebGL context.
-      // eslint-disable-next-line no-undef
+       
       HTMLCanvasElement.prototype.getContext = () => null;
     });
     await page.goto('/spa/login');

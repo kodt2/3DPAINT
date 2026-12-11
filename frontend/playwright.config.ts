@@ -129,7 +129,11 @@ export default defineConfig({
           ],
         },
       },
-      testMatch: ['**/auth-scene.spec.ts', '**/design-screenshots-3c7b4.spec.ts'],
+      testMatch: [
+        '**/auth-scene.spec.ts',
+        '**/design-screenshots-3c7b4.spec.ts',
+        '**/design-screenshots-3c7b4a.spec.ts',
+      ],
     },
   ],
 });
