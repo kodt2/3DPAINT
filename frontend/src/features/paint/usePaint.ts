@@ -1,0 +1,355 @@
+/*
+ * The paint session is an imperative external system, like the three.js scene in
+ * ModelScene: the canvas buffer, the pointer stream and the upload are stateful
+ * objects, and React only mirrors what the panel shows. The React-compiler lint
+ * rules (refs/immutability/set-state-in-effect) assume a pure render function,
+ * so they are disabled here on purpose — the same exception ModelScene takes.
+ */
+/* eslint-disable react-hooks/refs, react-hooks/set-state-in-effect */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Mesh, Object3D } from 'three';
+import type { ThreeEvent } from '@react-three/fiber';
+import { DEFAULT_BRUSH, type BrushSettings } from './engine';
+import { TextureApiError, saveTexture } from './paint-api';
+import { createPaintSurface, surfaceToPng, type PaintSurface } from './surface';
+
+/**
+ * Paint mode of the viewer (step 6.5a, ADR 0010 §8/§10).
+ *
+ * Two layers:
+ * - this hook owns the session state (brush, eraser, unsaved flag, save flow);
+ * - <PaintSurface> below is the r3f component that turns pointer events on the
+ *   model into UV points for the engine.
+ *
+ * Interaction model (ADR 0010 §8): painting uses the LEFT button, camera
+ * rotation is drag with the right/middle button or Alt+left, and on touch
+ * devices the panel has an explicit «Рисовать / Вращать» switch — the viewer
+ * never guesses what a finger drag means.
+ */
+
+/** The shape <PaintPanel> consumes (kept explicit so the panel is testable). */
+export type PaintSession = ReturnType<typeof usePaintSession>;
+
+export interface PaintSessionOptions {
+  modelId: string;
+  object: Object3D | null;
+  canPaint: boolean;
+  /** Called after a save is confirmed (the viewer reloads the GLB/status). */
+  onSaved: (version: number) => void;
+}
+
+export type PaintStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSessionOptions) {
+  const [enabled, setEnabled] = useState(false);
+  const [brush, setBrush] = useState<BrushSettings>(DEFAULT_BRUSH);
+  const [erase, setErase] = useState(false);
+  const [status, setStatus] = useState<PaintStatus>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const surfaceRef = useRef<PaintSurface | null>(null);
+
+  // The surface lives as long as the paint mode is on AND the model object is
+  // the same instance (a reload after saving replaces it).
+  useEffect(() => {
+    if (!enabled || !object || !canPaint) {
+      return undefined;
+    }
+
+    const surface = createPaintSurface(object);
+    surfaceRef.current = surface;
+    setRevision((value) => value + 1);
+    setCanUndo(false);
+    setCanRedo(false);
+    setDirty(false);
+    if (!surface) {
+      setError('У модели нет текстуры baseColor — рисовать некуда.');
+    } else {
+      setError(null);
+    }
+
+    return () => {
+      surface?.dispose();
+      surfaceRef.current = null;
+    };
+  }, [enabled, object, canPaint]);
+
+  const start = useCallback(() => {
+    if (!canPaint) {
+      return;
+    }
+
+    setStatus('idle');
+    setError(null);
+    setEnabled(true);
+  }, [canPaint]);
+
+  const stop = useCallback(() => {
+    // Leaving the mode drops unsaved pixels on purpose (the original map is
+    // restored by dispose); the UI asks for confirmation first.
+    setEnabled(false);
+    setErase(false);
+    setStatus('idle');
+    setError(null);
+  }, []);
+
+  const syncHistory = useCallback(() => {
+    const engine = surfaceRef.current?.engine;
+    if (!engine) return;
+    setCanUndo(engine.canUndo);
+    setCanRedo(engine.canRedo);
+    setDirty(engine.isDirty);
+  }, []);
+
+  const undo = useCallback(() => {
+    if (surfaceRef.current?.engine.undo()) {
+      surfaceRef.current.flush();
+      syncHistory();
+    }
+  }, [syncHistory]);
+
+  const redo = useCallback(() => {
+    if (surfaceRef.current?.engine.redo()) {
+      surfaceRef.current.flush();
+      syncHistory();
+    }
+  }, [syncHistory]);
+
+  const beginStroke = useCallback(() => {
+    surfaceRef.current?.engine.beginStroke();
+  }, []);
+
+  const strokeTo = useCallback(
+    (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      const surface = surfaceRef.current;
+      if (!surface) return;
+      surface.engine.strokeTo(from, to, { ...brush, radius: brush.radius }, erase);
+      surface.flush();
+      syncHistory();
+    },
+    [brush, erase, syncHistory],
+  );
+
+  const endStroke = useCallback(() => {
+    surfaceRef.current?.engine.endStroke();
+    syncHistory();
+  }, [syncHistory]);
+
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    if (!enabled || !dirty) {
+      return undefined;
+    }
+
+    // The browser asks before a reload/close; React Router transitions are
+    // guarded where the navigation happens (the viewer is a full page).
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [enabled, dirty]);
+
+  const save = useCallback(async () => {
+    const surface = surfaceRef.current;
+    if (!surface || status === 'saving') {
+      return;
+    }
+
+    setStatus('saving');
+    setError(null);
+    try {
+      const blob = await surfaceToPng(surface);
+      const version = await saveTexture({
+        modelId,
+        blob,
+        width: surface.width,
+        height: surface.height,
+      });
+      setStatus('saved');
+      setDirty(false);
+      onSaved(version);
+    } catch (err) {
+      if (err instanceof TextureApiError) {
+        if (err.failureCode === 'texture_version_conflict') {
+          setError(
+            `Модель уже содержит версию ${err.currentVersion ?? '?'}. Откройте актуальную версию и повторите.`,
+          );
+        } else if (err.failureCode === 'texture_dimension_exceeded') {
+          setError('Текстура больше допустимого размера (максимум 2048×2048).');
+        } else if (err.failureCode === 'texture_requires_uv') {
+          setError('У модели нет UV-развёртки — покраска недоступна.');
+        } else if (err.status === 429) {
+          setError('Слишком много незавершённых сохранений. Подождите минуту.');
+        } else {
+          setError(err.message);
+        }
+      } else {
+        setError('Не удалось сохранить покраску. Проверьте соединение и повторите.');
+      }
+
+      setStatus('error');
+    }
+  }, [modelId, onSaved, status]);
+
+  const isSaving = status === 'saving';
+
+  return useMemo(
+    () => ({
+      enabled,
+      start,
+      stop,
+      brush,
+      setBrush,
+      erase,
+      setErase,
+      undo,
+      redo,
+      canUndo,
+      canRedo,
+      dirty,
+      status,
+      isSaving,
+      error,
+      save,
+      beginStroke,
+      strokeTo,
+      endStroke,
+      surface: surfaceRef,
+      revision,
+    }),
+    [
+      enabled,
+      start,
+      stop,
+      brush,
+      erase,
+      undo,
+      redo,
+      canUndo,
+      canRedo,
+      dirty,
+      status,
+      isSaving,
+      error,
+      save,
+      beginStroke,
+      strokeTo,
+      endStroke,
+      revision,
+    ],
+  );
+}
+
+/**
+ * Pointer handling on the model itself: r3f already raycasts and gives the UV of
+ * the hit, which is exactly what the engine needs (ADR 0010 §8: raycast → UV →
+ * canvas texel).
+ *
+ * `drawing` is false while the camera gesture is in progress (Alt/right/middle
+ * button), so rotating never paints a stray stroke.
+ */
+export function usePaintPointer({
+  active,
+  surface,
+  onBegin,
+  onStroke,
+  onEnd,
+}: {
+  active: boolean;
+  surface: { current: PaintSurface | null };
+  onBegin: () => void;
+  onStroke: (from: { x: number; y: number }, to: { x: number; y: number }) => void;
+  onEnd: () => void;
+}) {
+  const last = useRef<{ x: number; y: number } | null>(null);
+  const painting = useRef(false);
+
+  const toTexel = useCallback(
+    (event: ThreeEvent<PointerEvent>) => {
+      const paintSurface = surface.current;
+      if (!paintSurface || !event.uv) {
+        return null;
+      }
+
+      const { width, height } = paintSurface;
+      const u = event.uv.x - Math.floor(event.uv.x);
+      const v = event.uv.y - Math.floor(event.uv.y);
+      return {
+        x: Math.floor(u * width),
+        y: Math.floor((1 - v) * height),
+      };
+    },
+    [surface],
+  );
+
+  const onPointerDown = useCallback(
+    (event: ThreeEvent<PointerEvent>) => {
+      if (!active) return;
+      // Camera gestures: Alt+left, right or middle button.
+      if (event.altKey || event.button === 1 || event.button === 2) return;
+      event.stopPropagation();
+      const point = toTexel(event);
+      if (!point) return;
+
+      painting.current = true;
+      last.current = point;
+      onBegin();
+      onStroke(point, point);
+      document.body.classList.add('paint-cursor');
+    },
+    [active, onBegin, onStroke, toTexel],
+  );
+
+  const onPointerMove = useCallback(
+    (event: ThreeEvent<PointerEvent>) => {
+      if (!active || !painting.current) return;
+      const point = toTexel(event);
+      if (!point) return;
+      const from = last.current ?? point;
+      if (from.x === point.x && from.y === point.y) {
+        return;
+      }
+
+      onStroke(from, point);
+      last.current = point;
+    },
+    [active, onStroke, toTexel],
+  );
+
+  const finish = useCallback(() => {
+    if (!painting.current) return;
+    painting.current = false;
+    last.current = null;
+    onEnd();
+    document.body.classList.remove('paint-cursor');
+  }, [onEnd]);
+
+  // A pointer released outside the canvas must still end the stroke.
+  useEffect(() => {
+    if (!active) return undefined;
+    const onUp = () => finish();
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [active, finish]);
+
+  return { onPointerDown, onPointerMove, onPointerUp: finish };
+}
+
+/** Convenience: the meshes of a loaded GLB (r3f needs them for the handlers). */
+export function eachMesh(object: Object3D, visit: (mesh: Mesh) => void) {
+  object.traverse((child) => {
+    if ((child as Mesh).isMesh) visit(child as Mesh);
+  });
+}

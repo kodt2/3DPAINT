@@ -93,7 +93,10 @@ services:
       # MassTransit Outbox tables). The irreversible Users/Persons drop of
       # 4.3c.2b is already applied in every existing environment (ADR 0018
       # §16); a fresh database gets the whole chain either way.
-      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261209084333_ModelOutboxAndProcessedEvents}
+      # 6.5a moves the pin past the additive ModelTextures migration (paint
+      # slice 1). The pin still sits AFTER the irreversible Users/Persons drop,
+      # so a routine rebuild can never apply that drop on its own.
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261212181058_ModelTextureVersions}
     # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]

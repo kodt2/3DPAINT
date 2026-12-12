@@ -9,6 +9,8 @@ import { GlbLoadError, loadGlb, type GlbProgress } from './glb-loader';
 import { computeModelInfo, type ModelInfo } from './model-info';
 import { DECODE_TIMEOUT_MS } from './viewer-config';
 import { ModelScene } from './ModelScene';
+import { PaintPanel } from '../paint/PaintPanel';
+import { usePaintPointer, usePaintSession } from '../paint/usePaint';
 import { isWebGLAvailable } from './webgl';
 
 /**
@@ -166,6 +168,28 @@ function ViewerModel({ id }: { id: string }) {
 
   const info = useMemo(() => (object ? computeModelInfo(object) : null), [object]);
 
+  // Paint slice 1 (step 6.5a, ADR 0010): available only for a Ready model with
+  // UVs — the server enforces the same rules (409 texture_requires_uv /
+  // model_not_ready), the disabled button just explains it earlier.
+  const canPaint = model?.status === 'Ready' && model?.hasUv === true && glbStatus === 'ready';
+  const paint = usePaintSession({
+    modelId: id,
+    object,
+    canPaint,
+    onSaved: () => {
+      // The rebuild is asynchronous: re-read the model until it is Ready again
+      // and reload the GLB so the canvas shows the saved paint.
+      setGlbAttempt((attempt) => attempt + 1);
+    },
+  });
+  const paintHandlers = usePaintPointer({
+    active: paint.enabled,
+    surface: { current: paint.surface.current },
+    onBegin: paint.beginStroke,
+    onStroke: paint.strokeTo,
+    onEnd: paint.endStroke,
+  });
+
   function handleReloadScene() {
     wrapperRef.current?.removeAttribute('data-viewer-drawn');
     setContextLost(false);
@@ -219,6 +243,22 @@ function ViewerModel({ id }: { id: string }) {
             />
             Сетка
           </label>
+          <button
+            type="button"
+            className={'paint-toggle' + (paint.enabled ? ' paint-toggle-active' : '')}
+            aria-pressed={paint.enabled}
+            onClick={() => (paint.enabled ? paint.stop() : paint.start())}
+            disabled={!canPaint && !paint.enabled}
+            title={
+              canPaint
+                ? undefined
+                : model.status !== 'Ready'
+                  ? 'Покраска доступна после обработки модели'
+                  : 'У модели нет UV-развёртки — покраска недоступна'
+            }
+          >
+            {paint.enabled ? 'Закончить рисование' : 'Рисовать'}
+          </button>
           <a className="viewer-download" href={model.downloadUrl ?? undefined} download>
             Скачать
           </a>
@@ -247,7 +287,11 @@ function ViewerModel({ id }: { id: string }) {
                 controlsRef={controlsRef}
                 wrapperRef={wrapperRef}
                 onContextLost={() => setContextLost(true)}
+                paint={{ active: paint.enabled, handlers: paintHandlers }}
               />
+            )}
+            {paint.enabled && (
+              <PaintPanel session={paint} modelId={id} onClose={paint.stop} />
             )}
             {glbStatus === 'loading' && (
               <div className="viewer-loading" role="status">

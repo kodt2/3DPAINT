@@ -8,11 +8,28 @@
  * No binary fixtures are committed: every test builds the file on the fly.
  */
 
+/**
+ * A 2x2 white PNG (8-bit RGB): the smallest valid baseColor image for the paint
+ * tests. Generated here on purpose — no binary assets in the repository.
+ */
+export const WHITE_PNG_2X2 = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xfd, 0xd4, 0x9a,
+  0x73, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xfc, 0xff, 0xff, 0x3f,
+  0x03, 0x35, 0x01, 0x00, 0x0e, 0xfb, 0x02, 0xfe, 0x63, 0x9a, 0x8b, 0x2c, 0x00, 0x00, 0x00, 0x00,
+  0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
 export interface CubeGlbOptions {
   /** Add a TEXCOORD_0 attribute (default true). */
   withUv?: boolean;
   /** Add a red PBR material to the primitive (default false). */
   withMaterial?: boolean;
+  /**
+   * Embed a 2x2 white PNG as the material's baseColor (paint slice 1 needs a
+   * real image; the e2e suite paints over it and checks the rebuilt preview).
+   */
+  embeddedTexture?: boolean;
   /**
    * Point the material's base color texture at an external URI. The viewer
    * must never fetch such a URI; the test asserts the parse fails and no
@@ -127,8 +144,8 @@ export const CUBE_VERTEX_COUNT = 24;
 export const CUBE_TRIANGLE_COUNT = 12;
 
 export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
-  const { withUv = true, withMaterial = false, externalImageUri } = options;
-  const hasTexture = externalImageUri !== undefined;
+  const { withUv = true, withMaterial = false, externalImageUri, embeddedTexture = false } = options;
+  const hasTexture = externalImageUri !== undefined || embeddedTexture;
 
   const positionBytes = CUBE_POSITIONS.byteLength;
   const normalBytes = CUBE_NORMALS.byteLength;
@@ -137,7 +154,11 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
 
   const uvOffset = positionBytes + normalBytes;
   const indexOffset = uvOffset + uvBytes;
-  const binLength = indexOffset + indexBytes;
+  // Paint slice 1 needs a real baseColor image in the file (the brush paints the
+  // material's own texture): a 2x2 white PNG appended to the BIN chunk.
+  const textureOffset = indexOffset + indexBytes;
+  const textureBytes = embeddedTexture ? WHITE_PNG_2X2.byteLength : 0;
+  const binLength = textureOffset + textureBytes;
 
   const attributes: Record<string, number> = { POSITION: 0, NORMAL: 1 };
   const bufferViews: Record<string, unknown>[] = [
@@ -166,6 +187,9 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
     accessors.push({ bufferView: 2, componentType: 5126, count: CUBE_VERTEX_COUNT, type: 'VEC2' });
   }
   bufferViews.push({ buffer: 0, byteOffset: indexOffset, byteLength: indexBytes, target: 34963 });
+  if (embeddedTexture) {
+    bufferViews.push({ buffer: 0, byteOffset: textureOffset, byteLength: textureBytes });
+  }
   accessors.push({
     bufferView: bufferViews.length - 1,
     componentType: 5123,
@@ -201,7 +225,11 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
     };
     if (hasTexture) {
       pbr.baseColorTexture = { index: 0 };
-      json.images = [{ uri: externalImageUri }];
+      if (embeddedTexture) {
+        json.images = [{ mimeType: 'image/png', bufferView: bufferViews.length - 1 }];
+      } else {
+        json.images = [{ uri: externalImageUri }];
+      }
       json.textures = [{ source: 0 }];
     }
     json.materials = [{ name: 'test-red', pbrMetallicRoughness: pbr }];
@@ -214,6 +242,9 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
     bin.set(CUBE_UVS, uvOffset);
   }
   bin.set(CUBE_INDICES, indexOffset);
+  if (embeddedTexture) {
+    bin.set(WHITE_PNG_2X2.subarray(0, textureBytes), textureOffset);
+  }
 
   return assembleGlb(json, bin);
 }
