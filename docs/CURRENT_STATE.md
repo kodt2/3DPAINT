@@ -137,7 +137,7 @@
 
 **Ждёт человека:** принять и слить `step/6.2-processing-real`. 6.3 (удаление TEMP-режима `MODELS_FINALIZE_WITHOUT_PROCESSOR`) — только по команде.
 
-## 2g. Шаг 6.3 (финализация Фазы 6: ассеты, TEMP, наблюдаемость, RUNBOOK) (2026-12-09, частично проверен)
+## 2g. Шаг 6.3 (финализация Фазы 6: ассеты, TEMP, наблюдаемость, RUNBOOK) (2026-12-12, ПРОВЕРЕН)
 
 Ветка `step/6.3-finalize-processing` (от `main` tip `8901e22` = merge 6.2).
 
@@ -146,8 +146,9 @@
 - **Коды:** `contracts/events/failure-codes.json` — источник истины по ретраибельности; сверяется C#-тестом (`ModelRetryService.NonRetryableCodes`), vitest и pytest; постоянные коды → нет кнопки «Повторить» (409 на API), временные → кнопка есть.
 - **Наблюдаемость:** `/health/ready` Processing отдаёт `broker`, `s3`, `three_version`, `renderer_assets`, `metrics` (processed/failed/failed_by_code/average_ms/tasks); раз в `PROCESSING_METRICS_INTERVAL_SECONDS` — строка `event=processing_metrics`; логи задач содержат `modelId`+`correlationId`; `make queues` (dev-only, management API, глубина inbox+DLQ), `make audit-storage` (отчёт S3↔БД, ничего не удаляет), защитный клапан `PROCESSING_MAX_TASKS`.
 - **Документы:** `docs/RUNBOOK.md` (диагностика, DLQ, повтор, лимиты, сироты, реплики, безопасность), поправки в ADR 0023/0024, README.
-- **Проверено:** `make test-processing` — 35 тестов + три-версия guard; сборка образа processing с ассетами из npm; `docker run` проверка `three_version=0.187.0, assets ready=true`.
-- **НЕ проверено (TD-51):** .NET-тесты и `make verify-full` — `api.nuget.org` недоступен (NU1301), локальный NuGet-кэш неполный; `make test-models` падает на restore. Изменения Models (п. «TEMP удалён») написаны, прогон ожидается после восстановления сети.
+- **Проверено (после восстановления NuGet, 2026-12-12):** `make warm-nuget` (явная команда, отдельный общий кэш); `make test-models` **100/100**; `make test` — Models 100 + Gateway 115; `make test-auth` 32/32; `make acceptance` **7/7** (тонкий стенд, свежие тома); нагрузка **60 подряд — 60/60 Ready** (avg 2.4 с, max 4.2 с, 0.4 модели/с), **10 параллельно — 7/7 Ready** (ещё 3 удалены во время обработки, `DELETE 204`), память Processing 56.8 → 71.9 MiB за 45 задач, пик 215.6 MiB в параллельном залпе, глубина `processing.inbox` ≤ 1, ошибок и DLQ нет, аудит хранилища после удаления во время обработки — **0 сирот / 0 missing**; `make verify-full` **PASS** (frontend 196, processing 35, Models 100, Gateway 115, Auth 32, e2e 106/3 skipped, e2e-https 108/1 skipped, check-prod).
+- **Что вскрыл первый настоящий прогон .NET:** NU1903/NU1902 на транзитивных пакетах (`Microsoft.Bcl.Cryptography` 10.0.2, `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.0) — запинены на 10.0.16, Auth выровнен на ту же патч-линию (Npgsql остаётся 10.0.4: 11.x требует net11); `PresignedUploadTests` ожидал `Ready` из ответа `complete()` (он только ставит в очередь — теперь ждёт `Processing`, а `Ready` проверяет через detail); `ParallelComplete` гонял сам себя — добавлен `TestProcessor.DrainUntilAsync`.
+- **Найдено в приёмке:** `tools/acceptance.sh` не включал свой origin в `S3_CORS_ORIGINS` (браузер не мог читать GLB/превью из S3), `e2e/helpers.ts` хардкодил проект `3dpaint-e2e`, `audit_storage.py` читал только `infra/.env` и считал `Failed`-строку без объекта аномалией (а `complete()` удаляет объект отклонённой загрузки намеренно). Всё исправлено; destructive-сценарии вынесены после аудита.
 
 **Ждёт человека:** принять ветку, восстановить доступ к nuget.org и прогнать `make test-models` + `make verify-full`; затем `make acceptance`.
 

@@ -141,3 +141,43 @@ frontend 178, e2e 106/3 skipped, e2e-https 108/1 skipped, нагрузка 21 п
 сделан общий кэш NuGet (`models-test-nuget-cache`, external volume) и
 `--network none`-совместимая сборка, чтобы стенды не зависели от доступности
 nuget.org, когда кэш полон.
+
+
+## Шаг 6.3 — доведение до зелёного (2026-12-12)
+
+Код 6.3 был написан, пока `api.nuget.org` был недоступен, поэтому это был первый
+настоящий прогон .NET-части. Найдено и исправлено:
+
+1. **NuGetAudit как ошибка** (NU1903/NU1902) на транзитивных пакетах:
+   `Microsoft.Bcl.Cryptography` 10.0.2 (high) и
+   `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.0 (moderate).
+   Оба запинены на 10.0.16 с комментарием, почему транзитивная зависимость
+   пинится напрямую; Auth выровнен на ту же патч-линию (Npgsql остаётся 10.0.4 —
+   11.x требует net11, что подтвердилось ошибками NU1202/NU1603).
+2. **`PresignedUploadTests`** ожидал `Ready` в теле ответа `complete()`; на самом
+   деле `complete()` только ставит в очередь (`Uploaded → Processing` +
+   `ModelUploaded`), а `Ready` появляется после консьюмера. Тест проверяет
+   `Processing` в ответе и `Ready` через detail.
+3. **`ParallelComplete_ProducesSingleReadyModel`** гонял собственный harness:
+   пять параллельных `complete()` дренили очередь по разу, и последняя
+   публикация могла попасть в очередь уже после всех дренов. Добавлен
+   `TestProcessor.DrainUntilAsync` (дренить до ожидаемого статуса или дедлайна);
+   проверяемый инвариант не изменился.
+
+Добавлена явная команда **`make warm-nuget`** (заполняет общий том
+`models-test-nuget-cache` для всех .NET-проектов; никогда не побочный эффект
+прогона — иначе недоступность сети маскировалась бы).
+
+**Приёмка (`make acceptance`)** вскрыла четыре бага harness (продукт был в порядке):
+`S3_CORS_ORIGINS` не содержал origin стенда (браузер не читал GLB/превью из S3 →
+вьюер не рисовал, `Failed to fetch` в processing-спеке); `e2e/helpers.ts`
+хардкодил проект `3dpaint-e2e`; `audit_storage.py` читал только `infra/.env` и
+считал `Failed`-строку без объекта аномалией, хотя `complete()` удаляет объект
+отклонённой загрузки намеренно. Destructive-сценарии (битый GLB, удаление во
+время обработки) теперь идут **после** аудита — они намеренно оставляют следы,
+которые `make audit-storage` и должен показывать.
+
+**Итог:** `make test-models` 100/100, `make test` (Models 100 + Gateway 115),
+`make test-auth` 32/32, `make acceptance` **7/7**, нагрузка 60/60 + 7/7 (3 удалены
+во время обработки, сирот 0), `make verify-full` **PASS** (e2e 106, e2e-https 108,
+check-prod). TD-51 закрыт.
