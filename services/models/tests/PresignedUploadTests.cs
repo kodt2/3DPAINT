@@ -7,6 +7,8 @@ using Microsoft.IdentityModel.Tokens;
 using Minio;
 using Minio.DataModel.Args;
 using Xunit;
+using ThreePaint.Models.Domain;
+using ThreePaint.Models.Entities;
 using ThreePaint.Models.Workers;
 
 namespace ThreePaint.Models.Tests;
@@ -186,7 +188,10 @@ public sealed class PresignedUploadTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, complete.StatusCode);
         var completeJson = await complete.Content.ReadAsStringAsync();
         using var completeDoc = JsonDocument.Parse(completeJson);
-        Assert.Equal("Ready", completeDoc.RootElement.GetProperty("status").GetString());
+        // complete() only QUEUES (Uploaded -> Processing + ModelUploaded); the
+        // body was produced before the test processor drained the queue, so it
+        // reports Processing. Ready arrives once the event is consumed.
+        Assert.Equal("Processing", completeDoc.RootElement.GetProperty("status").GetString());
 
         var detail = await GetDetailAsync(token, id);
         Assert.Equal("Ready", detail.GetProperty("status").GetString());
@@ -348,6 +353,18 @@ public sealed class PresignedUploadTests : IAsyncLifetime
         // The winner finalizes; the losers re-read the current state —
         // every caller gets a consistent 200, and exactly one row exists.
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+
+        // The per-call drains can finish before the last of the concurrent
+        // publishers enqueued the model; let the "worker" run until it settles
+        // (the invariant below is unchanged: exactly one Ready row).
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var settled = await _factory.Services.GetRequiredService<TestProcessor>()
+                .DrainUntilAsync(context, Guid.Parse(id), ModelStatus.Ready, TimeSpan.FromSeconds(5));
+            Assert.Equal(ModelStatus.Ready, settled);
+        }
+
         var detail = await GetDetailAsync(token, id);
         Assert.Equal("Ready", detail.GetProperty("status").GetString());
         Assert.Equal(12, detail.GetProperty("sizeBytes").GetInt64());

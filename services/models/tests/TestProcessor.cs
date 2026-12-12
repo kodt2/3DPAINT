@@ -45,7 +45,15 @@ public sealed class TestProcessor
     /// <summary>Queued by <see cref="FakeProcessorPublisher"/> on every publish.</summary>
     public void Enqueue(Model model) => _pending.Enqueue(model.id);
 
-    /// <summary>Processes every queued model like the real worker would.</summary>
+    /// <summary>
+    /// Processes every queued model like the real worker would.
+    ///
+    /// Called once per completed request, which is enough for sequential
+    /// tests; concurrent callers (ParallelComplete) can enqueue a model after
+    /// another caller's drain already finished, so the tests that race call
+    /// <see cref="DrainUntilAsync"/> afterwards. The real worker runs
+    /// continuously, so "drain again a moment later" is exactly its behaviour.
+    /// </summary>
     public async Task<int> DrainAsync(int vertices = 24, int faces = 12)
     {
         var processed = 0;
@@ -79,6 +87,37 @@ public sealed class TestProcessor
         }
 
         return processed;
+    }
+
+    /// <summary>Reads a model's status from a fresh scope (the extension helper).</summary>
+    public async Task<ModelStatus?> StatusOfAsync(AppDbContext context, Guid modelId)
+    {
+        var model = await context.Models.AsNoTracking().FirstOrDefaultAsync(m => m.id == modelId);
+        return model?.status;
+    }
+}
+
+public static class TestProcessorExtensions
+{
+    /// <summary>
+    /// Drains until the model reaches the expected status or the deadline
+    /// passes (a live worker would do the same, just continuously).
+    /// Returns the last drained status so the caller can assert on it.
+    /// </summary>
+    public static async Task<ModelStatus?> DrainUntilAsync(
+        this TestProcessor processor, AppDbContext context, Guid modelId,
+        ModelStatus expected, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        var status = await processor.StatusOfAsync(context, modelId);
+        while (status is not null && status != expected && DateTime.UtcNow < deadline)
+        {
+            await processor.DrainAsync();
+            await Task.Delay(25);
+            status = await processor.StatusOfAsync(context, modelId);
+        }
+
+        return status;
     }
 }
 

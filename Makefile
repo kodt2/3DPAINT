@@ -129,7 +129,7 @@ COMPOSE_E2E_HTTPS := \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod queues audit-storage acceptance
+.PHONY: up up-dev down logs build migrate-models-full warm-nuget test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod queues audit-storage acceptance
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -158,6 +158,20 @@ build: ## Build stack images
 migrate-models-full: ## Apply the FULL Models migration chain (explicit; irreversible after 4.3c.2b)
 	MODELS_MIGRATE_TARGET=full $(COMPOSE) run --rm models-migrate
 	@echo "Full Models migration chain applied (MODELS_MIGRATE_TARGET=full)."
+
+# Explicit cache warm-up (TD-51): fills the shared NuGet volume for every .NET
+# project used by the test stands, so a later build/test needs no network at
+# all. It is a deliberate command, never a side effect of a test run: when
+# api.nuget.org is unreachable the tests must fail loudly instead of silently
+# "warming" nothing.
+warm-nuget: ## Pre-fill the shared NuGet cache for every .NET project (needs network once)
+	@echo "Restoring .NET packages into the shared models-test-nuget-cache volume..."
+	@for dir in services/models services/models/tests services/gateway services/gateway/tests services/auth services/auth/tests; do \
+		echo "  -> $$dir"; \
+		docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages \
+			-w /work/$$dir $(DOTNET_SDK_IMG) dotnet restore --nologo || exit 1; \
+	done
+	@echo "NuGet cache warmed: models-test-nuget-cache"
 
 test: ## Build the Models service, run Models + gateway tests (in containers; host SDK not required)
 	docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/models $(DOTNET_SDK_IMG) dotnet build
