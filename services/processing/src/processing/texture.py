@@ -175,17 +175,15 @@ def rebuild_with_texture(
             "texture_invalid", "Некорректные массивы images/bufferViews/textures/buffers."
         )
 
-    # Reuse the sampler of the texture the model already uses, so wrapping/filter
-    # settings survive the repaint (new sampler-less texture = glTF defaults).
-    sampler_index: int | None = None
-    first_material = targets[0][1]
-    previous = first_material["pbrMetallicRoughness"].get("baseColorTexture")
-    if isinstance(previous, dict) and isinstance(previous.get("index"), int):
-        existing = previous["index"]
-        if 0 <= existing < len(textures) and isinstance(textures[existing], dict):
-            sampler_index = textures[existing].get("sampler")
+    # The painted PNG REPLACES the bytes of the image the material already
+    # uses: retarget the existing image entry at a fresh bufferView instead of
+    # appending a new image/texture. Loading a second image is the fragile path
+    # (three's GLTFLoader sampled the old one in practice), while replacing the
+    # image keeps the texture/sampler references of the model untouched.
+    image = images[0] if images and isinstance(images[0], dict) else None
+    if image is None:
+        raise RebuildError("texture_target_missing", "В модели нет изображения baseColor.")
 
-    # The PNG goes to the end of the BIN chunk (4-byte aligned, glTF §4).
     byte_offset = len(bin_chunk)
     if byte_offset % 4:
         pad = 4 - byte_offset % 4
@@ -193,23 +191,12 @@ def rebuild_with_texture(
         byte_offset += pad
 
     buffer_view_index = len(buffer_views)
-    buffer_views.append(
-        {"buffer": 0, "byteOffset": byte_offset, "byteLength": len(png_bytes)}
-    )
-    image_index = len(images)
-    images.append({"name": image_name, "mimeType": "image/png", "bufferView": buffer_view_index})
+    buffer_views.append({"buffer": 0, "byteOffset": byte_offset, "byteLength": len(png_bytes)})
+    image["bufferView"] = buffer_view_index
+    image["mimeType"] = "image/png"
+    image.pop("uri", None)
 
-    texture: dict[str, Any] = {"source": image_index}
-    if sampler_index is not None:
-        texture["sampler"] = sampler_index
-    texture_index = len(textures)
-    textures.append(texture)
-
-    for _, material in targets:
-        material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": texture_index}
-
-    # Append the PNG right after the existing BIN content (byte_offset is
-    # already aligned and points at the end of the original chunk).
+    # Append the PNG right after the existing BIN content.
     bin_chunk = bin_chunk[:byte_offset] + png_bytes
     if buffers and isinstance(buffers[0], dict):
         buffers[0]["byteLength"] = byte_offset + len(png_bytes)
