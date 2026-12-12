@@ -181,3 +181,32 @@ nuget.org, когда кэш полон.
 `make test-auth` 32/32, `make acceptance` **7/7**, нагрузка 60/60 + 7/7 (3 удалены
 во время обработки, сирот 0), `make verify-full` **PASS** (e2e 106, e2e-https 108,
 check-prod). TD-51 закрыт.
+
+
+## Шаг 6.5a — Paint, срез 1 (2026-12-12, `step/6.5a-paint-slice1`)
+
+Версии текстур и пересборка GLB с покраской (ADR 0010 §10/§11).
+
+- **Models:** `ModelTexture` + миграция, API версий (create/complete/download/list)
+  с проверками `hasUv`, `Ready`, `baseVersion` (409 + `currentVersion`), лимитов
+  (2048, 16 МБ), PNG-подписи и IHDR, квот и IDOR; `complete()` одной транзакцией
+  делает версию текущей, предыдущую — `Superseded`, пишет `TextureUpdated` в
+  Outbox и переводит модель в `Processing`; ретенция и свип Pending;
+  `IUserLimits` как точка расширения тарифов.
+- **Контракт:** `texture-updated.schema.json`, C# record, pydantic, тесты
+  конформанса; обменник/биндинг/права брокера.
+- **Processing:** консьюмер `TextureUpdated` — подмена baseColor (retarget
+  существующего image, материал и sampler сохраняются), пересборка GLB на stdlib,
+  превью тем же sandbox, `ModelProcessed`.
+- **Frontend:** чистый движок кисти (UV→тексел, интерполяция, dirty-rect,
+  undo/redo снимками с бюджетом, ластик), canvas-текстура поверх baseColor,
+  панель кисти с историей версий и индикатором несохранённого, кнопка «Рисовать»
+  только для `Ready`+`hasUv`, горячие клавиши, `beforeunload`.
+- **Первый настоящий прогон вскрыл:** событие `TextureUpdated` публиковалось с
+  `sizeBytes = 0` (сырой UPDATE обходил change tracker) — воркер отвергал его в
+  DLQ, модель зависала в `Processing`; тестовая фабрика GLB писала нулевые
+  вершины (`Uint8Array.set` с `Float32Array` пишет значения, не байты) — теперь
+  есть regression-тест; индексы куба указывали на bufferView текстуры.
+- **Открыто (TD-53):** штрихи не попадают в сохраняемый PNG (холст белый), e2e
+  проверки превью помечен `test.fixme`; всё остальное (версии, конфликт, «без UV»)
+  зелёное.

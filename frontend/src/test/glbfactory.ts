@@ -15,9 +15,10 @@
 export const WHITE_PNG_2X2 = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
   0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xfd, 0xd4, 0x9a,
-  0x73, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xfc, 0xff, 0xff, 0x3f,
-  0x03, 0x35, 0x01, 0x00, 0x0e, 0xfb, 0x02, 0xfe, 0x63, 0x9a, 0x8b, 0x2c, 0x00, 0x00, 0x00, 0x00,
-  0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+  0x73, 0x00, 0x00, 0x00, 0x09, 0x70, 0x48, 0x59, 0x73, 0x00, 0x00, 0x03, 0xe8, 0x00, 0x00, 0x03,
+  0xe8, 0x01, 0xb5, 0x7b, 0x52, 0x6b, 0x00, 0x00, 0x00, 0x0e, 0x49, 0x44, 0x41, 0x54, 0x08, 0x99,
+  0x63, 0xf8, 0x0f, 0x06, 0x0c, 0x10, 0x0a, 0x00, 0x53, 0xba, 0x0b, 0xf5, 0x6f, 0xec, 0x20, 0x31,
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]);
 
 export interface CubeGlbOptions {
@@ -186,12 +187,16 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
     });
     accessors.push({ bufferView: 2, componentType: 5126, count: CUBE_VERTEX_COUNT, type: 'VEC2' });
   }
+  // Remember the index bufferView: the texture bufferView appended below must
+  // not shift it (the index accessor used to rely on "the last one").
+  const indexBufferView = bufferViews.length;
   bufferViews.push({ buffer: 0, byteOffset: indexOffset, byteLength: indexBytes, target: 34963 });
   if (embeddedTexture) {
     bufferViews.push({ buffer: 0, byteOffset: textureOffset, byteLength: textureBytes });
   }
+  const indexAccessor = accessors.length;
   accessors.push({
-    bufferView: bufferViews.length - 1,
+    bufferView: indexBufferView,
     componentType: 5123,
     count: CUBE_INDICES.length,
     type: 'SCALAR',
@@ -207,7 +212,7 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
         primitives: [
           {
             attributes,
-            indices: accessors.length - 1,
+            indices: indexAccessor,
             ...(withMaterial || hasTexture ? { material: 0 } : {}),
           },
         ],
@@ -219,7 +224,9 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
   };
   if (withMaterial || hasTexture) {
     const pbr: Record<string, unknown> = {
-      baseColorFactor: [1, 0, 0, 1],
+      // A textured cube multiplies the texture by the factor: white keeps the
+      // embedded image visible (the paint e2e compares "before" vs "after").
+      baseColorFactor: embeddedTexture ? [1, 1, 1, 1] : [1, 0, 0, 1],
       metallicFactor: 0,
       roughnessFactor: 0.8,
     };
@@ -236,12 +243,14 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
   }
 
   const bin = new Uint8Array(binLength);
-  bin.set(CUBE_POSITIONS, 0);
-  bin.set(CUBE_NORMALS, positionBytes);
+  // `set` with a typed array of another element type writes VALUES (each
+  // float becomes 0 in a Uint8Array), so every write uses a byte view.
+  bin.set(new Uint8Array(CUBE_POSITIONS.buffer, 0, CUBE_POSITIONS.byteLength), 0);
+  bin.set(new Uint8Array(CUBE_NORMALS.buffer, 0, CUBE_NORMALS.byteLength), positionBytes);
   if (withUv) {
-    bin.set(CUBE_UVS, uvOffset);
+    bin.set(new Uint8Array(CUBE_UVS.buffer, 0, CUBE_UVS.byteLength), uvOffset);
   }
-  bin.set(CUBE_INDICES, indexOffset);
+  bin.set(new Uint8Array(CUBE_INDICES.buffer, 0, CUBE_INDICES.byteLength), indexOffset);
   if (embeddedTexture) {
     bin.set(WHITE_PNG_2X2.subarray(0, textureBytes), textureOffset);
   }

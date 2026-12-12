@@ -280,11 +280,20 @@ export function usePaintPointer({
       }
 
       const { width, height } = paintSurface;
-      const u = event.uv.x - Math.floor(event.uv.x);
-      const v = event.uv.y - Math.floor(event.uv.y);
+      // r3f types `uv` as a Vector2, but a raw array shows up in practice
+      // (three's Intersection can carry [u, v]); accept both and reject NaN.
+      const raw = event.uv as unknown as { x?: number; y?: number } | [number, number];
+      const u = Array.isArray(raw) ? raw[0] : raw.x;
+      const v = Array.isArray(raw) ? raw[1] : raw.y;
+      if (!Number.isFinite(u) || !Number.isFinite(v)) {
+        return null;
+      }
+
+      const uu = (u as number) - Math.floor(u as number);
+      const vv = (v as number) - Math.floor(v as number);
       return {
-        x: Math.floor(u * width),
-        y: Math.floor((1 - v) * height),
+        x: Math.min(width - 1, Math.max(0, Math.floor(uu * width))),
+        y: Math.min(height - 1, Math.max(0, Math.floor((1 - vv) * height))),
       };
     },
     [surface],

@@ -307,9 +307,23 @@ WHERE model_id = {modelId} AND version = {version} AND status = 'Pending'");
 
         // Rebuild request + status change in ONE transaction: the EF Outbox
         // stores TextureUpdated in the same database transaction (ADR 0023).
+        //
+        // The claimed values must be visible to the event builder: the raw
+        // UPDATE above bypassed the change tracker, and a stale row would
+        // publish sizeBytes = 0 (the worker's contract rejects that, and the
+        // model would sit in Processing forever — found by the first real run).
         _context.ChangeTracker.Clear();
         var tracked = await _context.Models.FirstAsync(m => m.id == modelId, ct);
-        await _publisher.PublishTextureUpdatedAsync(tracked, row, ct);
+        var applied = await _context.ModelTextures.FirstAsync(
+            t => t.model_id == modelId && t.version == version, ct);
+        if (applied.status != TextureStatus.Applied || applied.size_bytes <= 0)
+        {
+            await transaction.RollbackAsync(ct);
+            return ServiceResult<CompleteTextureResponse>.Conflict(
+                "texture_invalid", "Не удалось зафиксировать версию текстуры.");
+        }
+
+        await _publisher.PublishTextureUpdatedAsync(tracked, applied, ct);
         tracked.MoveTo(Domain.ModelStatus.Processing);
         await _context.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);

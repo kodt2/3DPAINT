@@ -184,7 +184,7 @@ function ViewerModel({ id }: { id: string }) {
   });
   const paintHandlers = usePaintPointer({
     active: paint.enabled,
-    surface: { current: paint.surface.current },
+    surface: paint.surface,
     onBegin: paint.beginStroke,
     onStroke: paint.strokeTo,
     onEnd: paint.endStroke,

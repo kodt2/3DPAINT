@@ -94,9 +94,12 @@ export function createPaintSurface(
     return null;
   }
 
-  // The working resolution follows the original, capped by the slice-1 limit.
-  const width = sourceWidth > 0 ? Math.min(maxSize, sourceWidth) : defaultSize;
-  const height = sourceHeight > 0 ? Math.min(maxSize, sourceHeight) : defaultSize;
+  // The working resolution follows the original when it is a real texture
+  // (>= 512), otherwise the default: upscaling a 2x2 test image to 1024 is far
+  // more useful than painting on two texels (ADR 0010 §7).
+  const useSource = sourceWidth >= 512 && sourceHeight >= 512;
+  const width = useSource ? Math.min(maxSize, sourceWidth) : defaultSize;
+  const height = useSource ? Math.min(maxSize, sourceHeight) : defaultSize;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;

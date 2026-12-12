@@ -109,6 +109,7 @@ docker compose -f infra/compose.yml -f infra/compose.override.yml logs -f proces
 | Переменная | Смысл |
 |---|---|
 | `PROCESSING_FAKE` | `false` (по умолчанию) — реальный разбор и рендер; `true` — фейковый процессор (отладка) |
+| `TEXTURES__MAXUPLOADBYTES` / `TEXTURES__MAXDIMENSION` / `TEXTURES__KEEP` | лимиты Paint (16 МБ, 2048, 20 версий) |
 | `PROCESSING_METRICS_INTERVAL_SECONDS` | период строки `processing_metrics` в логе (60) |
 | `PROCESSING_MAX_TASKS` | защитный клапан: завершить воркер после N задач (0 — выключено) |
 | `THREE_ASSETS_DIR` | каталог ассетов рендера (`/app/three-assets` в образе) |
