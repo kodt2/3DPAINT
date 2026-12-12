@@ -37,6 +37,7 @@ EVENT_SCHEMAS: dict[str, str] = {
     "ModelUploaded": "model-uploaded.schema.json",
     "ModelProcessed": "model-processed.schema.json",
     "ModelProcessingFailed": "model-processing-failed.schema.json",
+    "TextureUpdated": "texture-updated.schema.json",
 }
 
 
@@ -94,6 +95,25 @@ class ModelProcessed(EventBase):
     has_uv: bool | None = Field(default=None, alias="hasUv")
 
 
+class TextureUpdated(EventBase):
+    """``TextureUpdated``: a painted texture became current; rebuild the GLB.
+
+    Slice 1 (ADR 0010 §10): the worker repaints the model's baseColor with this
+    PNG and re-renders the preview. ``sourceGlbKey`` is optional — when it is
+    missing the worker rebuilds from the model's original GLB.
+    """
+
+    model_id: uuid.UUID = Field(alias="modelId")
+    owner_id: uuid.UUID = Field(alias="ownerId")
+    texture_key: str = Field(alias="textureKey", min_length=1)
+    version: int = Field(ge=1)
+    kind: str = Field(min_length=1)
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    size_bytes: int = Field(alias="sizeBytes", ge=1)
+    source_glb_key: str | None = Field(default=None, alias="sourceGlbKey")
+
+
 class ModelProcessingFailed(EventBase):
     """``ModelProcessingFailed``: the worker could not process the file."""
 
@@ -114,6 +134,22 @@ def parse_uploaded_event(body: bytes) -> ModelUploaded:
         event = ModelUploaded.model_validate(payload)
     except ValidationError as exc:
         raise InvalidEventError(f"invalid ModelUploaded event: {exc}") from exc
+
+    if event.schema_version != SCHEMA_VERSION:
+        raise InvalidEventError(
+            f"unsupported schemaVersion {event.schema_version} (expected {SCHEMA_VERSION})"
+        )
+
+    return event
+
+
+def parse_texture_event(body: bytes) -> TextureUpdated:
+    """Parse a ``TextureUpdated`` message (same rules as ModelUploaded)."""
+    payload = _decode(body)
+    try:
+        event = TextureUpdated.model_validate(payload)
+    except ValidationError as exc:
+        raise InvalidEventError(f"invalid TextureUpdated event: {exc}") from exc
 
     if event.schema_version != SCHEMA_VERSION:
         raise InvalidEventError(

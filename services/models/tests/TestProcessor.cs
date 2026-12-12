@@ -33,6 +33,9 @@ public sealed class TestProcessor
     private readonly IMinioClient _s3;
     private readonly ConcurrentQueue<Guid> _pending = new();
 
+    /// <summary>Queued paint rebuilds (model id + texture version).</summary>
+    private readonly ConcurrentQueue<(Guid ModelId, int Version)> _pendingTextures = new();
+
     public TestProcessor(IServiceScopeFactory scopeFactory)
     {
         _scopeFactory = scopeFactory;
@@ -44,6 +47,9 @@ public sealed class TestProcessor
 
     /// <summary>Queued by <see cref="FakeProcessorPublisher"/> on every publish.</summary>
     public void Enqueue(Model model) => _pending.Enqueue(model.id);
+
+    /// <summary>Queued by <see cref="FakeProcessorPublisher"/> on every TextureUpdated.</summary>
+    public void EnqueueTexture(Guid modelId, int version) => _pendingTextures.Enqueue((modelId, version));
 
     /// <summary>
     /// Processes every queued model like the real worker would.
@@ -81,6 +87,35 @@ public sealed class TestProcessor
             model.face_count = faces;
             model.bounding_box = "{\"min\":[-0.5,-0.5,-0.5],\"max\":[0.5,0.5,0.5]}";
             model.has_uv = true;
+            model.MoveTo(ModelStatus.Ready);
+            await context.SaveChangesAsync();
+            processed++;
+        }
+
+        return processed;
+    }
+
+    /// <summary>
+    /// Replays the worker's paint effect: the current texture version stays
+    /// Applied, the model returns to Ready (its status is Processing while the
+    /// rebuild runs) and the processed GLB keeps pointing at the same object —
+    /// the real worker overwrites it in place (ADR 0010 §10).
+    /// </summary>
+    public async Task<int> DrainTexturesAsync()
+    {
+        var processed = 0;
+        while (_pendingTextures.TryDequeue(out var item))
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var model = await context.Models.FirstOrDefaultAsync(m => m.id == item.ModelId);
+            var texture = await context.ModelTextures
+                .FirstOrDefaultAsync(t => t.model_id == item.ModelId && t.version == item.Version);
+            if (model is null || texture is null || model.status != ModelStatus.Processing)
+            {
+                continue;
+            }
+
             model.MoveTo(ModelStatus.Ready);
             await context.SaveChangesAsync();
             processed++;
@@ -134,6 +169,19 @@ public sealed class FakeProcessorPublisher : IModelEventPublisher
     public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default)
     {
         _processor.Enqueue(model);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Paint slice 1: the real worker rebuilds the GLB with the painted texture,
+    /// so the stand replays that effect (see TestProcessor.ApplyTexture).
+    /// </summary>
+    public Task PublishTextureUpdatedAsync(
+        Model model,
+        ModelTexture texture,
+        CancellationToken cancellationToken = default)
+    {
+        _processor.EnqueueTexture(model.id, texture.version);
         return Task.CompletedTask;
     }
 }

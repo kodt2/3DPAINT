@@ -29,6 +29,8 @@ from .events import (
     ModelProcessed,
     ModelProcessingFailed,
     ModelUploaded,
+    TextureUpdated,
+    parse_texture_event,
     parse_uploaded_event,
 )
 from .fake import fake_process
@@ -36,6 +38,7 @@ from .glb import GlbLimits
 from .metrics import METRICS
 from .s3 import S3Storage, preview_key, processed_glb_key
 from .sandbox import find_chromium_binary, run_sandboxed_task
+from .texture import RebuildError, rebuild_with_texture
 
 
 class EventPublisher(Protocol):
@@ -76,6 +79,11 @@ class ProcessingWorker:
                 layer must reject it into the dead-letter queue without a
                 retry (never requeue a message that can never succeed).
         """
+        raw = self._message_kind(body)
+        if raw == "TextureUpdated":
+            await self._handle_texture(body)
+            return
+
         event = parse_uploaded_event(body)
 
         try:
@@ -91,6 +99,196 @@ class ProcessingWorker:
             await self._publish_failed(
                 event, "internal", "Внутренняя ошибка обработки. Попробуйте ещё раз."
             )
+
+    @staticmethod
+    def _message_kind(body: bytes) -> str:
+        """Which contract event this message is (by its own field names).
+
+        The queue carries two event kinds (ModelUploaded, TextureUpdated); the
+        broker layer already validated MT-MessageType, so a simple marker check
+        is enough — and it keeps the Python side free of a header dependency.
+        """
+        import json as _json
+
+        try:
+            payload = _json.loads(body)
+        except ValueError:
+            return "invalid"
+        if isinstance(payload, dict) and "textureKey" in payload:
+            return "TextureUpdated"
+        return "ModelUploaded"
+
+    async def _handle_texture(self, body: bytes) -> None:
+        """Rebuild the GLB with the painted texture and refresh the preview.
+
+        The same rules as the model pipeline apply (ADR 0024): untrusted input,
+        a streaming download limit, an isolated render, and an *Failed event
+        instead of a silent retry loop. The result overwrites the processed
+        object (the version lives in S3 under textures/v{N}, so the rebuilt GLB
+        is a projection of the current paint — ADR 0010 §10).
+        """
+        texture = parse_texture_event(body)
+        total_start = time.perf_counter()
+        workdir = Path(tempfile.mkdtemp(prefix="3dpaint-paint-"))
+
+        try:
+            texture_path = workdir / "paint.png"
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._download_with_limit,
+                        texture.texture_key,
+                        texture_path,
+                    ),
+                    timeout=self._settings.processing_timeout_seconds,
+                )
+            except ValueError as exc:
+                raise ProcessingError(
+                    "texture_invalid",
+                    f"Текстура превышает лимит ({self._settings.max_processing_bytes} Б).",
+                ) from exc
+
+            source_key = texture.source_glb_key
+            if not source_key:
+                raise ProcessingError(
+                    "texture_target_missing",
+                    "В событии нет исходного GLB для пересборки.",
+                )
+
+            source = workdir / "source.glb"
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._download_with_limit, source_key, source
+                ),
+                timeout=self._settings.processing_timeout_seconds,
+            )
+
+            rebuilt = workdir / "rebuilt.glb"
+            try:
+                result = await asyncio.to_thread(
+                    rebuild_with_texture,
+                    source,
+                    texture_path,
+                    rebuilt,
+                    image_name=f"paint-v{texture.version}",
+                    max_texture_bytes=self._settings.max_texture_bytes,
+                )
+            except RebuildError as exc:
+                raise ProcessingError(exc.code, exc.message) from exc
+
+            owner_id = str(texture.owner_id)
+            model_id = str(texture.model_id)
+            glb_key = processed_glb_key(owner_id, model_id)
+
+            limits = GlbLimits(
+                max_file_bytes=self._settings.max_processing_bytes,
+                max_json_bytes=self._settings.max_json_bytes,
+                max_vertices=self._settings.max_vertices,
+                max_triangles=self._settings.max_polygons,
+                max_meshes=self._settings.max_meshes,
+                max_materials=self._settings.max_materials,
+                max_textures=self._settings.max_textures,
+                max_texture_bytes=self._settings.max_texture_bytes,
+                max_texture_dimension=self._settings.max_texture_dimension,
+                max_node_depth=self._settings.max_node_depth,
+                allow_compressed=self._settings.allow_compressed_glb,
+            )
+            chromium = find_chromium_binary(self._settings.chromium_executable_path)
+            task_timeout = min(
+                self._settings.processing_timeout_seconds,
+                self._settings.processing_task_timeout_seconds,
+            )
+            sandbox_res = await asyncio.wait_for(
+                asyncio.to_thread(
+                    run_sandboxed_task,
+                    rebuilt,
+                    workdir,
+                    limits=limits,
+                    timeout_seconds=task_timeout,
+                    chromium_path=chromium,
+                    chromium_no_sandbox=self._settings.chromium_no_sandbox,
+                    parser_memory_limit_mb=self._settings.parser_memory_limit_mb,
+                ),
+                timeout=self._settings.processing_timeout_seconds,
+            )
+
+            preview = preview_key(owner_id, model_id, ext="webp")
+            await asyncio.to_thread(
+                self._storage.upload_file, result.glb_path, glb_key, "model/gltf-binary"
+            )
+            await asyncio.to_thread(
+                self._storage.upload_file, sandbox_res.preview_webp_path, preview, "image/webp"
+            )
+
+            processed = ModelProcessed(
+                event_id=uuid.uuid4(),
+                correlation_id=texture.correlation_id,
+                occurred_at=datetime.now(UTC),
+                schema_version=SCHEMA_VERSION,
+                model_id=texture.model_id,
+                glb_key=glb_key,
+                preview_key=preview,
+                vertex_count=sandbox_res.vertex_count,
+                face_count=sandbox_res.face_count,
+                bounding_box=sandbox_res.bounding_box,
+                has_uv=sandbox_res.has_uv,
+            )
+            await self._publisher.publish(
+                self._settings.model_processed_exchange, processed.to_json()
+            )
+
+            total_ms = (time.perf_counter() - total_start) * 1000.0
+            METRICS.record_processed(total_ms)
+            self._log.info(
+                "texture_applied",
+                correlation_id=str(texture.correlation_id),
+                model_id=model_id,
+                version=texture.version,
+                texture_key=texture.texture_key,
+                materials=result.material_count,
+                glb_key=glb_key,
+                preview_key=preview,
+                total_ms=round(total_ms, 1),
+                result="processed",
+            )
+        except ProcessingError as exc:
+            await self._publish_texture_failed(texture, exc.code, exc.message)
+        except TimeoutError:
+            await self._publish_texture_failed(
+                texture, "timeout", "Пересборка превысила лимит времени."
+            )
+        except Exception:
+            self._log.exception("texture_rebuild_failed", model_id=str(texture.model_id))
+            await self._publish_texture_failed(
+                texture,
+                "texture_rebuild_failed",
+                "Не удалось пересобрать модель. Попробуйте ещё раз.",
+            )
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    async def _publish_texture_failed(self, event: TextureUpdated, code: str, reason: str) -> None:
+        failed = ModelProcessingFailed(
+            event_id=uuid.uuid4(),
+            correlation_id=event.correlation_id,
+            occurred_at=datetime.now(UTC),
+            schema_version=SCHEMA_VERSION,
+            model_id=event.model_id,
+            code=code,
+            reason=reason,
+        )
+        await self._publisher.publish(
+            self._settings.model_processing_failed_exchange, failed.to_json()
+        )
+        METRICS.record_failed(code)
+        self._log.warning(
+            "texture_rebuild_failed",
+            correlation_id=str(event.correlation_id),
+            model_id=str(event.model_id),
+            code=code,
+            reason=reason,
+            result="failed",
+        )
 
     async def _process(self, event: ModelUploaded) -> None:
         t_start = time.perf_counter()

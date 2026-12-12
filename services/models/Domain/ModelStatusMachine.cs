@@ -4,8 +4,11 @@ namespace ThreePaint.Models.Domain;
 /// The single source of truth for model status transitions
 /// (ARCHITECTURE.md §5). Only the Models service performs transitions; an
 /// invalid one throws <see cref="InvalidModelStatusTransitionException"/>.
-/// <see cref="ModelStatus.Ready"/> is terminal (v1 has no reprocessing of
-/// finished models), and the retry path is <c>Failed → Uploaded</c>.
+/// <see cref="ModelStatus.Ready"/> is terminal for the *upload* pipeline (a
+/// finished model is never reprocessed from its file), but paint slice 1 adds
+/// one way out of it: saving a texture version moves the model back to
+/// <see cref="ModelStatus.Processing"/> while the GLB is rebuilt (ADR 0010
+/// §10). The retry path stays <c>Failed → Uploaded</c>.
 /// </summary>
 public static class ModelStatusMachine
 {
@@ -24,6 +27,7 @@ public static class ModelStatusMachine
         (ModelStatus.Processing, ModelStatus.Failed),   // ModelProcessingFailed
         (ModelStatus.Failed, ModelStatus.Uploaded),     // retry
         (ModelStatus.Processing, ModelStatus.Uploaded), // retry of a stuck Processing (6.1, ADR 0023)
+        (ModelStatus.Ready, ModelStatus.Processing),    // paint: rebuild with the new texture (ADR 0010)
     ];
 
     public static bool IsAllowed(ModelStatus from, ModelStatus to) =>

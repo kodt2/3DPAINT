@@ -24,6 +24,7 @@ from processing.events import (
     ModelProcessed,
     ModelProcessingFailed,
     ModelUploaded,
+    TextureUpdated,
     message_type,
     parse_uploaded_event,
 )
@@ -32,6 +33,7 @@ MODELS = {
     "ModelUploaded": ModelUploaded,
     "ModelProcessed": ModelProcessed,
     "ModelProcessingFailed": ModelProcessingFailed,
+    "TextureUpdated": TextureUpdated,
 }
 
 
@@ -61,6 +63,7 @@ def test_every_event_has_a_schema_and_a_model() -> None:
             "ModelUploaded",
             "ModelProcessed",
             "ModelProcessingFailed",
+            "TextureUpdated",
         }
     )
     for name in EVENT_SCHEMAS:

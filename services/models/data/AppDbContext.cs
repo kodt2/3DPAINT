@@ -57,6 +57,22 @@ public class AppDbContext : DbContext
             // DropUsersAndPersons, ADR 0018 §16).
         });
 
+        modelBuilder.Entity<ModelTexture>(entity =>
+        {
+            entity.Property(f => f.kind).IsRequired().HasMaxLength(32);
+            entity.Property(f => f.object_key).IsRequired().HasMaxLength(500);
+            entity.Property(f => f.status).HasConversion<string>().HasMaxLength(16);
+
+            // Versions are unique per (model, kind): the number identifies the
+            // object key and is what the client sends as baseVersion.
+            entity.HasIndex(f => new { f.model_id, f.kind, f.version }).IsUnique();
+
+            // The hot queries: "current paint of this model" and the retention
+            // sweep ("oldest rows of this model").
+            entity.HasIndex(f => new { f.model_id, f.status });
+            entity.HasIndex(f => new { f.model_id, f.version }).IsDescending(false, true);
+        });
+
         modelBuilder.Entity<ProcessedEvent>(entity =>
         {
             // eventId is the primary key: a duplicate delivery violates it and
@@ -79,6 +95,7 @@ public class AppDbContext : DbContext
     // (migration ModelsTargetEntity, ADR 0020): same rows, target schema
     // of ARCHITECTURE.md §4.2.
     public DbSet<Model> Models => Set<Model>();
+    public DbSet<ModelTexture> ModelTextures => Set<ModelTexture>();
 
     /// <summary>
     /// Consumer idempotency markers (step 6.1, ADR 0023): written in the same

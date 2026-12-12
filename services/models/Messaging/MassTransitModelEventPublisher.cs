@@ -21,4 +21,11 @@ public sealed class MassTransitModelEventPublisher : IModelEventPublisher
 
     public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default) =>
         _publishEndpoint.Publish(EventFactory.Uploaded(model, Guid.NewGuid()), cancellationToken);
+
+    public Task PublishTextureUpdatedAsync(
+        Model model,
+        ModelTexture texture,
+        CancellationToken cancellationToken = default) =>
+        _publishEndpoint.Publish(
+            EventFactory.TextureUpdated(model, texture, Guid.NewGuid()), cancellationToken);
 }

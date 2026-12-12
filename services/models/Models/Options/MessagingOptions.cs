@@ -27,6 +27,7 @@ public class MessagingOptions
     public const string UploadedExchange = "ModelUploaded";
     public const string ProcessedExchange = "ModelProcessed";
     public const string FailedExchange = "ModelProcessingFailed";
+    public const string TextureUpdatedExchange = "TextureUpdated";
 
     /// <summary>Schema version of the events this service produces/consumes (§7.1).</summary>
     public const int SchemaVersion = 1;

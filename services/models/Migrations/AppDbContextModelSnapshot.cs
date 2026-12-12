@@ -274,6 +274,67 @@ namespace ThreePaint.Models.Migrations
                     b.ToTable("Models");
                 });
 
+            modelBuilder.Entity("ThreePaint.Models.Entities.ModelTexture", b =>
+                {
+                    b.Property<Guid>("id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("created_at")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("height")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("model_id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("object_key")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<bool>("pinned")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("restored_from_version")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("size_bytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("updated_at")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("version")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("id");
+
+                    b.HasIndex("model_id", "status");
+
+                    b.HasIndex("model_id", "version")
+                        .IsDescending(false, true);
+
+                    b.HasIndex("model_id", "kind", "version")
+                        .IsUnique();
+
+                    b.ToTable("ModelTextures");
+                });
+
             modelBuilder.Entity("ThreePaint.Models.Entities.ProcessedEvent", b =>
                 {
                     b.Property<string>("event_id")

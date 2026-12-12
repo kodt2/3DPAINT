@@ -5,6 +5,7 @@
   "events": {
     "ModelUploaded": "urn:message:ThreePaint.Contracts.Events:ModelUploaded",
     "ModelProcessed": "urn:message:ThreePaint.Contracts.Events:ModelProcessed",
-    "ModelProcessingFailed": "urn:message:ThreePaint.Contracts.Events:ModelProcessingFailed"
+    "ModelProcessingFailed": "urn:message:ThreePaint.Contracts.Events:ModelProcessingFailed",
+    "TextureUpdated": "urn:message:ThreePaint.Contracts.Events:TextureUpdated"
   }
 }

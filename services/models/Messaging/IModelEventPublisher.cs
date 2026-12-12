@@ -16,4 +16,15 @@ public interface IModelEventPublisher
 {
     /// <summary>Announces that a model is ready for the processing worker.</summary>
     Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Announces that a painted texture became the current version of the
+    /// model and the GLB must be rebuilt with it (paint slice 1, ADR 0010).
+    /// Like <see cref="PublishUploadedAsync"/> it must be published in the same
+    /// transaction as the state change (EF Outbox, ADR 0023).
+    /// </summary>
+    Task PublishTextureUpdatedAsync(
+        Model model,
+        ModelTexture texture,
+        CancellationToken cancellationToken = default);
 }

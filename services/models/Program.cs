@@ -118,6 +118,13 @@ builder.Services.AddScoped<IFileStorageService, FileStorageService>();
 // storage service uses for the unsigned-Range GET (GLB header check).
 builder.Services.Configure<PresignedUploadOptions>(
     builder.Configuration.GetSection(PresignedUploadOptions.SectionName));
+
+// Paint slice 1 (step 6.5a, ADR 0010): texture limits + the single-tariff
+// user-limits seam (ADR 0025 §18.8).
+builder.Services.Configure<ThreePaint.Models.Options.TextureOptions>(
+    builder.Configuration.GetSection(ThreePaint.Models.Options.TextureOptions.SectionName));
+builder.Services.AddSingleton<ThreePaint.Models.IUserLimits, ThreePaint.Models.DefaultUserLimits>();
+builder.Services.AddScoped<ITextureService, TextureService>();
 builder.Services.AddHttpClient("s3");
 builder.Services.AddScoped<IUploadCompletionService, UploadCompletionService>();
 builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
@@ -171,6 +178,9 @@ builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
             cfg.Publish<ModelUploaded>(p => p.ExchangeType = "topic");
             cfg.Publish<ModelProcessed>(p => p.ExchangeType = "topic");
             cfg.Publish<ModelProcessingFailed>(p => p.ExchangeType = "topic");
+            // Paint slice 1 (ADR 0010): the same topic-exchange pattern.
+            cfg.Message<TextureUpdated>(m => m.SetEntityName(MessagingOptions.TextureUpdatedExchange));
+            cfg.Publish<TextureUpdated>(p => p.ExchangeType = "topic");
 
             cfg.ReceiveEndpoint(MessagingOptions.ModelsQueue, endpoint =>
             {
@@ -200,6 +210,8 @@ builder.Services.AddScoped<PendingModelCleanupService>();
 builder.Services.AddHostedService<PendingModelCleanupWorker>();
 builder.Services.AddScoped<StaleProcessingCleanupService>();
 builder.Services.AddHostedService<StaleProcessingCleanupWorker>();
+builder.Services.AddScoped<ThreePaint.Models.Workers.TextureRetentionService>();
+builder.Services.AddHostedService<ThreePaint.Models.Workers.TextureRetentionWorker>();
 
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 // Presigned URLs must be reachable from the browser (TD-3): sign them with the

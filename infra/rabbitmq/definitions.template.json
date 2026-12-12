@@ -28,21 +28,30 @@
     {
       "user": "models",
       "vhost": "3dpaint",
-      "configure": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
-      "write": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
-      "read": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$"
+      "configure": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
+      "write": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
+      "read": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$"
     },
     {
       "user": "processing",
       "vhost": "3dpaint",
-      "configure": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
-      "write": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$",
-      "read": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^3dpaint\\.dlx$"
+      "configure": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
+      "write": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
+      "read": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$"
     }
   ],
   "exchanges": [
     {
       "name": "3dpaint.dlx",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "TextureUpdated",
       "vhost": "3dpaint",
       "type": "topic",
       "durable": true,
@@ -117,6 +126,14 @@
   "bindings": [
     {
       "source": "ModelUploaded",
+      "vhost": "3dpaint",
+      "destination": "processing.inbox",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    },
+    {
+      "source": "TextureUpdated",
       "vhost": "3dpaint",
       "destination": "processing.inbox",
       "destination_type": "queue",
