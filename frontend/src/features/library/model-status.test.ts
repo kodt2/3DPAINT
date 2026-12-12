@@ -67,3 +67,24 @@ describe('canRetryFailedModel (TD-47)', () => {
     expect(canRetryFailedModel(undefined)).toBe(true);
   });
 });
+
+describe('retry button per failure code (step 6.3, item 3)', () => {
+  // One case per code in the contract: the SPA must offer «Повторить» exactly
+  // for the codes the server marks retryable (the server stays authoritative
+  // and still answers 409 for the permanent ones).
+  const contractPath = path.resolve(process.cwd(), '..', 'contracts', 'events', 'failure-codes.json');
+  const codes = Object.entries(
+    (JSON.parse(readFileSync(contractPath, 'utf8')) as {
+      codes: Record<string, { retryable: boolean }>;
+    }).codes,
+  );
+
+  it.each(codes)('%s -> retry button %s', (code, meta) => {
+    expect(canRetryFailedModel(code)).toBe(meta.retryable);
+  });
+
+  it('shows the button when the model carries no code (legacy rows)', () => {
+    expect(canRetryFailedModel(null)).toBe(true);
+    expect(canRetryFailedModel(undefined)).toBe(true);
+  });
+});

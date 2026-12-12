@@ -1,0 +1,139 @@
+using System.Collections.Concurrent;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Minio;
+using Minio.DataModel.Args;
+using ThreePaint.Models.Domain;
+using ThreePaint.Models.Entities;
+using ThreePaint.Models.Messaging;
+
+namespace ThreePaint.Models.Tests;
+
+/// <summary>
+/// Test-side stand-in for the Processing worker (step 6.3).
+///
+/// The Models integration-test stand has no Processing service and no broker,
+/// but it must exercise the REAL production path: complete() queues the model
+/// (Uploaded → Processing + ModelUploaded in one transaction) and something
+/// must answer with ModelProcessed. That "something" is this class: the stand
+/// registers <see cref="FakeProcessorPublisher"/> instead of the MassTransit
+/// publisher, the test then calls <see cref="DrainAsync"/> to apply the same
+/// effects the worker has (artifacts in S3 + statistics + Processing → Ready).
+///
+/// This replaces the TEMP MODELS_FINALIZE_WITHOUT_PROCESSOR mode removed in
+/// 6.3: production code has no synchronous-finalize branch any more.
+/// </summary>
+public sealed class TestProcessor
+{
+    /// <summary>A 1x1 PNG: enough to have a real preview object in S3.</summary>
+    private static readonly byte[] PreviewPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==");
+
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IMinioClient _s3;
+    private readonly ConcurrentQueue<Guid> _pending = new();
+
+    public TestProcessor(IServiceScopeFactory scopeFactory)
+    {
+        _scopeFactory = scopeFactory;
+        _s3 = new MinioClient()
+            .WithEndpoint(ModelsAppFactory.StorageEndpoint)
+            .WithCredentials("app", "app")
+            .Build();
+    }
+
+    /// <summary>Queued by <see cref="FakeProcessorPublisher"/> on every publish.</summary>
+    public void Enqueue(Model model) => _pending.Enqueue(model.id);
+
+    /// <summary>
+    /// Processes every queued model like the real worker would.
+    ///
+    /// Called once per completed request, which is enough for sequential
+    /// tests; concurrent callers (ParallelComplete) can enqueue a model after
+    /// another caller's drain already finished, so the tests that race call
+    /// <see cref="DrainUntilAsync"/> afterwards. The real worker runs
+    /// continuously, so "drain again a moment later" is exactly its behaviour.
+    /// </summary>
+    public async Task<int> DrainAsync(int vertices = 24, int faces = 12)
+    {
+        var processed = 0;
+        while (_pending.TryDequeue(out var modelId))
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var model = await context.Models.FirstOrDefaultAsync(m => m.id == modelId);
+            if (model is null || model.status != ModelStatus.Processing)
+            {
+                continue;
+            }
+
+            var previewKey = $"{model.owner_id}/{model.id}/preview/preview.webp";
+            await _s3.PutObjectAsync(new PutObjectArgs()
+                .WithBucket(ModelsAppFactory.Bucket)
+                .WithObject(previewKey)
+                .WithStreamData(new MemoryStream(PreviewPng))
+                .WithObjectSize(PreviewPng.Length)
+                .WithContentType("image/webp"));
+
+            model.glb_object_key = model.original_object_key;
+            model.preview_object_key = previewKey;
+            model.vertex_count = vertices;
+            model.face_count = faces;
+            model.bounding_box = "{\"min\":[-0.5,-0.5,-0.5],\"max\":[0.5,0.5,0.5]}";
+            model.has_uv = true;
+            model.MoveTo(ModelStatus.Ready);
+            await context.SaveChangesAsync();
+            processed++;
+        }
+
+        return processed;
+    }
+
+    /// <summary>Reads a model's status from a fresh scope (the extension helper).</summary>
+    public async Task<ModelStatus?> StatusOfAsync(AppDbContext context, Guid modelId)
+    {
+        var model = await context.Models.AsNoTracking().FirstOrDefaultAsync(m => m.id == modelId);
+        return model?.status;
+    }
+}
+
+public static class TestProcessorExtensions
+{
+    /// <summary>
+    /// Drains until the model reaches the expected status or the deadline
+    /// passes (a live worker would do the same, just continuously).
+    /// Returns the last drained status so the caller can assert on it.
+    /// </summary>
+    public static async Task<ModelStatus?> DrainUntilAsync(
+        this TestProcessor processor, AppDbContext context, Guid modelId,
+        ModelStatus expected, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        var status = await processor.StatusOfAsync(context, modelId);
+        while (status is not null && status != expected && DateTime.UtcNow < deadline)
+        {
+            await processor.DrainAsync();
+            await Task.Delay(25);
+            status = await processor.StatusOfAsync(context, modelId);
+        }
+
+        return status;
+    }
+}
+
+/// <summary>
+/// The publisher the stand's DI resolves: records the model for
+/// <see cref="TestProcessor"/> instead of publishing to a broker.
+/// </summary>
+public sealed class FakeProcessorPublisher : IModelEventPublisher
+{
+    private readonly TestProcessor _processor;
+
+    public FakeProcessorPublisher(TestProcessor processor) => _processor = processor;
+
+    public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default)
+    {
+        _processor.Enqueue(model);
+        return Task.CompletedTask;
+    }
+}

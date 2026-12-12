@@ -9,6 +9,8 @@ event exchange with the event name as the routing key and are persistent.
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 import uuid
 
 import aio_pika
@@ -16,10 +18,32 @@ import structlog
 
 from .config import Settings
 from .events import InvalidEventError, message_type
+from .metrics import METRICS
 from .s3 import S3Storage
+from .sandbox import assets_ready, three_version
 from .worker import ProcessingWorker
 
 log = structlog.get_logger(__name__)
+
+
+async def _maybe_recycle(settings: Settings) -> None:
+    """Exit cleanly after N tasks when the safety valve is configured.
+
+    Long-lived renderer processes accumulate Chromium state; with
+    ``PROCESSING_MAX_TASKS>0`` the worker stops itself and the container
+    restart policy brings up a fresh one (step 6.3, load-test safety valve).
+    """
+    if settings.max_tasks_per_process <= 0:
+        return
+    done = METRICS.processed + METRICS.failed
+    if done >= settings.max_tasks_per_process:
+        log.info(
+            "processing_worker_recycling",
+            tasks=done,
+            limit=settings.max_tasks_per_process,
+            **METRICS.snapshot(),
+        )
+        os.kill(os.getpid(), signal.SIGTERM)
 
 
 class AioPikaPublisher:
@@ -59,8 +83,28 @@ async def run(settings: Settings, is_ready=None) -> None:
         storage = S3Storage(settings)
         worker = ProcessingWorker(settings, storage, AioPikaPublisher(channel))
 
+        # Readiness details for /health/ready (step 6.3): broker consumer up,
+        # S3 reachable, renderer assets + three.js version present.
+        s3_ready = await asyncio.to_thread(storage.bucket_reachable)
+        readiness = {
+            "broker": True,
+            "s3": s3_ready,
+            "three_version": three_version(),
+            "renderer_assets": assets_ready(),
+        }
+        if not s3_ready:
+            log.error("s3_not_reachable", endpoint=settings.s3_endpoint, bucket=settings.s3_bucket)
+
         if is_ready is not None:
-            is_ready()
+            is_ready(readiness)
+
+        async def report_metrics() -> None:
+            """Periodic structured counter line (no external monitoring)."""
+            while True:
+                await asyncio.sleep(settings.metrics_interval_seconds)
+                log.info("processing_metrics", **METRICS.snapshot())
+
+        metrics_task = asyncio.create_task(report_metrics())
 
         async def on_message(message: aio_pika.abc.AbstractIncomingMessage) -> None:
             # Manual ack/nack on purpose: aio-pika's message.process() context
@@ -87,6 +131,7 @@ async def run(settings: Settings, is_ready=None) -> None:
                 return
 
             await message.ack()
+            await _maybe_recycle(settings)
 
         await queue.consume(on_message)
         log.info(
@@ -96,4 +141,7 @@ async def run(settings: Settings, is_ready=None) -> None:
         )
 
         # Run until the process is signalled (aio-pika keeps the loop alive).
-        await asyncio.Future()
+        try:
+            await asyncio.Future()
+        finally:
+            metrics_task.cancel()

@@ -161,10 +161,6 @@ services:
       - RABBITMQ_USER=models
       - RABBITMQ_PASSWORD=${RABBITMQ_MODELS_PASSWORD}
       - RABBITMQ_VHOST=3dpaint
-      # TEMP (6.1): true keeps the pre-6.1 synchronous finalize (no
-      # Processing worker needed); removed in 6.3. Default: the
-      # asynchronous pipeline.
-      - MODELS_FINALIZE_WITHOUT_PROCESSOR=${MODELS_FINALIZE_WITHOUT_PROCESSOR:-false}
       # A model stuck in Processing longer than this may be retried.
       - PROCESSING_STUCK_TIMEOUT_SECONDS=${PROCESSING_STUCK_TIMEOUT_SECONDS:-900}
       # Background sweep: a model that stays Processing longer than
@@ -449,7 +445,10 @@ services:
   #   reachability to Postgres, Auth, Models, or Gateway — only storage + rabbitmq).
   processing:
     build:
-      context: ../services/processing
+      # The repository root: the image derives its three.js assets from
+      # frontend/package-lock.json in a build stage (step 6.3).
+      context: ..
+      dockerfile: services/processing/Dockerfile
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -494,6 +493,7 @@ services:
       - PARSER_MEMORY_LIMIT_MB=${PARSER_MEMORY_LIMIT_MB:-512}
       - ALLOW_COMPRESSED_GLB=${ALLOW_COMPRESSED_GLB:-true}
       - CHROMIUM_NO_SANDBOX=${CHROMIUM_NO_SANDBOX:-true}
+      - THREE_ASSETS_DIR=/app/three-assets
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
       rabbitmq:

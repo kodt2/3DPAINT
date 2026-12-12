@@ -99,3 +99,85 @@ Meshopt) и Blender (другой шейдинг, больше образ).
 «внешний URI не делает запросов» + идемпотентность), Models 100, Gateway 115,
 frontend 178, e2e 106/3 skipped, e2e-https 108/1 skipped, нагрузка 21 подряд и 8
 параллельно — все `Ready`, `make verify-full` PASS.
+
+## Шаг 6.3 — финализация Фазы 6 (2026-12-09, ветка `step/6.3-finalize-processing`)
+
+Финальный шаг фазы: убрать временное, закрыть дублирование ассетов, добавить
+наблюдаемость и операционные процедуры.
+
+1. **Ассеты рендера больше не в git.** ~2.6 МБ three.js/Draco/Meshopt, которые в
+   6.2 были закоммичены, теперь приносит build-stage образа (`npm ci` по
+   `frontend/package-lock.json` → `/app/three-assets`), а для локальных прогонов —
+   `services/processing/scripts/sync-three-assets.mjs`. Рассинхрон версий ловят
+   `scripts/check-three-version.mjs` (`make verify`) и pytest. Сеть нужна только
+   при сборке образа (runtime ничего не скачивает).
+2. **Временное удалено:** `MODELS_FINALIZE_WITHOUT_PROCESSOR`, `ISynchronousFinalizer`/
+   `SynchronousFinalizer`, `NotConfiguredModelEventPublisher` и серверный
+   SVG-превью. Единственный путь — асинхронный. Стенд Models-тестов получил
+   собственный брокер и **тестовый процессор** (`tests/TestProcessor.cs`),
+   который применяет эффекты воркера; `ModelMessagingTests` снимает регистрации
+   MassTransit и ставит свой in-memory bus.
+3. **Коды и повтор:** `contracts/events/failure-codes.json` согласован с
+   `ModelRetryService.NonRetryableCodes` (C#-тест), vitest и pytest; постоянные
+   причины (`not_glb`, `corrupt`, `limits_exceeded`, `unsupported_*`) — кнопки
+   «Повторить» нет, сервер отвечает 409; временные (`timeout`, `render_failed`,
+   `internal`, `processing_error`, `renderer_unavailable`, `enqueue_failed`,
+   `processing_timeout`) — кнопка есть.
+4. **Наблюдаемость:** `/health/ready` Processing (`broker`, `s3`, версия three,
+   наличие ассетов, счётчики), периодическая строка `event=processing_metrics`,
+   `modelId`+`correlationId` в логах задач, `make queues` (глубина inbox+DLQ,
+   dev-only), `make audit-storage` (отчёт «в S3 без строки» / «строка без
+   объекта», ничего не удаляет), клапан `PROCESSING_MAX_TASKS` для перезапуска
+   воркера после N задач.
+5. **RUNBOOK.md** и **`make acceptance`** (одноразовый стенд, свежие тома:
+   регистрация → загрузка (обычный/Draco/Meshopt) → Ready → непустое превью →
+   вьюер → битый файл без «Повторить» → удаление → отсутствие сирот → пауза
+   Processing и восстановление; компактный PASS/FAIL).
+
+**Блокер прогона:** `make test-models`/`make test` не выполняются в текущем
+окружении — `api.nuget.org` недоступен (NU1301), локальный кэш NuGet неполный
+(в старом томе нет MassTransit 8.5.12). Python-часть и сборка образа processing
+проверены; .NET-изменения 6.3 ожидают прогона (TD-51). Дополнительно в 6.3
+сделан общий кэш NuGet (`models-test-nuget-cache`, external volume) и
+`--network none`-совместимая сборка, чтобы стенды не зависели от доступности
+nuget.org, когда кэш полон.
+
+
+## Шаг 6.3 — доведение до зелёного (2026-12-12)
+
+Код 6.3 был написан, пока `api.nuget.org` был недоступен, поэтому это был первый
+настоящий прогон .NET-части. Найдено и исправлено:
+
+1. **NuGetAudit как ошибка** (NU1903/NU1902) на транзитивных пакетах:
+   `Microsoft.Bcl.Cryptography` 10.0.2 (high) и
+   `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.0 (moderate).
+   Оба запинены на 10.0.16 с комментарием, почему транзитивная зависимость
+   пинится напрямую; Auth выровнен на ту же патч-линию (Npgsql остаётся 10.0.4 —
+   11.x требует net11, что подтвердилось ошибками NU1202/NU1603).
+2. **`PresignedUploadTests`** ожидал `Ready` в теле ответа `complete()`; на самом
+   деле `complete()` только ставит в очередь (`Uploaded → Processing` +
+   `ModelUploaded`), а `Ready` появляется после консьюмера. Тест проверяет
+   `Processing` в ответе и `Ready` через detail.
+3. **`ParallelComplete_ProducesSingleReadyModel`** гонял собственный harness:
+   пять параллельных `complete()` дренили очередь по разу, и последняя
+   публикация могла попасть в очередь уже после всех дренов. Добавлен
+   `TestProcessor.DrainUntilAsync` (дренить до ожидаемого статуса или дедлайна);
+   проверяемый инвариант не изменился.
+
+Добавлена явная команда **`make warm-nuget`** (заполняет общий том
+`models-test-nuget-cache` для всех .NET-проектов; никогда не побочный эффект
+прогона — иначе недоступность сети маскировалась бы).
+
+**Приёмка (`make acceptance`)** вскрыла четыре бага harness (продукт был в порядке):
+`S3_CORS_ORIGINS` не содержал origin стенда (браузер не читал GLB/превью из S3 →
+вьюер не рисовал, `Failed to fetch` в processing-спеке); `e2e/helpers.ts`
+хардкодил проект `3dpaint-e2e`; `audit_storage.py` читал только `infra/.env` и
+считал `Failed`-строку без объекта аномалией, хотя `complete()` удаляет объект
+отклонённой загрузки намеренно. Destructive-сценарии (битый GLB, удаление во
+время обработки) теперь идут **после** аудита — они намеренно оставляют следы,
+которые `make audit-storage` и должен показывать.
+
+**Итог:** `make test-models` 100/100, `make test` (Models 100 + Gateway 115),
+`make test-auth` 32/32, `make acceptance` **7/7**, нагрузка 60/60 + 7/7 (3 удалены
+во время обработки, сирот 0), `make verify-full` **PASS** (e2e 106, e2e-https 108,
+check-prod). TD-51 закрыт.

@@ -401,3 +401,26 @@ async def test_worker_idempotent_redelivery_overwrites_same_s3_keys(
     assert storage.objects[expected_prev][1] == "image/webp"
     assert pub.events[0][1]["hasUv"] is True
     assert asyncio.get_running_loop().is_running()
+
+
+def test_three_assets_match_the_frontend_lockfile() -> None:
+    """The renderer assets must be the exact three version the SPA uses (6.3).
+
+    The image derives them from `frontend/package-lock.json` at build time; for
+    local runs `scripts/sync-three-assets.mjs` copies the same files. This test
+    fails when the two sides drift (bumping frontend without re-syncing or
+    pinning another version in the service).
+    """
+    import json
+    from pathlib import Path
+
+    from processing.sandbox import three_version
+
+    repo_root = Path(__file__).resolve().parents[3]
+    lock = json.loads((repo_root / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
+    locked = lock["packages"]["node_modules/three"]["version"]
+
+    assert three_version() == locked, (
+        f"processing assets use three {three_version() or '?'} but the SPA locks {locked}; "
+        "run services/processing/scripts/sync-three-assets.mjs"
+    )

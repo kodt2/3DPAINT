@@ -65,20 +65,17 @@ public class ModelRetryService : IModelRetryService
 
     private readonly AppDbContext _context;
     private readonly IModelEventPublisher _eventPublisher;
-    private readonly ISynchronousFinalizer _synchronousFinalizer;
     private readonly MessagingOptions _messaging;
     private readonly ILogger<ModelRetryService> _logger;
 
     public ModelRetryService(
         AppDbContext context,
         IModelEventPublisher eventPublisher,
-        ISynchronousFinalizer synchronousFinalizer,
         MessagingOptions messaging,
         ILogger<ModelRetryService> logger)
     {
         _context = context;
         _eventPublisher = eventPublisher;
-        _synchronousFinalizer = synchronousFinalizer;
         _messaging = messaging;
         _logger = logger;
     }
@@ -121,38 +118,11 @@ public class ModelRetryService : IModelRetryService
             return RetryResult.Conflict("Модель ещё обрабатывается — повтор не нужен.");
         }
 
-        return _messaging.FinalizeWithoutProcessor
-            ? await RetrySynchronouslyAsync(model, expected, cancellationToken)
-            : await RetryAsynchronouslyAsync(model, expected, cancellationToken);
+        return await RetryAsynchronouslyAsync(model, expected, cancellationToken);
     }
 
     /// <summary>
-    /// TEMP mode (MODELS_FINALIZE_WITHOUT_PROCESSOR): claim the retry, then run
-    /// the same synchronous finalization the complete flow uses.
-    /// </summary>
-    private async Task<RetryResult> RetrySynchronouslyAsync(
-        Entities.Model model,
-        ModelStatus expected,
-        CancellationToken cancellationToken)
-    {
-        var claimed = await ClaimAsync(model, expected, cancellationToken);
-        if (!claimed)
-        {
-            return RetryResult.Conflict("Состояние модели только что изменилось — обновите список.");
-        }
-
-        var result = await _synchronousFinalizer.FinalizeAsync(model.id, model.owner_id, cancellationToken);
-        return result.StatusCode switch
-        {
-            200 => RetryResult.Accepted(result.Status ?? ModelStatus.Ready.ToString()),
-            404 => RetryResult.NotFound(),
-            409 => RetryResult.Conflict(result.Detail ?? "Повтор отклонён.", result.FailureCode),
-            _ => RetryResult.Internal(result.Detail ?? "Не удалось повторить обработку."),
-        };
-    }
-
-    /// <summary>
-    /// The asynchronous path: one transaction carries the conditional retry
+    /// One transaction carries the conditional retry
     /// UPDATE and the ModelUploaded event (EF Outbox), so a lost race means no
     /// event at all and the winner publishes exactly one.
     /// </summary>

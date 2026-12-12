@@ -51,6 +51,7 @@ run "frontend:tsc" bash -c 'cd frontend && npx tsc -b'
 run "frontend:vitest" bash -c 'cd frontend && npx vitest run src'
 run "frontend:build" bash -c 'cd frontend && npm run build'
 run "frontend:gen-api-check" bash -c 'cd frontend && npm run gen:api:check'
+run "processing:three-version-guard" node scripts/check-three-version.mjs
 run "processing:make-test-processing" make test-processing
 run "backend:make-test" make test
 

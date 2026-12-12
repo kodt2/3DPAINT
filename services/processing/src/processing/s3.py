@@ -52,6 +52,14 @@ class S3Storage:
             )
         return self._client
 
+    def bucket_reachable(self) -> bool:
+        """Cheap readiness probe of the object storage (step 6.3)."""
+        try:
+            self.client.head_bucket(Bucket=self._settings.s3_bucket)
+            return True
+        except Exception:  # readiness must never raise
+            return False
+
     def download_to_file(self, key: str, dest: Path, max_bytes: int | None = None) -> int:
         """Download an object to a local path, enforcing a streaming byte limit."""
         dest.parent.mkdir(parents=True, exist_ok=True)

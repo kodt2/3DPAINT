@@ -59,11 +59,22 @@ class Settings(BaseSettings):
     max_node_depth: int = Field(default=128, alias="MAX_NODE_DEPTH")
     parser_memory_limit_mb: int = Field(default=512, alias="PARSER_MEMORY_LIMIT_MB")
     chromium_executable_path: str = Field(default="", alias="CHROMIUM_EXECUTABLE_PATH")
+    # Directory with the three.js/decoder assets (image: /app/three-assets,
+    # generated from frontend/package-lock.json at build time; local runs use
+    # the synced src/processing/assets/three — see scripts/sync-three-assets.mjs).
+    three_assets_dir: str = Field(default="", alias="THREE_ASSETS_DIR")
     chromium_no_sandbox: bool = Field(default=True, alias="CHROMIUM_NO_SANDBOX")
     allow_compressed_glb: bool = Field(default=True, alias="ALLOW_COMPRESSED_GLB")
 
     # --- operations -------------------------------------------------------
     health_port: int = Field(default=8080, alias="HEALTH_PORT")
+    # Observability (step 6.3): one structured metrics line every N seconds.
+    metrics_interval_seconds: float = Field(
+        default=60.0, alias="PROCESSING_METRICS_INTERVAL_SECONDS"
+    )
+    # Safety valve: exit (and let the container restart) after N finished
+    # tasks; 0 disables it. Guards against slow leaks in Chromium/three.js.
+    max_tasks_per_process: int = Field(default=0, alias="PROCESSING_MAX_TASKS")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     prefetch_count: int = Field(default=1, alias="PROCESSING_PREFETCH")
 

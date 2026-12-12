@@ -45,15 +45,6 @@ public class MessagingOptions
     // --- behaviour ----------------------------------------------------------
 
     /// <summary>
-    /// TEMP (step 6.1, MODELS_FINALIZE_WITHOUT_PROCESSOR, default false):
-    /// keeps the pre-6.1 synchronous finalize (Uploaded → Processing → Ready
-    /// with the placeholder preview in the same request) and registers no
-    /// messaging at all. Removed in 6.3 when the real Processing service is
-    /// the only path (ADR 0023).
-    /// </summary>
-    public bool FinalizeWithoutProcessor { get; set; }
-
-    /// <summary>
     /// A model stuck in Processing longer than this may be retried
     /// (POST /api/models/{id}/retry, step 6.1).
     /// </summary>

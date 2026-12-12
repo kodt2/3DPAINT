@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using ThreePaint.Models.Messaging;
 
 namespace ThreePaint.Models.Tests;
 
@@ -51,13 +53,19 @@ public sealed class ModelsAppFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Production");
-        if (TestServices is not null)
+        // Runs AFTER the application's own ConfigureServices, so a test can
+        // replace a registration (ConfigureTestServices is an IWebHostBuilder
+        // extension, not an override point). The defaults below give every
+        // test class the test processor (no broker in the stand); a class may
+        // override them through TestServices (the messaging tests install a
+        // real in-memory bus instead).
+        builder.ConfigureTestServices(services =>
         {
-            // Runs AFTER the application's own ConfigureServices, so a test can
-            // replace a registration (ConfigureTestServices is an
-            // IWebHostBuilder extension, not an override point).
-            builder.ConfigureTestServices(TestServices);
-        }
+            services.AddSingleton<TestProcessor>();
+            services.RemoveAll<IModelEventPublisher>();
+            services.AddScoped<IModelEventPublisher, FakeProcessorPublisher>();
+            TestServices?.Invoke(services);
+        });
 
         builder.ConfigureAppConfiguration((_, config) =>
         {

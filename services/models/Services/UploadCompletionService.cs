@@ -55,9 +55,8 @@ public sealed record CompleteResult(
 ///     Processing and the ModelUploaded event commit in ONE transaction
 ///     (EF Outbox, ADR 0023 §Outbox); the Processing worker answers with
 ///     ModelProcessed/ModelProcessingFailed, which the consumers of this
-///     service apply idempotently. TEMP (step 6.1) while
-///     MODELS_FINALIZE_WITHOUT_PROCESSOR=true the same request finalizes the
-///     model synchronously (ADR 0021 §5).
+///     service apply idempotently (step 6.1; the synchronous TEMP mode was
+///     removed in 6.3).
 ///
 /// Violations at steps 1–3 fail the model (Pending → Failed, via
 /// ModelStatusMachine), delete the object and return 422 with a stable
@@ -69,8 +68,6 @@ public class UploadCompletionService : IUploadCompletionService
     private readonly AppDbContext _context;
     private readonly IFileStorageService _fileStorage;
     private readonly IModelEventPublisher _eventPublisher;
-    private readonly ISynchronousFinalizer _synchronousFinalizer;
-    private readonly MessagingOptions _messaging;
     private readonly long _maxUploadBytes;
     private readonly ILogger<UploadCompletionService> _logger;
 
@@ -78,16 +75,12 @@ public class UploadCompletionService : IUploadCompletionService
         AppDbContext context,
         IFileStorageService fileStorage,
         IModelEventPublisher eventPublisher,
-        ISynchronousFinalizer synchronousFinalizer,
-        MessagingOptions messaging,
         IOptions<UploadOptions> uploadOptions,
         ILogger<UploadCompletionService> logger)
     {
         _context = context;
         _fileStorage = fileStorage;
         _eventPublisher = eventPublisher;
-        _synchronousFinalizer = synchronousFinalizer;
-        _messaging = messaging;
         _maxUploadBytes = uploadOptions.Value.MaxBytes;
         _logger = logger;
     }
@@ -184,13 +177,10 @@ public class UploadCompletionService : IUploadCompletionService
         }
 
         // --- Hand over to processing ------------------------------------
-        // Default: the status change and the ModelUploaded event commit
-        // together (EF Outbox, ADR 0023) and the Processing worker takes it
-        // from there. TEMP (MODELS_FINALIZE_WITHOUT_PROCESSOR): finalize in
-        // this very request, exactly as 5.2 did.
-        return _messaging.FinalizeWithoutProcessor
-            ? await _synchronousFinalizer.FinalizeAsync(modelId, ownerId, cancellationToken)
-            : await PublishForProcessingAsync(modelId, ownerId, cancellationToken);
+        // The status change and the ModelUploaded event commit together
+        // (EF Outbox, ADR 0023); the Processing worker takes it from there and
+        // answers with ModelProcessed / ModelProcessingFailed.
+        return await PublishForProcessingAsync(modelId, ownerId, cancellationToken);
     }
 
     /// <summary>

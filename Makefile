@@ -129,7 +129,7 @@ COMPOSE_E2E_HTTPS := \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-models-full test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod
+.PHONY: up up-dev down logs build migrate-models-full warm-nuget test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod queues audit-storage acceptance
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -159,10 +159,24 @@ migrate-models-full: ## Apply the FULL Models migration chain (explicit; irrever
 	MODELS_MIGRATE_TARGET=full $(COMPOSE) run --rm models-migrate
 	@echo "Full Models migration chain applied (MODELS_MIGRATE_TARGET=full)."
 
+# Explicit cache warm-up (TD-51): fills the shared NuGet volume for every .NET
+# project used by the test stands, so a later build/test needs no network at
+# all. It is a deliberate command, never a side effect of a test run: when
+# api.nuget.org is unreachable the tests must fail loudly instead of silently
+# "warming" nothing.
+warm-nuget: ## Pre-fill the shared NuGet cache for every .NET project (needs network once)
+	@echo "Restoring .NET packages into the shared models-test-nuget-cache volume..."
+	@for dir in services/models services/models/tests services/gateway services/gateway/tests services/auth services/auth/tests; do \
+		echo "  -> $$dir"; \
+		docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages \
+			-w /work/$$dir $(DOTNET_SDK_IMG) dotnet restore --nologo || exit 1; \
+	done
+	@echo "NuGet cache warmed: models-test-nuget-cache"
+
 test: ## Build the Models service, run Models + gateway tests (in containers; host SDK not required)
-	docker run --rm -v "$(CURDIR):/work" -w /work/services/models $(DOTNET_SDK_IMG) dotnet build
+	docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/models $(DOTNET_SDK_IMG) dotnet build
 	$(MAKE) test-models
-	docker run --rm -v "$(CURDIR):/work" -w /work/services/gateway/tests $(DOTNET_SDK_IMG) dotnet test
+	docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/gateway/tests $(DOTNET_SDK_IMG) dotnet test
 
 test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, ADR 0018)
 	-@$(MODELS_TEST_DOWN) >/dev/null 2>&1
@@ -172,7 +186,17 @@ test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, A
 	$(MODELS_TEST_DOWN); \
 	exit $$status
 
-test-processing: ## Run the Python Processing service lint + pytest suite
+queues: ## Dev-only: queue + DLQ depth via the RabbitMQ management API (no ports in prod)
+	@bash tools/queues.sh
+
+audit-storage: ## Report-only S3 <-> DB audit (orphaned/missing objects, deletes nothing)
+	@cd $(CURDIR) && uv run --project services/processing --with boto3 python tools/audit_storage.py
+
+acceptance: ## Phase 6 acceptance on a throwaway stand (fresh volumes, compact PASS/FAIL)
+	@bash tools/acceptance.sh
+
+test-processing: ## Run the Python Processing service lint + pytest suite (syncs the three.js assets first)
+	cd services/processing && node scripts/sync-three-assets.mjs
 	cd services/processing && uv sync --frozen && uv run ruff check . && uv run pytest -q
 
 test-auth: ## Run the Auth service integration tests (throwaway Postgres stand, ADR 0018)

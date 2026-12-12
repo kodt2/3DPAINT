@@ -207,3 +207,19 @@
    обработка). Обработчик шага 6.1 подтверждает вручную: успех → `ack`,
    `InvalidEventError` → `nack(requeue=False)` в DLQ, прочие ошибки → событие
    `*Failed` уже опубликовано, затем `nack(requeue=False)`.
+
+## Поправка 6.3 (2026-12-09): TEMP-режим удалён, наблюдаемость
+
+1. `MODELS_FINALIZE_WITHOUT_PROCESSOR` (и вместе с ним `ISynchronousFinalizer` /
+   `SynchronousFinalizer`, `NotConfiguredModelEventPublisher`) удалены: Models
+   всегда публикует `ModelUploaded` через Outbox и всегда потребляет
+   `ModelProcessed`/`ModelProcessingFailed`. Стенд интеграционных тестов Models
+   получает собственный брокер (`models-test-rabbitmq`) и **тестовый процессор**
+   (`services/models/tests/TestProcessor.cs`), который применяет те же эффекты,
+   что воркер (артефакты + статистика + Processing → Ready) — вместо обходного
+   флага.
+2. Наблюдаемость (в рамках ADR 0023, без внешних систем): `/health/ready`
+   Processing (`broker`, `s3`, версия three, наличие ассетов, счётчики),
+   периодическая строка `event=processing_metrics`, `modelId` + `correlationId` в
+   каждом событии задачи, `make queues` (management API, только dev) и
+   `make audit-storage` (отчёт по хранилищу). Процедуры — `docs/RUNBOOK.md`.
