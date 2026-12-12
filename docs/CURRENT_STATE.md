@@ -191,7 +191,8 @@
 - **Processing:** консьюмер `TextureUpdated` (только stdlib): скачивает оригинальный GLB и PNG, подменяет baseColor (retarget существующего image на новый bufferView, материал и sampler не меняются), пересобирает GLB, рендерит превью тем же sandbox, публикует `ModelProcessed`; ошибки → `ModelProcessingFailed` с кодами. 40 pytest.
 - **Frontend:** `features/paint/engine.ts` — чистый движок (UV→тексел, круглая кисть с hardness/opacity, интерполяция штриха, dirty-rect, undo/redo снимками с бюджетом 40 МБ, ластик к исходным пикселям версии), 15 unit-тестов; `surface.ts` (canvas-текстура поверх baseColor, `flush` по dirty-rect, dispose с восстановлением карт); панель кисти (цвет+пресеты, размер/жёсткость/прозрачность, ластик, undo/redo, «Сохранить», история версий, индикатор несохранённого, `beforeunload`), кнопка «Рисовать» (только `Ready` + `hasUv`), клавиатура Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y, reduced-motion; e2e: конфликт версий и «без UV» — зелёные.
 - **Открытый дефект (TD-53):** нарисованные штрихи не попадают в сохраняемый PNG (холст белый), поэтому e2e проверки превью помечен `test.fixme`; бэкенд, версии и пересборка работают.
-- **Проверено:** `make test-models` 114/114 (12 новых тестов текстур), `dotnet build`, processing ruff+pytest 40, frontend vitest 250, `tsc`, eslint.
+- **Проверено:** `make test-models` 114/114 (12 новых тестов текстур), `dotnet build`, processing ruff+pytest 40, frontend vitest 250, `tsc`, eslint, `gen:api:check`, e2e `paint.spec.ts` (2 passed / 1 fixme) в одиночном прогоне.
+- **НЕ зелёное:** `make verify-full` — шаги `e2e`/`e2e-https` дают 7 падений из 132 по таймаутам при работающем dev-стеке (TD-52: ресурсы, в одиночном прогоне те же тесты проходят). Остальные шаги verify-full зелёные.
 
 ## 3. Открытые задачи
 
