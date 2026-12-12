@@ -148,13 +148,17 @@ export function materialStage(stage: AuthVisualStage): MaterialStage {
 const CAMERA_FOV = 55;
 const CAMERA_Z = 7.3;
 /**
- * Model placement (3c.7b-4a): anchored to the right/lower side of the visual
- * column (just left of the glass card, clear of the brand header above and the
- * hero copy below) instead of sitting behind the hero headline.
+ * Model placement (3c.7b-4b): the reference frame
+ * (docs/screenshots/legacy/legacy-auth-login-1280.png) is the source of truth —
+ * a large object in the upper half of the visual column, above the hero copy
+ * that sits at the very bottom of the screen. Measured on that frame: the model
+ * bbox is x 0.216..0.732 and y 0.140..0.652 of the visual column, centre
+ * (0.474, 0.396). The anchors below reproduce it (see the table in ADR 0022
+ * "Поправка 3c.7b-4b": reference vs. new, ±10 % tolerance).
  */
-const ANCHOR_NDC_X = 0.34;
-const ANCHOR_Y = 0.78;
-const MODEL_SCALE = 4.0;
+const ANCHOR_NDC_X = -0.115;
+const ANCHOR_Y = -1.06;
+const MODEL_SCALE = 8.6;
 const KEY_LIGHTS: readonly [number, number, number][] = [
   [4, 3, 5],
   [4, 3, 3],
@@ -169,6 +173,13 @@ const FILL_LIGHT_COLOR = 0xf0f0ff;
 const WHITE = 0xffffff;
 
 /** ~6 deg/s, frame-rate independent. */
+/**
+ * The reference frame shows the object at a slight three-quarter turn; starting
+ * at 0 and spinning from there would reproduce the *shape* only by accident.
+ * This phase was measured against the reference (h/w 1.07 vs 1.035 there) and
+ * the slow spin continues from it.
+ */
+const MODEL_INITIAL_ROTATION_Y = 0.65;
 const ROTATION_SPEED = 0.06;
 const PARALLAX_X = 0.22;
 const PARALLAX_Y = 0.18;
@@ -309,6 +320,7 @@ export class AuthSceneRenderer {
         }
         const model = gltf.scene;
         model.scale.setScalar(MODEL_SCALE);
+        model.rotation.y = MODEL_INITIAL_ROTATION_Y;
         model.traverse((child) => {
           const mesh = child as THREE.Mesh;
           if (!mesh.isMesh) return;
@@ -497,15 +509,40 @@ export class AuthSceneRenderer {
     this.fillLight.intensity = stage.fillIntensity;
   }
 
+  /**
+   * Placement per layout (3c.7b-4b). The reference geometry is defined for the
+    * desktop split layout (a 60 %-wide column, aspect ~0.96). The other two
+    * layouts give the scene a different box, so the object is scaled to fit it
+    * instead of being cropped:
+    *  - phones (aspect < 0.85): a smaller object in the upper band, behind/above
+    *    the card, centred horizontally — the card owns the screen there;
+    *  - the 769–1024 px single-column layout (aspect > 2.2): a short wide band
+    *    (40 vh), so the object shrinks to roughly half.
+    */
   private updateAnchor(): void {
     const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
     const viewHalfWidth = Math.tan(halfFov) * CAMERA_Z * this.camera.aspect;
-    // Desktop puts the object in the open space above/right of the hero
-    // block, never overlapping the brand header or the glass card; narrow
-    // screens put it above the card/hero.
-    const narrow = this.camera.aspect < 0.85;
-    this.anchorX = (narrow ? 0 : ANCHOR_NDC_X) * viewHalfWidth;
-    this.anchorY = narrow ? 0.55 : ANCHOR_Y;
+    const aspect = this.camera.aspect;
+    const narrow = aspect < 0.85;
+    const shortBand = aspect > 2.2;
+
+    if (narrow) {
+      this.pivot.scale.setScalar(0.5);
+      this.anchorX = 0;
+      this.anchorY = 1.15;
+      return;
+    }
+    if (shortBand) {
+      // The tablet layout gives the scene a wide, short band above the card;
+      // keep the object in the upper part so the hero copy keeps its line.
+      this.pivot.scale.setScalar(0.6);
+      this.anchorX = 0;
+      this.anchorY = 0.95;
+      return;
+    }
+    this.pivot.scale.setScalar(1);
+    this.anchorX = ANCHOR_NDC_X * viewHalfWidth;
+    this.anchorY = ANCHOR_Y;
   }
 
   private readonly handleResize = (): void => this.resize();

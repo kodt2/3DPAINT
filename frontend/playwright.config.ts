@@ -132,7 +132,7 @@ export default defineConfig({
       testMatch: [
         '**/auth-scene.spec.ts',
         '**/design-screenshots-3c7b4.spec.ts',
-        '**/design-screenshots-3c7b4a.spec.ts',
+        '**/design-screenshots-3c7b4b.spec.ts',
       ],
     },
   ],

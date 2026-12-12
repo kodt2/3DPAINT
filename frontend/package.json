@@ -20,7 +20,7 @@
     "gen:api:check": "node scripts/gen-api.mjs --check",
     "inspect:glb": "node scripts/inspect-glb.mjs",
     "test:e2e": "playwright test",
-    "screenshots": "E2E_WRITE_SCREENSHOTS=1 playwright test e2e/design-screenshots.spec.ts e2e/design-screenshots-3c7b4.spec.ts e2e/design-screenshots-3c7b4a.spec.ts",
+    "screenshots": "E2E_WRITE_SCREENSHOTS=1 playwright test e2e/design-screenshots.spec.ts e2e/design-screenshots-3c7b4.spec.ts e2e/design-screenshots-3c7b4b.spec.ts",
     "optimize:auth-object": "node scripts/optimize-auth-object.mjs",
     "gen:auth-still": "node scripts/gen-auth-still.mjs",
     "compare:auth-object": "node scripts/compare-auth-object.mjs"

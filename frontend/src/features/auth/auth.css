@@ -196,9 +196,38 @@
   font-size: 0.92rem;
 }
 
-/* Legacy hero copy, switched with the side (180 ms, see AuthPage.tsx). */
+/* Legacy hero copy, switched with the side (180 ms, see AuthPage.tsx).
+   3c.7b-4b: on the desktop/tablet layout the hero sits at the BOTTOM of the
+   visual column (28px from the edge, exactly like the reference frame), so its
+   position never depends on the window height and it cannot drift under the
+   model when the viewport gets shorter. */
 .auth-hero {
   max-width: 620px;
+}
+
+@media (min-width: 769px) {
+  .auth-visual > .auth-hero {
+    position: absolute;
+    left: 3.5rem;
+    right: 3.5rem;
+    bottom: 28px;
+    margin: 0;
+  }
+
+  /* 3c.7b-4b: the hero is pinned to the bottom now, so the switch no longer
+     sits in its flow — it goes to the top-right of the visual column, on the
+     same line as the brand, where it collides with nothing. */
+  .auth-effects {
+    position: absolute;
+    top: 2.8rem;
+    right: 3.5rem;
+    margin: 0;
+    justify-content: flex-end;
+  }
+
+  .auth-effects-group {
+    background: var(--glass-strong);
+  }
 }
 
 .auth-hero h1 {
@@ -772,6 +801,18 @@
 
   .auth-visual {
     padding: 2rem;
+  }
+
+  /* 3c.7b-4b: the scene owns the same band as the brand and the hero, so the
+     hero copy is capped here (the reference proportions, scaled down) instead
+     of eating the whole 40 vh band and leaving no room for the object. */
+  .auth-hero h1 {
+    font-size: clamp(1.5rem, 3.4vw, 2.4rem);
+  }
+
+  .auth-hero p {
+    margin-top: 0.5rem;
+    font-size: 0.95rem;
   }
 
   /* 3c.7b-2b: the panel is the bottom 60vh row — its corners are the
