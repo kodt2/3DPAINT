@@ -27,18 +27,33 @@ FIELDS = ("original_object_key", "glb_object_key", "preview_object_key")
 
 
 def env(path: Path) -> dict[str, str]:
+    """infra/.env as the baseline, real environment variables win.
+
+    The e2e/acceptance stands publish the same services on different ports
+    (S3_PUBLIC_PORT, ...), and they export those values for compose — reading
+    only the file would point the audit at the dev stack.
+    """
     values: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             key, value = line.split("=", 1)
             values[key] = value
+    for key in list(values) + ["S3_PUBLIC_PORT", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"]:
+        if key in os.environ:
+            values[key] = os.environ[key]
     return values
 
 
-def db_keys(project: str, values: dict[str, str]) -> set[str]:
+def db_keys(project: str, values: dict[str, str]) -> tuple[set[str], dict[str, str]]:
+    """Returns every referenced key and, per key, the status of its row.
+
+    The status matters because a Failed row may legitimately have no object:
+    when complete() rejects an upload (422) it deletes the object on purpose
+    and keeps the row so the user sees the reason (RUNBOOK §6).
+    """
     columns = ", ".join(f'"{field}"' for field in FIELDS)
-    sql = f"SELECT {columns} FROM \"Models\";"
+    sql = f'SELECT {columns}, "status" FROM "Models";'
     result = subprocess.run(
         [
             "docker", "compose", "-p", project,
@@ -49,9 +64,17 @@ def db_keys(project: str, values: dict[str, str]) -> set[str]:
         cwd=REPO, capture_output=True, text=True, check=True,
     )
     keys: set[str] = set()
+    status_by_key: dict[str, str] = {}
     for row in result.stdout.splitlines():
-        keys.update(part for part in row.split("|") if part and part.strip())
-    return keys
+        parts = [part for part in row.split("|")]
+        if not parts:
+            continue
+        status = parts[-1].strip()
+        for key in parts[:-1]:
+            if key and key.strip():
+                keys.add(key)
+                status_by_key[key] = status
+    return keys, status_by_key
 
 
 def s3_keys(values: dict[str, str]) -> set[str]:
@@ -76,10 +99,13 @@ def s3_keys(values: dict[str, str]) -> set[str]:
 def main() -> int:
     values = env(REPO / "infra" / ".env")
     project = os.environ.get("COMPOSE_PROJECT", "infra")
-    keys_db = db_keys(project, values)
+    keys_db, status_by_key = db_keys(project, values)
     keys_s3 = s3_keys(values)
     orphaned = sorted(keys_s3 - keys_db)
-    missing = sorted(keys_db - keys_s3)
+    absent = sorted(keys_db - keys_s3)
+    # A Failed row's object was deleted by complete() on purpose.
+    missing = [key for key in absent if status_by_key.get(key) != "Failed"]
+    expected_absent = [key for key in absent if status_by_key.get(key) == "Failed"]
 
     print("storage audit (report only, nothing is deleted)")
     print(f"  objects in S3 : {len(keys_s3)}")
@@ -92,6 +118,8 @@ def main() -> int:
     print(f"  missing in S3 : {len(missing)}")
     for key in missing[:50]:
         print(f"    ! {key}")
+    if expected_absent:
+        print(f"  Failed rows without an object (expected): {len(expected_absent)}")
 
     if os.environ.get("AUDIT_JSON"):
         print(json.dumps({"orphaned": orphaned, "missing": missing}))

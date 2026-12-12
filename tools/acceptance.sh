@@ -30,6 +30,10 @@ env_args=(
   RATE_LIMIT_REQUESTS_PER_MINUTE=1000 RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000
   MAX_UPLOAD_BYTES=33554432 MODELS_PENDING_QUOTA=20
   APP_NETWORK_SUBNET=172.32.0.0/16 APP_NETWORK_IP_RANGE=172.32.0.0/25
+  # The browser fetches processed GLBs and previews straight from S3, so the
+  # stand's own origin must be allowed by the storage CORS list (the default
+  # covers 8080/18080/18090 only — without this the viewer never draws).
+  S3_CORS_ORIGINS="http://localhost:$port,http://127.0.0.1:$port"
 )
 
 pass=0; fail=0
@@ -52,20 +56,44 @@ check "gateway /health/ready" $ready
 
 if [ "$ready" -eq 0 ]; then
   # The functional part is the existing Playwright suites (real Chromium, real
-  # pipeline): processing (upload -> Ready -> preview), viewer (draws it),
-  # compressed-glb (Draco/Meshopt), upload (broken file -> Failed).
-  (cd frontend && E2E_BASE_URL="http://localhost:$port" \
-      E2E_MODELS_URL="http://127.0.0.1:$models_port" S3_FILER_PORT="$filer_port" \
-      npx playwright test e2e/processing.spec.ts e2e/compressed-glb.spec.ts \
-        e2e/viewer.spec.ts) >/tmp/acceptance-e2e.log 2>&1
-  check "upload/processing/preview/viewer/Draco/Meshopt/broken-file (E2E)" $?
+  # pipeline) in two stages, on purpose:
+  #
+  #   1. the happy paths (upload -> Ready -> preview, viewer draws it, Draco/
+  #      Meshopt) — every spec cleans up after itself, so a storage audit right
+  #      after them must be clean;
+  #   2. the destructive scenarios (a corrupt GLB, deleting a model while it is
+  #      being processed). Those deliberately leave evidence: the worker can
+  #      write processed/ after the row is gone, which is exactly what
+  #      `make audit-storage` exists to report (RUNBOOK §6). Auditing after
+  #      them would fail the acceptance for the documented behaviour.
+  e2e_env=(E2E_BASE_URL="http://localhost:$port" E2E_COMPOSE_PROJECT="$project"
+           E2E_MODELS_URL="http://127.0.0.1:$models_port" S3_FILER_PORT="$filer_port")
 
-  # Orphans AFTER the suites deleted their models: every remaining object must
-  # be referenced by a row (the delete path removes original + preview).
+  (cd frontend && env "${e2e_env[@]}" npx playwright test \
+      e2e/processing.spec.ts e2e/compressed-glb.spec.ts e2e/viewer.spec.ts \
+      --grep-invert "deleting a model while it is processing|a rejected GLB lands in Failed" \
+    ) >/tmp/acceptance-e2e.log 2>&1
+  check "upload/processing/preview/viewer/Draco/Meshopt (E2E, happy paths)" $?
+
+  # Orphans AFTER the happy paths deleted their models: every remaining object
+  # must be referenced by a row, and every row that must have an object must
+  # find one (a Failed row legitimately has none: a rejected upload is deleted
+  # on purpose, §6 of RUNBOOK).
+  # The audit reads the stand's own ports/credentials, not the dev stack's.
   COMPOSE_PROJECT="$project" AUDIT_JSON=1 \
+    S3_PUBLIC_PORT="$s3_port" \
+    MINIO_ROOT_USER="$(grep -E '^MINIO_ROOT_USER=' infra/.env | cut -d= -f2)" \
+    MINIO_ROOT_PASSWORD="$(grep -E '^MINIO_ROOT_PASSWORD=' infra/.env | cut -d= -f2)" \
     uv run --project services/processing --with boto3 python tools/audit_storage.py \
     >/tmp/acceptance-audit.log 2>&1
-  check "no orphaned objects / no missing keys" $?
+  check "no orphaned objects / no unexpected missing keys" $?
+
+  # Destructive scenarios last (broken file -> Failed without «Повторить»,
+  # delete while processing).
+  (cd frontend && env "${e2e_env[@]}" npx playwright test e2e/processing.spec.ts \
+      --grep "deleting a model while it is processing|a rejected GLB lands in Failed" \
+    ) >/tmp/acceptance-e2e-destructive.log 2>&1
+  check "broken file -> Failed without «Повторить»; delete while processing" $?
 
   # Stop Processing: a new upload must stay Processing (the broker keeps it),
   # then a restart must complete it.

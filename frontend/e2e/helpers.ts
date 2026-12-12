@@ -208,8 +208,13 @@ export async function createPendingModel(
  *
  * The stand is detected from E2E_BASE_URL: an https:// base is the Caddy
  * TLS stand (project 3dpaint-e2e-https, compose.https.yml + profile https),
- * anything else is the plain stand (project 3dpaint-e2e).
+ * anything else is the plain stand (project 3dpaint-e2e). `make acceptance`
+ * runs the same specs on a third, isolated stand (project
+ * 3dpaint-acceptance), so E2E_COMPOSE_PROJECT overrides the detected name.
  */
+function composeProject(https: boolean): string {
+  return process.env.E2E_COMPOSE_PROJECT ?? (https ? '3dpaint-e2e-https' : '3dpaint-e2e');
+}
 export function setModelStatusDb(modelId: string, status: 'Uploaded' | 'Processing') {
   // helpers.ts lives in frontend/e2e/; the repo root is two levels up.
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -223,7 +228,7 @@ export function setModelStatusDb(modelId: string, status: 'Uploaded' | 'Processi
     throw new Error('setModelStatusDb: infra/.env is missing DB_NAME/DB_USER/DB_PASSWORD');
   }
   const https = baseUrl.startsWith('https://');
-  const project = https ? '3dpaint-e2e-https' : '3dpaint-e2e';
+  const project = composeProject(https);
   const httpsFiles = https ? ' -f infra/compose.https.yml --profile https' : '';
   const sql = `UPDATE "Models" SET status='${status}', updated_at=now() WHERE id='${modelId}'`;
   execSync(
@@ -245,7 +250,7 @@ export function setModelStatusDb(modelId: string, status: 'Uploaded' | 'Processi
 export function pauseProcessingWorker(paused: boolean): void {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const https = baseUrl.startsWith('https://');
-  const project = https ? '3dpaint-e2e-https' : '3dpaint-e2e';
+  const project = composeProject(https);
   const httpsFiles = https ? ' -f infra/compose.https.yml --profile https' : '';
   execSync(
     `docker compose -p ${project} -f infra/compose.yml -f infra/compose.override.yml ` +
