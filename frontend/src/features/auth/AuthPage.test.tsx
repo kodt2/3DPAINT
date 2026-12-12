@@ -351,4 +351,91 @@ describe('AuthPage — flip mechanics (3c.7b-1)', () => {
       3,
     );
   });
+
+  it('renders each field error as its own list item linked via aria-describedby', async () => {
+    const user = userEvent.setup();
+    anonMe();
+    mockApi.POST.mockResolvedValue(
+      errorResult(400, {
+        title: 'One or more validation errors occurred.',
+        status: 400,
+        errors: { Password: ['Первая ошибка', 'Вторая ошибка'] },
+      }),
+    );
+
+    renderApp(['/register']);
+    await fillRegisterForm(user);
+    await user.click(screen.getByRole('button', { name: 'Зарегистрироваться' }));
+
+    const list = await waitFor(() => {
+      const el = document.getElementById('auth-register-password-error');
+      if (!el) throw new Error('error list not rendered');
+      return el;
+    });
+    const items = within(list).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Первая ошибка', 'Вторая ошибка']);
+    expect(face('register').getByLabelText('Пароль')).toHaveAttribute(
+      'aria-describedby',
+      expect.stringContaining('auth-register-password-error'),
+    );
+  });
+
+  it('shows the submitting label with aria-busy and ignores a second submit while in flight', async () => {
+    const user = userEvent.setup();
+    let authenticated = false;
+    mockApi.GET.mockImplementation(() =>
+      Promise.resolve(authenticated ? okResult(ME) : errorResult(401, { title: 'Unauthorized' })),
+    );
+    let resolvePost!: (value: unknown) => void;
+    mockApi.POST.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = (value) => {
+            authenticated = true;
+            resolve(value);
+          };
+        }),
+    );
+
+    renderApp();
+    await fillLoginForm(user);
+
+    const submit = face('login').getByRole('button', { name: 'Войти' });
+    await user.click(submit);
+    // Double submit on the form itself while disabled/in flight must still
+    // issue only one request.
+    submit.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    expect(mockApi.POST).toHaveBeenCalledTimes(1);
+    expect(face('login').getByRole('button', { name: 'Входим…' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+
+    resolvePost(okResult(ME));
+    expect(await screen.findByText('Здравствуйте, user1!')).toBeInTheDocument();
+  });
+
+  it('shows the password strength caption and still lets weak passwords submit', async () => {
+    const user = userEvent.setup();
+    anonMe();
+    mockApi.POST.mockResolvedValue(okResult({ user: ME }));
+
+    renderApp(['/register']);
+    const f = await awaitFace('register');
+
+    await user.type(f.getByLabelText('Полное имя'), 'Иван Иванов');
+    await user.type(f.getByLabelText('Дата рождения'), '1990-01-01');
+    await user.type(f.getByLabelText('Логин'), 'user1');
+    await user.type(f.getByLabelText('Пароль'), '123');
+    expect(f.getByText('Короткий (минимум 10 символов)')).toBeInTheDocument();
+
+    await user.clear(f.getByLabelText('Пароль'));
+    await user.type(f.getByLabelText('Пароль'), 'Str0ng-Passw0rd!');
+    expect(f.getByText('Сильный')).toBeInTheDocument();
+
+    await user.click(f.getByRole('button', { name: 'Зарегистрироваться' }));
+    expect(mockApi.POST).toHaveBeenCalledTimes(1);
+  });
 });
+

@@ -64,6 +64,24 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 `make verify` (быстрый набор проверок: frontend lint/tsc/vitest/build/gen:api +
 `make test` + проверка чистоты дерева; компактный вывод, полный лог в `.tmp/`)
 и `make verify-full` (+ `make test-auth`, `make e2e`, `make e2e-https`, `make check-prod`).
+`VERIFY_SKIP_DOTNET=1` (только для локальной работы над фронтендом, пока недоступен
+nuget.org — TD-51) выбрасывает .NET-шаги; такие прогоны в отчётах помечаются явно,
+слияние в main требует полного `verify-full`.
+
+**Живая 3D-сцена и форма входа (3c.7b-4 / -4a / -4b, PORT_PLAN P7).** `auth-object.glb`
+(209 KB после оптимизации) грузится ленивым чанком ПОСЛЕ первого кадра формы, не
+входит ни в `index`, ни в чанк вьюера (`three.js` — общий vendor-чанк для
+auth/viewer). Статичный кадр сцены показывается, пока сцена не готова, при
+отсутствии WebGL, при потере контекста и когда менеджер качества
+(`features/auth/scene/quality.ts`: FPS 40/24, батарея, save-data,
+reduced-motion, `document.hidden`, DPR ≤ 2) переводит сцену в `static`;
+тумблер «Эффекты» (Авто/Вкл/Выкл; на десктопе — в правом верхнем углу визуальной
+колонки, на мобильных — в углу сцены) хранится в localStorage; положение и масштаб
+модели воспроизводят legacy-эталон (`docs/screenshots/legacy/legacy-auth-login-1280.png`),
+hero-надпись закреплена внизу с отступом 28px; свет дополнен `RoomEnvironment` + PMREM (встроенный, без файлов), форма регистрации показывает локальную оценку силы пароля (минимум 10, как на сервере). E2E: живая сцена
+проверяется в Playwright-проекте `chromium-webgl` (SwiftShader) по пикселям,
+fallback — в любом проекте; стенд собирается с `VITE_E2E_DIAGNOSTICS=1`
+(`infra/compose.e2e.yml`), чтобы спеки видели счётчики рендерера.
 
 **Конвейер обработки (шаги 6.1–6.2, ADR 0023, ADR 0024).** Загрузка асинхронная:
 `POST /api/models/{id}/complete` только ставит модель в очередь (`Processing`),

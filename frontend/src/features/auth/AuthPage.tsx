@@ -1,8 +1,34 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, login, meQueryKey, register, useMe } from '../../api/auth';
+import { EffectsToggle } from './EffectsToggle';
+import { evaluatePasswordStrength } from './password-strength';
+import { readEffectsMode, writeEffectsMode } from './scene/effects';
+import { AUTH_SCENE_STILL_URL } from './scene/auth-scene-still';
+import type { AuthVisualStage } from './scene/auth-scene-renderer';
+import type { EffectsMode } from './scene/quality';
+import { isWebGLAvailable } from '../viewer/webgl';
 import './auth.css';
+
+/**
+ * The scene chunk is imported only when it is needed and only after the form
+ * has painted (see the scheduling effect below): three.js must stay out of
+ * the initial bundle (PORT_PLAN §5). `AuthScene` is the only module that
+ * reaches into `scene/auth-scene-renderer`, so the dynamic import is the
+ * single chunk boundary.
+ */
+const AuthScene = lazy(() => import('./AuthScene'));
 
 type AuthSide = 'login' | 'register';
 
@@ -54,6 +80,60 @@ export function AuthPage() {
   // Flip transition is armed after the first frame (direct loads do not
   // animate — see .auth-flip.is-ready in auth.css).
   const [flipReady, setFlipReady] = useState(false);
+
+  // --- 3D scene (3c.7b-4) ----------------------------------------------
+  // The WebGL probe is NOT taken during the first render: right after the
+  // document loads, the browser's GPU process may not be ready, and a one-shot
+  // "false" would silently disable the scene for the whole session (measured:
+  // plain headless Chromium answers null at first paint and a working context
+  // ~300 ms later). It is probed again when the idle callback fires — still
+  // after the first frame of the form, which is what PORT_PLAN §5 requires.
+  const [webglAvailable, setWebglAvailable] = useState(false);
+  const [effectsMode, setEffectsMode] = useState<EffectsMode>(() => readEffectsMode());
+  const [sceneEnabled, setSceneEnabled] = useState(false);
+  const [sceneLive, setSceneLive] = useState(false);
+  const [stillVisible, setStillVisible] = useState(true);
+  // Number of filled register fields: it drives the material stages.
+  const [registerFilled, setRegisterFilled] = useState(0);
+
+  const effectsOff = effectsMode === 'off';
+
+  /**
+   * Start the scene only after the first frame of the form: the login screen
+   * must paint (and stay interactive) before three.js is even fetched.
+   */
+  useEffect(() => {
+    const enableScene = () => {
+      if (!isWebGLAvailable()) return;
+      // The probe result also decides whether the «Эффекты» switch exists —
+      // it must appear even when the scene is off, otherwise the user could
+      // never turn the effects back on.
+      setWebglAvailable(true);
+      if (!effectsOff) setSceneEnabled(true);
+    };
+    const idle = (
+      window as Window & {
+        requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
+        cancelIdleCallback?: (handle: number) => void;
+      }
+    ).requestIdleCallback;
+    if (idle) {
+      const handle = idle(enableScene, { timeout: 2_000 });
+      return () => (window as unknown as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback?.(handle);
+    }
+    const timer = window.setTimeout(enableScene, 200);
+    return () => window.clearTimeout(timer);
+  }, [effectsOff]);
+
+  const handleEffectsMode = useCallback((mode: EffectsMode) => {
+    writeEffectsMode(mode);
+    setEffectsMode(mode);
+  }, []);
+
+  const stage = useMemo<AuthVisualStage>(
+    () => ({ mode: side, filled: side === 'register' ? registerFilled : 0 }) as AuthVisualStage,
+    [side, registerFilled],
+  );
   useEffect(() => {
     const raf = requestAnimationFrame(() => setFlipReady(true));
     return () => cancelAnimationFrame(raf);
@@ -98,8 +178,30 @@ export function AuthPage() {
           continuously instead of being cut into a vertical seam. */}
       <div className="auth-lamps" aria-hidden="true" />
       <div className="auth-visual">
-        {/* 3c.7b-4: the Three.js scene (auth-object.glb) mounts here. */}
-        <div className="auth-scene" data-auth-scene aria-hidden="true" />
+        {/* 3c.7b-4: the still image is always there; the live scene fades in
+            over it once the lazy chunk has drawn its first frame. */}
+        <div
+          className="auth-scene"
+          data-auth-scene
+          data-auth-scene-state={sceneLive ? 'live' : 'still'}
+          aria-hidden="true"
+        >
+          {stillVisible && (
+            <img
+              className="auth-scene-still"
+              data-auth-scene-still
+              src={AUTH_SCENE_STILL_URL}
+              alt=""
+              draggable={false}
+              onError={() => setStillVisible(false)}
+            />
+          )}
+          {webglAvailable && sceneEnabled && !effectsOff && (
+            <Suspense fallback={null}>
+              <AuthScene stage={stage} mode={effectsMode} onLiveChange={setSceneLive} />
+            </Suspense>
+          )}
+        </div>
         <header className="auth-brand">
           <div className="auth-brand-logo">
             3D<span>PAINT</span>
@@ -110,6 +212,9 @@ export function AuthPage() {
           <h1>{HERO[heroSide].title}</h1>
           <p>{HERO[heroSide].subtitle}</p>
         </div>
+        {webglAvailable && (
+          <EffectsToggle mode={effectsMode} onChange={handleEffectsMode} />
+        )}
         <div className="auth-sr-only" role="status" aria-live="polite">
           {announcement}
         </div>
@@ -154,6 +259,7 @@ export function AuthPage() {
               hidden={side !== 'register'}
               active={side === 'register'}
               busy={mePending}
+              onFilledChange={setRegisterFilled}
             />
           </div>
         </div>
@@ -205,6 +311,8 @@ function AuthField({
   onChange,
   errors,
   autoComplete,
+  describedBy,
+  children,
 }: {
   id: string;
   label: string;
@@ -214,30 +322,44 @@ function AuthField({
   onChange: (value: string) => void;
   errors?: string[];
   autoComplete?: string;
+  /** Additional aria-describedby id (e.g. password strength gauge). */
+  describedBy?: string;
+  children?: ReactNode;
 }) {
   const errorId = `${id}-error`;
+  const hasErrors = Boolean(errors && errors.length > 0);
+  const ariaDescribedBy =
+    [hasErrors ? errorId : null, describedBy].filter(Boolean).join(' ') || undefined;
   return (
     <div className="auth-field">
-      <span className="auth-field-icon" aria-hidden="true">
-        {icon}
-      </span>
-      <label className="auth-field-label">
-        <input
-          id={id}
-          className="auth-input"
-          type={type}
-          placeholder=" "
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          autoComplete={autoComplete}
-          aria-describedby={errors && errors.length > 0 ? errorId : undefined}
-        />
-        <span className="auth-label">{label}</span>
-      </label>
-      {errors && errors.length > 0 && (
-        <p className="auth-field-error" id={errorId}>
-          {errors.join('; ')}
-        </p>
+      <div className="auth-field-control">
+        <span className="auth-field-icon" aria-hidden="true">
+          {icon}
+        </span>
+        <label className="auth-field-label">
+          <input
+            id={id}
+            className="auth-input"
+            type={type}
+            placeholder=" "
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            autoComplete={autoComplete}
+            aria-invalid={hasErrors || undefined}
+            aria-describedby={ariaDescribedBy}
+          />
+          <span className="auth-label">{label}</span>
+        </label>
+      </div>
+      {children}
+      {hasErrors && (
+        <ul className="auth-field-errors" id={errorId}>
+          {errors!.map((message, index) => (
+            <li key={`${index}-${message}`} className="auth-field-error">
+              {message}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -283,12 +405,14 @@ function LoginFace({ hidden, active, busy }: { hidden: boolean; active: boolean;
   const [loginValue, setLoginValue] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!loginValue || !password) return;
+    if (submittingRef.current || !loginValue || !password) return;
+    submittingRef.current = true;
     setError(null);
     setFieldErrors({});
     setSubmitting(true);
@@ -308,6 +432,7 @@ function LoginFace({ hidden, active, busy }: { hidden: boolean; active: boolean;
         setError('Не удалось соединиться с сервером.');
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -344,8 +469,9 @@ function LoginFace({ hidden, active, busy }: { hidden: boolean; active: boolean;
           type="submit"
           className={'auth-submit' + (submitting ? ' loading' : '')}
           disabled={submitting || busy}
+          aria-busy={submitting || undefined}
         >
-          <span className="auth-btn-text">Войти</span>
+          <span className="auth-btn-text">{submitting ? 'Входим…' : 'Войти'}</span>
           {submitting && <span className="auth-btn-loader" aria-hidden="true" />}
         </button>
       </form>
@@ -361,10 +487,13 @@ function RegisterFace({
   hidden,
   active,
   busy,
+  onFilledChange,
 }: {
   hidden: boolean;
   active: boolean;
   busy: boolean;
+  /** Number of non-empty fields -> the scene's material stage (3c.7b-4). */
+  onFilledChange?: (filled: number) => void;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -374,12 +503,23 @@ function RegisterFace({
   const [loginValue, setLoginValue] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const strength = evaluatePasswordStrength(password);
+  const strengthId = 'auth-register-password-strength';
+
+  const filled = [fullName, birthDate, loginValue, password].filter(
+    (value) => value.trim().length > 0,
+  ).length;
+  useEffect(() => {
+    onFilledChange?.(filled);
+  }, [filled, onFilledChange]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!fullName || !birthDate || !loginValue || !password) return;
+    if (submittingRef.current || !fullName || !birthDate || !loginValue || !password) return;
+    submittingRef.current = true;
     setError(null);
     setFieldErrors({});
     setSubmitting(true);
@@ -399,6 +539,7 @@ function RegisterFace({
         setError('Не удалось соединиться с сервером.');
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -448,13 +589,38 @@ function RegisterFace({
           onChange={setPassword}
           errors={fieldErrors.password}
           autoComplete="new-password"
-        />
+          describedBy={strength.level > 0 ? strengthId : undefined}
+        >
+          <div
+            id={strengthId}
+            className="auth-strength"
+            data-strength={strength.level}
+            aria-live="polite"
+            hidden={strength.level === 0}
+          >
+            <div className="auth-strength-bars" aria-hidden="true">
+              {[1, 2, 3, 4].map((bar) => (
+                <span
+                  key={bar}
+                  className={
+                    'auth-strength-bar' +
+                    (bar <= strength.level ? ' auth-strength-bar-filled' : '')
+                  }
+                />
+              ))}
+            </div>
+            <span className="auth-strength-label">{strength.label}</span>
+          </div>
+        </AuthField>
         <button
           type="submit"
           className={'auth-submit auth-submit-cyan' + (submitting ? ' loading' : '')}
           disabled={submitting || busy}
+          aria-busy={submitting || undefined}
         >
-          <span className="auth-btn-text">Зарегистрироваться</span>
+          <span className="auth-btn-text">
+            {submitting ? 'Регистрируем…' : 'Зарегистрироваться'}
+          </span>
           {submitting && <span className="auth-btn-loader" aria-hidden="true" />}
         </button>
       </form>

@@ -151,6 +151,36 @@
 - **Найдено в приёмке:** `tools/acceptance.sh` не включал свой origin в `S3_CORS_ORIGINS` (браузер не мог читать GLB/превью из S3), `e2e/helpers.ts` хардкодил проект `3dpaint-e2e`, `audit_storage.py` читал только `infra/.env` и считал `Failed`-строку без объекта аномалией (а `complete()` удаляет объект отклонённой загрузки намеренно). Всё исправлено; destructive-сценарии вынесены после аудита.
 
 **Ждёт человека:** принять ветку, восстановить доступ к nuget.org и прогнать `make test-models` + `make verify-full`; затем `make acceptance`.
+## 2h. Шаг 3c.7b-4 (живая 3D-сцена входа, P7) — 2026-12-09
+
+Ветка `step/3c7b4-auth-scene` (от `main` = merge 6.2).
+
+- **Ассет**: `frontend/public/assets/models/auth-object.glb` — 209 KB (было 3648 KB в истории: −94.4%). Оптимизатор `frontend/scripts/optimize-auth-object.mjs` (gltf-transform + sharp, dev-only): текстуры 1024 PNG → 512 WebP, геометрия Meshopt; URL версионирован контент-хэшем (`src/generated/auth-model-version.ts`, `--check` в `make verify`). Исходник — только в истории git. До/после: `docs/screenshots/3c7b4-glb-before-after.png`.
+- **Статичный кадр**: `frontend/public/assets/models/auth-scene-fallback.webp` (~9 KB), генерируется `npm run gen:auth-still` (реальный кадр сцены из headless-браузера).
+- **Сцена**: `frontend/src/features/auth/scene/auth-scene-renderer.ts` (порт `auth-visuals.js`), `scene/quality.ts` (менеджер качества, 14 unit-тестов), `scene/effects.ts` (localStorage), `AuthScene.tsx` (lazy, собственный canvas, диагностика для e2e), `EffectsToggle.tsx` (Авто/Вкл/Выкл). `AuthPage.tsx` грузит сцену после первого кадра формы и рисует статичный кадр сразу.
+- **Тесты**: vitest 215 (19 новых: качество, effects, probes, компонент), e2e `auth-scene.spec.ts` (живая сцена по пикселям через `chromium-webgl`, реакция на ввод, fallback без WebGL, «Эффекты: Выкл» + reload, 10 заходов без утечки), `design-screenshots-3c7b4.spec.ts` (6 кадров).
+- **Инфра/док**: Playwright-проект `chromium-webgl` (SwiftShader), `VITE_E2E_DIAGNOSTICS` как build-arg стенда, `scripts/verify.sh` (guard ассета + `VERIFY_SKIP_DOTNET`), `npm run screenshots` включает 3c7b4-кадры; обновлены PORT_PLAN (P7/P8 ✅), ADR 0022 (поправка 3c.7b-4), ASSETS.md, README.
+- **Проверено без .NET**: tsc, eslint, vitest, сборка, e2e 3c7b4 (5 passed/3 skipped), скриншоты, guard ассета. **Не проверено:** `axe`/`viewport-overflow` в полном прогоне и `make screenshots` на стенде — нужен `make test`/стенд (NuGet, TD-51).
+
+## 2i. Шаг 3c.7b-4a (доработки сцены и формы входа) — 2026-12-09
+
+Ветка `step/3c7b4a-scene-polish` (от `step/3c7b4-auth-scene`, без .NET).
+
+- **Свет и композиция**: `RoomEnvironment` + PMREM (внутри `three/examples`, без внешних файлов) с `envMapIntensity` по стадиям (`0.06..0.5`), свет ×1.15 к legacy; модель уменьшена и сдвинута над hero-текстом (`0 px²` перекрытий на 1280/1920/1366). Металл: p50 `8 → 54`, p90 `43 → 138`, p99 `63 → 227`.
+- **Форма входа/регистрации**: мобильный тумблер «Эффекты» в углу сцены (≥44px, без перекрытий), стилизованное нативное поле даты (`color-scheme: dark` + `accent-color`; проверено на Chromium, Firefox/Safari — см. отчёт), ошибки полей списком (`aria-describedby`), локальный индикатор силы пароля (`password-strength.ts`, 4 уровня по минимуму 10 символов, `aria-live="polite"`, отправку не блокирует), подписи отправки «Входим…» / «Регистрируем…» с `aria-busy` и защитой от двойной отправки.
+- **Тесты**: vitest **215** (6 тестов силы пароля + 3 теста формы), e2e `auth-polish.spec.ts` + `auth-scene.spec.ts` (axe 0 serious/critical на обеих сторонах при живой сцене), `design-screenshots-3c7b4a.spec.ts` (10 кадров + сводка `3c7b4a-stages-before-after.png`), overflow 0 на 1280/1920/1366/390.
+- **Проверено без .NET**: `VERIFY_SKIP_DOTNET=1 make verify` + локальные Playwright-прогоны. Полный `verify-full` и проверка на Firefox/Safari ожидают стенда/NuGet.
+
+## 2j. Шаг 3c.7b-4b (положение сцены входа по legacy-эталону) — 2026-12-12
+
+Ветка `step/3c7b4b-scene-layout` (от `step/3c7b4a-scene-polish`).
+
+- **Эталон положения** — `docs/screenshots/legacy/legacy-auth-login-1280.png`: крупная модель в верхней половине визуальной колонки. Измерено одним методом (bbox непрозрачных пикселей; для PNG эталона — силуэтные края + исключение блоков разметки): эталон bbox x 0.216–0.732, y 0.140–0.652 колонки, центр (0.474, 0.396).
+- **Воспроизведено**: `ANCHOR_NDC_X=-0.115`, `ANCHOR_Y=-1.06`, `MODEL_SCALE=8.6`, начальный поворот 0.65 рад; новое bbox x 0.220–0.724, y 0.126–0.614, центр (0.473, 0.371) — все отклонения ≤10 % (y0 на границе), ширина −1.6 %, высота −5.1 %.
+- **Hero внизу**: на ≥769px абсолютно (`left/right 3.5rem`, `bottom 28px`) — 28px на 1280×800, 1366×768, 1920×1080 (e2e-guard).
+- **Тумблер «Эффекты»**: на ≥769px в правом верхнем углу визуальной колонки (на линии бренда) — больше не в потоке и не пересекает hero; на ≤768px — в углу сцены (≥44px).
+- **Узкие окна**: 769–1024px (полоса 40vh) — объект `pivot.scale 0.6` вверху, hero ограничен `clamp(1.5rem,3.4vw,2.4rem)`; телефоны — `pivot.scale 0.5` по центру верхней полосы. Перекрытий 0 на 769/900/1024/1280/1366/1920 и 390×844.
+- **Артефакты**: статичный кадр перегенерирован, кадры `3c7b4b-*` (desktop/tablet/mobile/register + три высоты), `3c7b4b-reference-vs-new.png`; кадры `3c7b4a-*` заменены (до/после стадий 4a сохранён в `3c7b4a-stages-before-after.png`); compare.html §15, ADR 0022 поправка 4b.
 
 ## 3. Открытые задачи
 
