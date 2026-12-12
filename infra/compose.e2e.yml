@@ -7,11 +7,17 @@
 # port. The main/dev/prod stacks never publish it either.
 # Never used by the main or dev stacks.
 services:
-  web:
+  frontend:
     # Step 3c.7b-4: the WebGL specs assert on the live auth scene, so the
     # stand's SPA is built with the diagnostics hook enabled
     # (window.__authSceneStats). A normal build has it compiled out.
+    #
+    # context/dockerfile are repeated on purpose: the base service uses the
+    # short form (build: ../frontend), and a long-form override REPLACES it
+    # instead of merging — without them compose looks for ./Dockerfile.
     build:
+      context: ../frontend
+      dockerfile: Dockerfile
       args:
         VITE_E2E_DIAGNOSTICS: "1"
 
