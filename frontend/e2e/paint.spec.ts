@@ -291,8 +291,12 @@ test.describe('paint slice 1', () => {
 
     // The viewer must NOT reload the stale GLB: it shows «Обрабатывается…»
     // and swaps the rebuilt model in only after Ready (TD-59).
+    //
+    // The canvas legitimately UNMOUNTS during the GLB swap, so waiting for it
+    // with the default 5 s expect timeout is a race on a loaded host: wait for
+    // it to come back instead (the pixel polls below do the real waiting).
     const canvas = page.locator('.viewer-canvas-wrap canvas');
-    await expect(canvas).toBeVisible();
+    await canvas.waitFor({ state: 'visible', timeout: 120_000 });
     await expect(page.getByText(/Обрабатывается…/)).toBeHidden({ timeout: 120_000 });
     expect(await waitForTerminalStatus(page, model.id)).toBe('Ready');
     await waitForDrawn(page);
