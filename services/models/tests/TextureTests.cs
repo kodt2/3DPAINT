@@ -417,4 +417,5 @@ internal sealed class TestUserLimits(TextureOptions options) : IUserLimits
     public int KeepVersions => options.KeepVersions;
     public int MaxConcurrentJobs => 2;
     public TextureOptions Textures => options;
+    public bool CanDownloadProcessed => true;
 }

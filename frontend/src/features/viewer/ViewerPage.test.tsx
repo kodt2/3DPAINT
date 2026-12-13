@@ -15,6 +15,21 @@ vi.mock('./ModelScene', () => ({
 }));
 
 vi.mock('./webgl', () => ({ isWebGLAvailable: () => true }));
+// Step 6.5c-1: the page also asks for the version list, the download right and
+// the downloads; those are separate modules so the viewer tests stay offline.
+vi.mock('../../api/versions', () => ({
+  listVersions: async () => ({
+    original: { name: 'm.glb', sizeBytes: 1, createdAt: '', downloadUrl: null },
+    versions: [],
+  }),
+  resolveVersionParam: () => 'latest',
+  versionParamOf: () => null,
+  restoreVersion: async () => 1,
+  downloadFile: async () => 'm.glb',
+}));
+vi.mock('../../api/config', () => ({
+  getAppConfig: async () => ({ canDownloadProcessed: true }),
+}));
 
 // Keep the real GlbLoadError (the page checks instanceof); stub only loadGlb.
 vi.mock('./glb-loader', async (importOriginal) => {
@@ -39,6 +54,15 @@ function detail(name: string, downloadUrl: string | null) {
     createdAt: '',
     thumbnailUrl: null,
     downloadUrl,
+    // Step 6.5c-1: the viewer shows the PROCESSED GLB by default.
+    modelUrl: downloadUrl,
+    // Step 6.5c-1: the viewer resolves the GLB URL per version and only loads
+    // "latest" once the model is Ready.
+    status: 'Ready',
+    hasUv: false,
+    failureCode: null,
+    failureReason: null,
+    textureVersions: 0,
   } as never;
 }
 

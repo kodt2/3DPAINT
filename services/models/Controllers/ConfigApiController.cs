@@ -1,4 +1,5 @@
 using ThreePaint.Models.Api;
+using ThreePaint.Models;
 using ThreePaint.Models.Options;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,13 +21,16 @@ namespace ThreePaint.Models.Controllers
     {
         private readonly UploadOptions _uploadOptions;
         private readonly MessagingOptions _messagingOptions;
+        private readonly IUserLimits _limits;
 
         public ConfigApiController(
             IOptions<UploadOptions> uploadOptions,
-            MessagingOptions messagingOptions)
+            MessagingOptions messagingOptions,
+            IUserLimits limits)
         {
             _uploadOptions = uploadOptions.Value;
             _messagingOptions = messagingOptions;
+            _limits = limits;
         }
 
         /// <summary>
@@ -44,6 +48,7 @@ namespace ThreePaint.Models.Controllers
                 MaxUploadBytes = _uploadOptions.MaxBytes,
                 AllowedUploadExtensions = _uploadOptions.AllowedExtensions.ToArray(),
                 ProcessingTimeoutSeconds = timeoutSeconds,
+                CanDownloadProcessed = _limits.CanDownloadProcessed,
             });
         }
     }

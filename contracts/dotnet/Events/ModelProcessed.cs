@@ -25,4 +25,12 @@ public sealed record ModelProcessed(
     [property: JsonPropertyName("vertexCount")] [property: Newtonsoft.Json.JsonProperty("vertexCount")] int VertexCount,
     [property: JsonPropertyName("faceCount")] [property: Newtonsoft.Json.JsonProperty("faceCount")] int FaceCount,
     [property: JsonPropertyName("boundingBox")] [property: Newtonsoft.Json.JsonProperty("boundingBox")] BoundingBox BoundingBox,
-    [property: JsonPropertyName("hasUv")] [property: Newtonsoft.Json.JsonProperty("hasUv")] bool? HasUv = null);
+    [property: JsonPropertyName("hasUv")] [property: Newtonsoft.Json.JsonProperty("hasUv")] bool? HasUv = null,
+    /// <summary>
+    /// Paint rebuild of a texture version (step 6.5c): the version number and
+    /// its immutable per-version artifacts. Optional — the first processing of
+    /// an upload has no version.
+    /// </summary>
+    [property: JsonPropertyName("version")] [property: Newtonsoft.Json.JsonProperty("version")] int? Version = null,
+    [property: JsonPropertyName("versionGlbKey")] [property: Newtonsoft.Json.JsonProperty("versionGlbKey")] string? VersionGlbKey = null,
+    [property: JsonPropertyName("versionPreviewKey")] [property: Newtonsoft.Json.JsonProperty("versionPreviewKey")] string? VersionPreviewKey = null);

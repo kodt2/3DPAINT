@@ -365,7 +365,9 @@ namespace ThreePaint.Models.Controllers
                 model.failure_code,
                 model.failure_reason,
                 ready ? await PresignAsync(model.preview_object_key, cancellationToken) : null,
-                ready ? await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken) : null));
+                ready ? await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken) : null,
+                await _context.ModelTextures.CountAsync(t => t.model_id == model.id, cancellationToken),
+                ready ? await PresignAsync(model.glb_object_key ?? model.original_object_key, cancellationToken) : null));
         }
 
         /// <summary>
@@ -429,6 +431,13 @@ namespace ThreePaint.Models.Controllers
             CancellationToken cancellationToken)
         {
             var result = new List<ModelDto>(models.Count);
+            // One grouped query for the paint-version badges (step 6.5c-1).
+            var ids = models.Select(m => m.id).ToList();
+            var versionCounts = await _context.ModelTextures
+                .Where(t => ids.Contains(t.model_id))
+                .GroupBy(t => t.model_id)
+                .Select(g => new { ModelId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.ModelId, x => x.Count, cancellationToken);
             foreach (var model in models)
             {
                 // Step 5.2: a thumbnail URL only for Ready models (the
@@ -444,7 +453,8 @@ namespace ThreePaint.Models.Controllers
                     model.failure_reason,
                     model.status == ModelStatus.Ready
                         ? await PresignAsync(model.preview_object_key, cancellationToken)
-                        : null));
+                        : null,
+                    versionCounts.GetValueOrDefault(model.id)));
             }
 
             return result;

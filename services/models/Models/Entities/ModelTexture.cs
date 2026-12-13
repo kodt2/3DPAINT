@@ -43,6 +43,16 @@ public class ModelTexture
     /// <summary>S3 key of the saved PNG (immutable once written).</summary>
     public string object_key { get; set; } = string.Empty;
 
+    /// <summary>
+    /// S3 key of the rebuilt GLB of THIS version (step 6.5c, ADR 0010 §10:
+    /// <c>processed/v{N}/model.glb</c>), written when Processing reports the
+    /// rebuild. Null while the version is Pending or the rebuild failed.
+    /// </summary>
+    public string? glb_key { get; set; }
+
+    /// <summary>S3 key of the preview rendered from this version.</summary>
+    public string? preview_key { get; set; }
+
     /// <summary>Declared size at creation, verified against S3 at complete.</summary>
     public long size_bytes { get; set; }
 

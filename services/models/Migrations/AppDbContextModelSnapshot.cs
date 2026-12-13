@@ -294,8 +294,16 @@ namespace ThreePaint.Models.Migrations
                     b.Property<Guid>("model_id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("glb_key")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<string>("object_key")
                         .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("preview_key")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 

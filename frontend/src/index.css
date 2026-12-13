@@ -334,6 +334,38 @@ input[type='checkbox'] {
   gap: 0.5rem;
 }
 
+/* Step 6.5c-1: version selector in the viewer header. It is a form control, so
+   it keeps the same box as the buttons next to it (dark glass, one line). */
+.viewer-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.viewer-version select {
+  padding: 0.35rem 0.6rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  min-height: 34px;
+}
+
+/* Library card (step 6.5c-1): paint history badge and secondary actions. */
+.library-card-painted {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--accent-2, #7cf4ca);
+}
+
+.library-versions {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
 .viewer-actions button,
 .viewer-actions a {
   padding: 0.4rem 0.85rem;

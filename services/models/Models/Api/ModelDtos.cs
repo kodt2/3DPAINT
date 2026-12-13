@@ -20,7 +20,12 @@ public sealed record ModelDto(
     bool? HasUv,
     string? FailureCode,
     string? FailureReason,
-    string? ThumbnailUrl);
+    string? ThumbnailUrl,
+    /// <summary>
+    /// How many paint versions the model has (step 6.5c-1). The library shows
+    /// a "изменена" badge and the count without an extra request per card.
+    /// </summary>
+    int TextureVersions);
 
 /// <summary>
 /// Single-model read (GET /api/models/{id}): the card fields plus a
@@ -40,7 +45,16 @@ public sealed record ModelDetailDto(
     string? FailureCode,
     string? FailureReason,
     string? ThumbnailUrl,
-    string? DownloadUrl);
+    /// <summary>Presigned URL of the ORIGINAL upload (download / "исходная").</summary>
+    string? DownloadUrl,
+    /// <summary>Paint versions of the model (0 = never painted).</summary>
+    int TextureVersions,
+    /// <summary>
+    /// Presigned URL of the PROCESSED GLB (processed/model.glb — the paint is
+    /// baked in). The viewer shows THIS by default; `downloadUrl` stays the
+    /// untouched upload (step 6.5c-1, TD-59). Null while the model is not Ready.
+    /// </summary>
+    string? ModelUrl);
 
 /// <summary>
 /// Paginated page of the current user's models (?page=&pageSize=,

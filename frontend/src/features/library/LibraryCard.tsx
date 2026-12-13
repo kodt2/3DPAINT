@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { deleteModel, retryModel, type Model } from '../../api/models';
+import { downloadFile } from '../../api/versions';
 import { formatDate, formatSize } from '../../lib/format';
 import { canRetryFailedModel, modelStatusBadgeClass, modelStatusLabel } from './model-status';
 
@@ -63,6 +64,11 @@ export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: Lib
   // does not guess, it shows the server's reason.
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  // Step 6.5c-1: "Скачать модель" = the processed GLB (paint baked in), not the
+  // upload. The server is the single place that enforces the download right;
+  // if it refuses, the card shows the reason instead of a broken file.
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const name = model.name ?? model.id ?? 'model';
 
   async function handleRetry() {
@@ -75,6 +81,18 @@ export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: Lib
       setRetryError(err instanceof Error ? err.message : 'Не удалось повторить обработку.');
     } finally {
       setRetrying(false);
+    }
+  }
+
+  async function handleDownloadProcessed() {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      await downloadFile(model.id ?? '', { version: 'latest', target: 'glb' });
+    } catch {
+      setDownloadError('Скачивание недоступно или файл ещё не готов.');
+    } finally {
+      setDownloading(false);
     }
   }
 
@@ -112,9 +130,23 @@ export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: Lib
       {model.status === 'Failed' && model.failureReason && (
         <p className="library-card-failure">{model.failureReason}</p>
       )}
+      {(model.textureVersions ?? 0) > 0 && (
+        // Step 6.5c-1: the card shows the paint history without a request.
+        <p className="library-card-painted" title="Модель содержит сохранённые версии покраски">
+          Изменена · {model.textureVersions} верс.
+        </p>
+      )}
       <div className="library-card-actions">
         <Link className="library-open-3d" to={`/models/${model.id}`}>
-          Открыть 3D
+          Открыть
+        </Link>
+        {model.status === 'Ready' && (model.textureVersions ?? 0) > 0 && (
+          <button type="button" onClick={() => void handleDownloadProcessed()} disabled={downloading}>
+            {downloading ? 'Скачивание…' : 'Скачать модель'}
+          </button>
+        )}
+        <Link className="library-versions" to={`/models/${model.id}?v=latest`}>
+          Версии
         </Link>
         {model.status === 'Failed' && canRetryFailedModel(model.failureCode) && (
           <button type="button" onClick={handleRetry} disabled={retrying}>
@@ -142,9 +174,9 @@ export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: Lib
             Удалить
           </button>
         )}
-        {(deleteError ?? retryError) && (
+        {(deleteError ?? retryError ?? downloadError) && (
           <p role="alert" className="form-error">
-            {deleteError ?? retryError}
+            {deleteError ?? retryError ?? downloadError}
           </p>
         )}
       </div>

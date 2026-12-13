@@ -7,6 +7,15 @@ public interface IFileStorageService
     Task<string> GetFileUrlAsync(string objectPath, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reads an object into memory (step 6.5c-1). The download endpoint streams
+    /// it with a Content-Disposition, because Minio's SDK 7.0.0 cannot sign
+    /// `response-content-disposition` into a presigned GET (only WithExpiry /
+    /// WithRequestDate exist), and a cross-origin `<a download>` is ignored by
+    /// browsers — the user would get the S3 key as a file name.
+    /// </summary>
+    Task<byte[]?> ReadObjectAsync(string objectPath, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes the model's S3 objects (original plus preview, when
     /// present). S3 DELETE is a no-op for a missing object, so the call is
     /// safe to retry (used by the idempotent DELETE /api/models/{id},

@@ -80,8 +80,35 @@
       "additionalProperties": false
     },
     "hasUv": {
-      "type": ["boolean", "null"],
+      "type": [
+        "boolean",
+        "null"
+      ],
       "description": "Whether the processed model has UV texture coordinates on its meshes (optional, added in 6.2; null/omitted means unknown)."
+    },
+    "version": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "description": "Paint rebuild: the texture version this GLB was rebuilt for (step 6.5c-1). Null/omitted for the first processing of an upload."
+    },
+    "versionGlbKey": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Paint rebuild: immutable per-version GLB key, {ownerId}/{modelId}/processed/v{N}/model.glb."
+    },
+    "versionPreviewKey": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Paint rebuild: immutable per-version preview key."
     }
   },
   "required": [

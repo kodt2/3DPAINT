@@ -18,6 +18,15 @@ public interface IUserLimits
     int KeepVersions { get; }
     int MaxConcurrentJobs { get; }
     TextureOptions Textures { get; }
+
+    /// <summary>
+    /// May this user download the PROCESSED model (the rebuilt GLB with the
+    /// paint baked in) and its derived artifacts? Step 6.5c-1, ADR 0010 §10:
+    /// one server-side check for every processed download; the original upload
+    /// is always available to its owner. Default true (no tariffs yet —
+    /// premium gating is a recorded future task, TECH_DEBT TD-61).
+    /// </summary>
+    bool CanDownloadProcessed { get; }
 }
 
 /// <summary>Single-tariff implementation backed by <see cref="TextureOptions"/>.</summary>
@@ -36,6 +45,9 @@ public sealed class DefaultUserLimits : IUserLimits
         MaxConcurrentJobs = int.TryParse(configuration["MAX_SEGMENTATION_JOBS"], out var jobs) && jobs > 0
             ? jobs
             : 2;
+        // Default true; the env var exists so a deployment can turn premium
+        // gating on without a code change (tariffs themselves are future work).
+        CanDownloadProcessed = !bool.TryParse(configuration["USERS_CAN_DOWNLOAD_PROCESSED"], out var can) || can;
     }
 
     public long MaxUploadBytes { get; }
@@ -43,4 +55,5 @@ public sealed class DefaultUserLimits : IUserLimits
     public int KeepVersions { get; }
     public int MaxConcurrentJobs { get; }
     public TextureOptions Textures { get; }
+    public bool CanDownloadProcessed { get; }
 }
