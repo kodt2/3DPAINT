@@ -36,7 +36,13 @@ from .events import (
 from .fake import fake_process
 from .glb import GlbLimits
 from .metrics import METRICS
-from .s3 import S3Storage, preview_key, processed_glb_key
+from .s3 import (
+    S3Storage,
+    preview_key,
+    preview_version_key,
+    processed_glb_key,
+    processed_version_glb_key,
+)
 from .sandbox import find_chromium_binary, run_sandboxed_task
 from .texture import RebuildError, rebuild_with_texture
 
@@ -213,11 +219,25 @@ class ProcessingWorker:
             )
 
             preview = preview_key(owner_id, model_id, ext="webp")
+            # Step 6.5c-1: the version keeps its own immutable artifacts, so the
+            # viewer can show "Version N" after later saves (ADR 0010 §10). The
+            # current keys stay the ones the model/list point at.
+            version_glb_key = processed_version_glb_key(owner_id, model_id, texture.version)
+            version_preview_key = preview_version_key(owner_id, model_id, texture.version)
             await asyncio.to_thread(
                 self._storage.upload_file, result.glb_path, glb_key, "model/gltf-binary"
             )
             await asyncio.to_thread(
+                self._storage.upload_file, result.glb_path, version_glb_key, "model/gltf-binary"
+            )
+            await asyncio.to_thread(
                 self._storage.upload_file, sandbox_res.preview_webp_path, preview, "image/webp"
+            )
+            await asyncio.to_thread(
+                self._storage.upload_file,
+                sandbox_res.preview_webp_path,
+                version_preview_key,
+                "image/webp",
             )
 
             processed = ModelProcessed(
@@ -232,6 +252,9 @@ class ProcessingWorker:
                 face_count=sandbox_res.face_count,
                 bounding_box=sandbox_res.bounding_box,
                 has_uv=sandbox_res.has_uv,
+                version=texture.version,
+                version_glb_key=version_glb_key,
+                version_preview_key=version_preview_key,
             )
             await self._publisher.publish(
                 self._settings.model_processed_exchange, processed.to_json()
