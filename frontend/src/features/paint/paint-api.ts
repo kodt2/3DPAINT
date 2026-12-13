@@ -1,6 +1,7 @@
 import { api } from '../../api/client';
 import { ApiError, problemFrom } from '../../api/auth';
 import type { components } from '../../api/schema';
+import { mark, type PaintTimingSink } from './timing';
 
 /**
  * Paint slice 1 API client (step 6.5a, ADR 0010 §10/§13).
@@ -138,6 +139,7 @@ export async function saveTexture({
   width,
   height,
   baseVersion = 0,
+  timings,
 }: {
   modelId: string;
   blob: Blob;
@@ -145,13 +147,26 @@ export async function saveTexture({
   height: number;
   /** Version the session started from; the server refuses a stale one (409). */
   baseVersion?: number;
+  /** TD-54 diagnostic hook (see ./timing): stage name -> elapsed ms. */
+  timings?: PaintTimingSink;
 }): Promise<number> {
+  const tick = timings ?? (() => undefined);
+
+  // Each stage is measured separately: a 7 s "Сохранить" is useless until it
+  // is known whether it was the server, the presigned PUT or the encoding.
+  let started = mark();
   const created = await createTextureVersion(modelId, { baseVersion, width, height });
+  tick('create', mark() - started, { version: created.version });
   if (!created.uploadUrl || created.version === undefined) {
     throw new TextureApiError({ status: 502, failureCode: 'internal' });
   }
 
+  started = mark();
   await uploadTexturePng(created.uploadUrl, blob, created.headers as Record<string, string> | null);
+  tick('upload', mark() - started, { bytes: blob.size });
+
+  started = mark();
   const completed = await completeTextureVersion(modelId, created.version);
+  tick('complete', mark() - started, { version: completed.version ?? created.version });
   return completed.version ?? created.version;
 }

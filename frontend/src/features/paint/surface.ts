@@ -118,7 +118,13 @@ export function createPaintSurface(
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const context = canvas.getContext('2d');
+  // `willReadFrequently` (TD-54): the brush canvas is read back on every save
+  // (`toBlob`) and written with `putImageData` on every stroke, while three.js
+  // simultaneously uploads it as a GPU texture. Without the hint Chromium keeps
+  // the canvas GPU-backed and each readback synchronises with the raster/GPU
+  // pipeline (measured: ~1 s median, ~7 s spikes to encode 1024x1024 in the
+  // headless/SwiftShader e2e stand). The hint pins the bitmap in CPU memory.
+  const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) {
     return null;
   }
@@ -216,17 +222,47 @@ export function createPaintSurface(
 }
 
 /**
- * Canvas -> PNG blob. `roundRect`/preview tooling never needs this: one helper
- * keeps the "blob from the canvas the engine flushes into" invariant in a
- * single place.
+ * Canvas -> PNG blob.
+ *
+ * **Synchronous encode on purpose (TD-54).** Measured in the headless e2e
+ * stand (SwiftShader, same host as the stands): `canvas.toBlob()` costs a
+ * *fixed* ~1 s per call for ANY size (even 16x16) and spikes to ~7 s when the
+ * encoder task is delayed — the async blob task, not the encoding, is the
+ * bottleneck there. `toDataURL('image/png')` on the same 1024x1024 canvas
+ * takes ~9 ms, and a worker-hosted OffscreenCanvas ~29 ms. Encoding
+ * synchronously on the click is therefore both the cheapest and the most
+ * predictable option: no background task to be starved, no worker to keep
+ * alive. Real browsers pay 20-100 ms of main-thread time on an explicit
+ * "Сохранить" click for that.
+ *
+ * The PNG is wrapped into a Blob by hand (base64 -> bytes); a canvas that
+ * cannot be exported (`data:,`) throws instead of uploading an empty file.
  */
 function toPng(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('PNG export failed'))),
-      'image/png',
-    );
-  });
+  let dataUrl: string;
+  try {
+    dataUrl = canvas.toDataURL('image/png');
+  } catch (error) {
+    // A tainted canvas (cross-origin pixels) lands here.
+    return Promise.reject(error instanceof Error ? error : new Error('PNG export failed'));
+  }
+
+  const marker = 'base64,';
+  const at = dataUrl.indexOf(marker);
+  if (!dataUrl.startsWith('data:image/png') || at < 0) {
+    return Promise.reject(new Error('PNG export failed'));
+  }
+
+  try {
+    const binary = atob(dataUrl.slice(at + marker.length));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return Promise.resolve(new Blob([bytes], { type: 'image/png' }));
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error('PNG export failed'));
+  }
 }
 
 /** Colour presets of the brush panel (design-system accents + neutrals). */

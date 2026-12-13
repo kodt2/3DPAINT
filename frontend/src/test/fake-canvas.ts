@@ -201,6 +201,7 @@ export function installFakeCanvas(): void {
   const prototype = HTMLCanvasElement.prototype as unknown as {
     getContext: (type: string) => unknown;
     toBlob: (callback: (blob: Blob | null) => void, type?: string) => void;
+    toDataURL: (type?: string, quality?: number) => string;
     __fakeCanvas?: boolean;
   };
 
@@ -218,6 +219,16 @@ export function installFakeCanvas(): void {
     type = 'image/png',
   ) {
     callback(new Blob([encodePng(bitmapOf(this)) as unknown as BlobPart], { type }));
+  };
+  // The paint surface exports with `toDataURL` (synchronous, TD-54): the fake
+  // canvas has to provide it as well, from the same real PNG encoder.
+  prototype.toDataURL = function toDataURL(this: HTMLCanvasElement, type = 'image/png') {
+    const png = encodePng(bitmapOf(this));
+    let binary = '';
+    for (const byte of png) {
+      binary += String.fromCharCode(byte);
+    }
+    return `data:${type};base64,${btoa(binary)}`;
   };
 }
 

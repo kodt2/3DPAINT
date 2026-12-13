@@ -182,12 +182,17 @@ export function PaintPanel({
           type="button"
           className="paint-save-button"
           onClick={() => void session.save()}
-          disabled={session.isSaving || !session.dirty}
+          disabled={session.saveButtonState !== 'ready'}
           aria-busy={session.isSaving || undefined}
         >
           {session.isSaving ? 'Сохраняем…' : 'Сохранить'}
         </button>
-        {session.dirty && !session.isSaving && (
+        {session.versionPending && (
+          <span className="paint-dirty" role="status">
+            Проверяем текущую версию…
+          </span>
+        )}
+        {session.dirty && !session.isSaving && !session.versionPending && (
           <span className="paint-dirty" role="status">
             Есть несохранённые изменения
           </span>

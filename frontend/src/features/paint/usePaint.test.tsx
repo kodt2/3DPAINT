@@ -70,6 +70,11 @@ describe('paint session export (TD-53)', () => {
     });
 
     act(() => result.current.start());
+    // The version probe is a request: let it settle before saving (the button
+    // stays disabled while it is in flight — that is the next test).
+    await act(async () => {
+      await Promise.resolve();
+    });
     const surface = result.current.surface.current;
     expect(surface).not.toBeNull();
 
@@ -112,6 +117,9 @@ describe('paint session export (TD-53)', () => {
     });
 
     act(() => result.current.start());
+    await act(async () => {
+      await Promise.resolve();
+    });
     act(() => result.current.setBrush({ ...RED }));
     act(() => {
       result.current.beginStroke();
@@ -182,6 +190,56 @@ describe('paint session export (TD-53)', () => {
     });
 
     expect(saveTexture.mock.calls.map((call) => (call[0] as { baseVersion?: number }).baseVersion)).toEqual([3, 4]);
+  });
+
+  it('blocks saving until the current version is known (no 409 race)', async () => {
+    // The probe is still in flight: «Сохранить» must be refused instead of
+    // sending baseVersion 0 at a model that already has version 3 (the server
+    // would answer 409 texture_version_conflict).
+    let resolveProbe: (value: { version: number }[]) => void = () => undefined;
+    listTextureVersions.mockImplementation(
+      () => new Promise<{ version: number }[]>((resolve) => {
+        resolveProbe = resolve;
+      }),
+    );
+
+    const props: PaintSessionOptions = {
+      modelId: 'model-probe',
+      object: paintableMesh(),
+      canPaint: true,
+      onSaved: vi.fn(),
+    };
+    const { result } = renderHook((p: PaintSessionOptions) => usePaintSession(p), {
+      initialProps: props,
+    });
+
+    act(() => result.current.start());
+    expect(result.current.versionPending).toBe(true);
+    expect(result.current.saveButtonState).toBe('version-pending');
+
+    act(() => {
+      result.current.beginStroke();
+      result.current.strokeTo({ x: 100, y: 100 }, { x: 300, y: 100 });
+      result.current.endStroke();
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(saveTexture).not.toHaveBeenCalled();
+
+    // The probe answers: the button is usable and names version 3.
+    await act(async () => {
+      resolveProbe([{ version: 3 }]);
+      await Promise.resolve();
+    });
+    expect(result.current.versionPending).toBe(false);
+    expect(result.current.saveButtonState).toBe('ready');
+
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(saveTexture).toHaveBeenCalledTimes(1);
+    expect((saveTexture.mock.calls[0][0] as { baseVersion?: number }).baseVersion).toBe(3);
   });
 
   it('does not upload anything after the mode was closed', async () => {

@@ -89,6 +89,21 @@ test.describe('paint load run', () => {
     // (deliberately huge) test timeout if the viewer gets stuck.
     page.setDefaultTimeout(60_000);
 
+    // TD-54: stage timings of the save flow (png-encode / create / upload /
+    // complete) come from the app itself, one console line per stage.
+    const collectTimings = process.env.E2E_PAINT_TIMINGS === '1';
+    const stages: { stage: string; ms: number; iteration?: number }[] = [];
+    let iteration = 0;
+    if (collectTimings) {
+      await page.addInitScript(() => window.localStorage.setItem('paint-timings', '1'));
+      page.on('console', (message) => {
+        const match = /^\[paint-timing\] (\S+) (\d+)/.exec(message.text());
+        if (match) {
+          stages.push({ stage: match[1], ms: Number(match[2]), iteration: iteration || undefined });
+        }
+      });
+    }
+
     const login = uniqueLogin('paint-load');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
@@ -118,6 +133,7 @@ test.describe('paint load run', () => {
 
     for (let i = 1; i <= SAVES; i += 1) {
       const colour = colours[(i - 1) % colours.length];
+      iteration = i;
       console.log(`save ${i}/${SAVES}: colour ${colour}`);
       await panel
         .getByRole('button', { name: `Цвет ${colour}` })
@@ -162,6 +178,15 @@ test.describe('paint load run', () => {
     const report = {
       size: SIZE,
       saves: SAVES,
+      stages: collectTimings
+        ? Object.fromEntries(
+            [...new Set(stages.map((s) => s.stage))].map((stage) => {
+              const values = stages.filter((s) => s.stage === stage).map((s) => s.ms);
+              return [stage, stats(values)];
+            }),
+          )
+        : undefined,
+      stagesRaw: collectTimings ? stages : undefined,
       pngBytes: stats(samples.map((s) => s.pngBytes)),
       saveMs: stats(samples.map((s) => s.saveMs)),
       rebuildMs: stats(samples.map((s) => s.rebuildMs)),
