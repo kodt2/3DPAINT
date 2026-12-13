@@ -118,13 +118,7 @@ export function createPaintSurface(
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  // `willReadFrequently` (TD-54): the brush canvas is read back on every save
-  // (`toBlob`) and written with `putImageData` on every stroke, while three.js
-  // simultaneously uploads it as a GPU texture. Without the hint Chromium keeps
-  // the canvas GPU-backed and each readback synchronises with the raster/GPU
-  // pipeline (measured: ~1 s median, ~7 s spikes to encode 1024x1024 in the
-  // headless/SwiftShader e2e stand). The hint pins the bitmap in CPU memory.
-  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const context = canvas.getContext('2d');
   if (!context) {
     return null;
   }
