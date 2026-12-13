@@ -8,11 +8,37 @@
  * No binary fixtures are committed: every test builds the file on the fly.
  */
 
+import { encodeSolidPng } from './png';
+
+/**
+ * A 2x2 white PNG (8-bit RGB): the smallest valid baseColor image for the paint
+ * tests. Generated here on purpose — no binary assets in the repository.
+ */
+export const WHITE_PNG_2X2 = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xfd, 0xd4, 0x9a,
+  0x73, 0x00, 0x00, 0x00, 0x09, 0x70, 0x48, 0x59, 0x73, 0x00, 0x00, 0x03, 0xe8, 0x00, 0x00, 0x03,
+  0xe8, 0x01, 0xb5, 0x7b, 0x52, 0x6b, 0x00, 0x00, 0x00, 0x0e, 0x49, 0x44, 0x41, 0x54, 0x08, 0x99,
+  0x63, 0xf8, 0x0f, 0x06, 0x0c, 0x10, 0x0a, 0x00, 0x53, 0xba, 0x0b, 0xf5, 0x6f, 0xec, 0x20, 0x31,
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
 export interface CubeGlbOptions {
   /** Add a TEXCOORD_0 attribute (default true). */
   withUv?: boolean;
   /** Add a red PBR material to the primitive (default false). */
   withMaterial?: boolean;
+  /**
+   * Embed a 2x2 white PNG as the material's baseColor (paint slice 1 needs a
+   * real image; the e2e suite paints over it and checks the rebuilt preview).
+   */
+  embeddedTexture?: boolean;
+  /**
+   * Resolution of the embedded baseColor image (default 2). The paint surface
+   * follows the model's own texture when it is at least 512 px, so the load
+   * measurements build 1024/2048 cubes with this option.
+   */
+  textureSize?: number;
   /**
    * Point the material's base color texture at an external URI. The viewer
    * must never fetch such a URI; the test asserts the parse fails and no
@@ -127,8 +153,16 @@ export const CUBE_VERTEX_COUNT = 24;
 export const CUBE_TRIANGLE_COUNT = 12;
 
 export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
-  const { withUv = true, withMaterial = false, externalImageUri } = options;
-  const hasTexture = externalImageUri !== undefined;
+  const {
+    withUv = true,
+    withMaterial = false,
+    externalImageUri,
+    embeddedTexture = false,
+    textureSize = 2,
+  } = options;
+  const hasTexture = externalImageUri !== undefined || embeddedTexture;
+  const baseColorPng =
+    embeddedTexture && textureSize > 2 ? encodeSolidPng(textureSize, textureSize) : WHITE_PNG_2X2;
 
   const positionBytes = CUBE_POSITIONS.byteLength;
   const normalBytes = CUBE_NORMALS.byteLength;
@@ -137,7 +171,11 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
 
   const uvOffset = positionBytes + normalBytes;
   const indexOffset = uvOffset + uvBytes;
-  const binLength = indexOffset + indexBytes;
+  // Paint slice 1 needs a real baseColor image in the file (the brush paints the
+  // material's own texture): a 2x2 white PNG appended to the BIN chunk.
+  const textureOffset = indexOffset + indexBytes;
+  const textureBytes = embeddedTexture ? baseColorPng.byteLength : 0;
+  const binLength = textureOffset + textureBytes;
 
   const attributes: Record<string, number> = { POSITION: 0, NORMAL: 1 };
   const bufferViews: Record<string, unknown>[] = [
@@ -165,9 +203,16 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
     });
     accessors.push({ bufferView: 2, componentType: 5126, count: CUBE_VERTEX_COUNT, type: 'VEC2' });
   }
+  // Remember the index bufferView: the texture bufferView appended below must
+  // not shift it (the index accessor used to rely on "the last one").
+  const indexBufferView = bufferViews.length;
   bufferViews.push({ buffer: 0, byteOffset: indexOffset, byteLength: indexBytes, target: 34963 });
+  if (embeddedTexture) {
+    bufferViews.push({ buffer: 0, byteOffset: textureOffset, byteLength: textureBytes });
+  }
+  const indexAccessor = accessors.length;
   accessors.push({
-    bufferView: bufferViews.length - 1,
+    bufferView: indexBufferView,
     componentType: 5123,
     count: CUBE_INDICES.length,
     type: 'SCALAR',
@@ -183,7 +228,7 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
         primitives: [
           {
             attributes,
-            indices: accessors.length - 1,
+            indices: indexAccessor,
             ...(withMaterial || hasTexture ? { material: 0 } : {}),
           },
         ],
@@ -195,25 +240,36 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
   };
   if (withMaterial || hasTexture) {
     const pbr: Record<string, unknown> = {
-      baseColorFactor: [1, 0, 0, 1],
+      // A textured cube multiplies the texture by the factor: white keeps the
+      // embedded image visible (the paint e2e compares "before" vs "after").
+      baseColorFactor: embeddedTexture ? [1, 1, 1, 1] : [1, 0, 0, 1],
       metallicFactor: 0,
       roughnessFactor: 0.8,
     };
     if (hasTexture) {
       pbr.baseColorTexture = { index: 0 };
-      json.images = [{ uri: externalImageUri }];
+      if (embeddedTexture) {
+        json.images = [{ mimeType: 'image/png', bufferView: bufferViews.length - 1 }];
+      } else {
+        json.images = [{ uri: externalImageUri }];
+      }
       json.textures = [{ source: 0 }];
     }
     json.materials = [{ name: 'test-red', pbrMetallicRoughness: pbr }];
   }
 
   const bin = new Uint8Array(binLength);
-  bin.set(CUBE_POSITIONS, 0);
-  bin.set(CUBE_NORMALS, positionBytes);
+  // `set` with a typed array of another element type writes VALUES (each
+  // float becomes 0 in a Uint8Array), so every write uses a byte view.
+  bin.set(new Uint8Array(CUBE_POSITIONS.buffer, 0, CUBE_POSITIONS.byteLength), 0);
+  bin.set(new Uint8Array(CUBE_NORMALS.buffer, 0, CUBE_NORMALS.byteLength), positionBytes);
   if (withUv) {
-    bin.set(CUBE_UVS, uvOffset);
+    bin.set(new Uint8Array(CUBE_UVS.buffer, 0, CUBE_UVS.byteLength), uvOffset);
   }
-  bin.set(CUBE_INDICES, indexOffset);
+  bin.set(new Uint8Array(CUBE_INDICES.buffer, 0, CUBE_INDICES.byteLength), indexOffset);
+  if (embeddedTexture) {
+    bin.set(baseColorPng.subarray(0, textureBytes), textureOffset);
+  }
 
   return assembleGlb(json, bin);
 }

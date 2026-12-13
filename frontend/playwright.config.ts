@@ -74,9 +74,14 @@ export default defineConfig({
   timeout: 120_000,
   // Step 6.2: every upload is now validated + rendered by the real worker
   // (one task at a time, CPU-bound SwiftShader), so the suite runs with a
-  // bounded parallelism. The host has 16 cores: 3 Playwright Chromium
-  // instances alongside the stand's 8-CPU processing container.
-  workers: 3,
+  // bounded parallelism.
+  //
+  // TD-52: 3 Chromium instances next to the stand's SwiftShader renderer were
+  // enough to push a *different* random set of tests into their timeouts on a
+  // loaded host. The default is 2 now (E2E_WORKERS overrides it, e.g. on a
+  // dedicated CI box), and `make verify-full` additionally stops the dev stack
+  // for the duration of the run.
+  workers: Number(process.env.E2E_WORKERS ?? 2),
   expect: { timeout: expectTimeoutMs },
   retries: 0,
   reporter: 'list',
@@ -133,6 +138,7 @@ export default defineConfig({
         '**/auth-scene.spec.ts',
         '**/design-screenshots-3c7b4.spec.ts',
         '**/design-screenshots-3c7b4b.spec.ts',
+        '**/design-screenshots-paint.spec.ts',
       ],
     },
   ],

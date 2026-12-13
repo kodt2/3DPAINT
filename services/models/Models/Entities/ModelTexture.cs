@@ -1,0 +1,60 @@
+namespace ThreePaint.Models.Entities;
+
+/// <summary>Status of one saved texture version (ADR 0010 §10).</summary>
+public enum TextureStatus
+{
+    /// <summary>Row created, presigned PUT issued, the object is not confirmed yet.</summary>
+    Pending,
+
+    /// <summary>Confirmed upload (or a restore) that is the current paint of the model.</summary>
+    Applied,
+
+    /// <summary>A newer version replaced it; kept for history/rollback.</summary>
+    Superseded,
+
+    /// <summary>The rebuild failed; the row is kept so the user sees the reason.</summary>
+    Failed,
+}
+
+/// <summary>
+/// One version of a painted texture (step 6.5a, ADR 0010).
+///
+/// The original texture of the uploaded GLB is NEVER touched: every save is a
+/// new row with its own object under
+/// <c>{ownerId}/{modelId}/textures/v{Version}/baseColor.png</c>. The current
+/// paint of a model is the single row with <see cref="TextureStatus.Applied"/>.
+///
+/// Versions are immutable: "rollback" (ADR 0010 §10) creates a NEW version that
+/// restores an older object and records <see cref="restored_from_version"/>.
+/// </summary>
+public class ModelTexture
+{
+    public Guid id { get; set; }
+    public Guid model_id { get; set; }
+
+    /// <summary>Monotonic per (model, kind); unique.</summary>
+    public int version { get; set; }
+
+    /// <summary>Layer kind; only <c>baseColor</c> exists in slice 1.</summary>
+    public string kind { get; set; } = "baseColor";
+
+    public TextureStatus status { get; set; } = TextureStatus.Pending;
+
+    /// <summary>S3 key of the saved PNG (immutable once written).</summary>
+    public string object_key { get; set; } = string.Empty;
+
+    /// <summary>Declared size at creation, verified against S3 at complete.</summary>
+    public long size_bytes { get; set; }
+
+    public int width { get; set; }
+    public int height { get; set; }
+
+    /// <summary>Veraion this row restores (rollback), null for a normal paint.</summary>
+    public int? restored_from_version { get; set; }
+
+    /// <summary>True for versions the owner pinned (never pruned).</summary>
+    public bool pinned { get; set; }
+
+    public DateTime created_at { get; set; } = DateTime.UtcNow;
+    public DateTime updated_at { get; set; } = DateTime.UtcNow;
+}

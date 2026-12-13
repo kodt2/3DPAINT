@@ -248,6 +248,14 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
     await registerViaUi(page, uniqueLogin('e2e_up_expired'));
     await expect(page).toHaveURL(/\/spa\/library/);
 
+    // Wait until the library has actually rendered its first list result
+    // before dropping the cookies. Clearing them while GET /api/models is
+    // still in flight makes that request 401 -> refresh (no cookie) -> an
+    // *earlier* redirect, and the drawer trigger never appears: the test only
+    // looked like a timeout under load (TD-52). With the list settled, the
+    // only request left to fail is the create request this test is about.
+    await expect(page.getByText(LIBRARY_EMPTY)).toBeVisible();
+
     await page.context().clearCookies();
     await pickFile(page, 'after-expiry.glb', Buffer.from(buildCubeGlb()));
 

@@ -1,0 +1,247 @@
+/* eslint-disable react-hooks/set-state-in-effect -- the version list is fetched
+ * imperatively after a save; the panel mirrors an external resource. */
+import { useEffect, useMemo, useState } from 'react';
+import type { PaintSession } from './usePaint';
+import { BRUSH_PRESETS } from './surface';
+import { listTextureVersions, type TextureVersion } from './paint-api';
+import './paint.css';
+
+/**
+ * The brush panel of the viewer (step 6.5a, ADR 0010 §8).
+ *
+ * Compact glass panel over the canvas: colour (native colour input + presets),
+ * size, hardness, opacity, eraser, undo/redo, «Сохранить», the version history
+ * and the unsaved-changes indicator. Everything is keyboard reachable and
+ * labelled; sliders show their value as text (never colour alone).
+ */
+export function PaintPanel({
+  session,
+  modelId,
+  onClose,
+}: {
+  session: PaintSession;
+  modelId: string;
+  onClose: () => void;
+}) {
+  const [versions, setVersions] = useState<TextureVersion[]>([]);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+
+  const refresh = useMemo(
+    () => async () => {
+      setLoadingVersions(true);
+      try {
+        setVersions(await listTextureVersions(modelId));
+        setVersionsError(null);
+      } catch {
+        setVersionsError('Не удалось загрузить историю версий.');
+      } finally {
+        setLoadingVersions(false);
+      }
+    },
+    [modelId],
+  );
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh, session.status]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!session.enabled) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod) return;
+
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        session.undo();
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault();
+        session.redo();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [session]);
+
+  const sizeLabel = `${Math.round(session.brush.radius * 2)} px`;
+  const hardnessLabel = `${Math.round(session.brush.hardness * 100)} %`;
+  const opacityLabel = `${Math.round(session.brush.opacity * 100)} %`;
+
+  return (
+    <section className="paint-panel" aria-label="Панель рисования">
+      <header className="paint-panel-header">
+        <h2>Рисование</h2>
+        <button
+          type="button"
+          className="paint-close"
+          onClick={onClose}
+          aria-label="Закрыть режим рисования"
+        >
+          ✕
+        </button>
+      </header>
+
+      <div className="paint-row">
+        <label className="paint-field paint-field-color">
+          <span>Цвет</span>
+          <input
+            type="color"
+            value={session.brush.color}
+            onChange={(event) => session.setBrush({ ...session.brush, color: event.target.value })}
+            aria-label="Цвет кисти"
+          />
+        </label>
+        <div className="paint-presets" role="group" aria-label="Пресеты цвета">
+          {BRUSH_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className="paint-preset"
+              style={{ background: preset }}
+              aria-label={`Цвет ${preset}`}
+              aria-pressed={session.brush.color.toLowerCase() === preset}
+              onClick={() => session.setBrush({ ...session.brush, color: preset })}
+            />
+          ))}
+        </div>
+      </div>
+
+      <label className="paint-field">
+        <span>
+          Размер <output>{sizeLabel}</output>
+        </span>
+        <input
+          type="range"
+          min={1}
+          max={64}
+          step={1}
+          value={Math.round(session.brush.radius)}
+          onChange={(event) =>
+            session.setBrush({ ...session.brush, radius: Number(event.target.value) })
+          }
+          aria-valuetext={sizeLabel}
+        />
+      </label>
+
+      <label className="paint-field">
+        <span>
+          Жёсткость <output>{hardnessLabel}</output>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={Math.round(session.brush.hardness * 100)}
+          onChange={(event) =>
+            session.setBrush({ ...session.brush, hardness: Number(event.target.value) / 100 })
+          }
+          aria-valuetext={hardnessLabel}
+        />
+      </label>
+
+      <label className="paint-field">
+        <span>
+          Прозрачность <output>{opacityLabel}</output>
+        </span>
+        <input
+          type="range"
+          min={5}
+          max={100}
+          step={1}
+          value={Math.round(session.brush.opacity * 100)}
+          onChange={(event) =>
+            session.setBrush({ ...session.brush, opacity: Number(event.target.value) / 100 })
+          }
+          aria-valuetext={opacityLabel}
+        />
+      </label>
+
+      <div className="paint-row paint-row-tools">
+        <button
+          type="button"
+          className={'paint-tool' + (session.erase ? ' paint-tool-active' : '')}
+          aria-pressed={session.erase}
+          onClick={() => session.setErase(!session.erase)}
+        >
+          Ластик
+        </button>
+        <button type="button" className="paint-tool" onClick={session.undo} disabled={!session.canUndo}>
+          Отменить
+        </button>
+        <button type="button" className="paint-tool" onClick={session.redo} disabled={!session.canRedo}>
+          Повторить
+        </button>
+      </div>
+
+      <div className="paint-save">
+        <button
+          type="button"
+          className="paint-save-button"
+          onClick={() => void session.save()}
+          disabled={session.isSaving || !session.dirty}
+          aria-busy={session.isSaving || undefined}
+        >
+          {session.isSaving ? 'Сохраняем…' : 'Сохранить'}
+        </button>
+        {session.dirty && !session.isSaving && (
+          <span className="paint-dirty" role="status">
+            Есть несохранённые изменения
+          </span>
+        )}
+        {session.status === 'saved' && !session.dirty && (
+          <span className="paint-saved" role="status">
+            Сохранено, модель пересобирается…
+          </span>
+        )}
+      </div>
+
+      {session.error && (
+        <p className="paint-error" role="alert">
+          {session.error}
+        </p>
+      )}
+
+      <div className="paint-versions">
+        <h3>Версии</h3>
+        {versionsError && <p className="paint-error">{versionsError}</p>}
+        {!versionsError && versions.length === 0 && !loadingVersions && (
+          <p className="paint-muted">Пока нет сохранённых версий.</p>
+        )}
+        {versions.length > 0 && (
+          <ol className="paint-version-list">
+            {versions.map((version) => (
+              <li key={version.id ?? version.version}>
+                <span className="paint-version-number">v{version.version}</span>
+                <span className="paint-version-status">{statusLabel(version.status)}</span>
+                {version.downloadUrl && (
+                  <a href={version.downloadUrl} download={`baseColor-v${version.version}.png`}>
+                    Скачать
+                  </a>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function statusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case 'Applied':
+      return 'текущая';
+    case 'Superseded':
+      return 'архив';
+    case 'Pending':
+      return 'не загружена';
+    case 'Failed':
+      return 'ошибка';
+    default:
+      return '';
+  }
+}

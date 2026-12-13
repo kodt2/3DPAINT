@@ -1,4 +1,4 @@
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Grid, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { useEffect, useRef, type MutableRefObject } from 'react';
@@ -30,6 +30,15 @@ interface ModelSceneProps {
   controlsRef: MutableRefObject<OrbitControlsImpl | null>;
   wrapperRef: MutableRefObject<HTMLDivElement | null>;
   onContextLost: () => void;
+  /** Paint mode (step 6.5a): handlers attached to the model, camera damped. */
+  paint?: {
+    active: boolean;
+    handlers: {
+      onPointerDown: (event: ThreeEvent<PointerEvent>) => void;
+      onPointerMove: (event: ThreeEvent<PointerEvent>) => void;
+      onPointerUp: () => void;
+    };
+  };
 }
 
 export function ModelScene({
@@ -38,6 +47,7 @@ export function ModelScene({
   controlsRef,
   wrapperRef,
   onContextLost,
+  paint,
 }: ModelSceneProps) {
   return (
     <Canvas
@@ -70,8 +80,29 @@ export function ModelScene({
       <CameraFit object={object} controlsRef={controlsRef} />
       <SceneProbe wrapperRef={wrapperRef} />
       <DisposeOnUnmount object={object} />
-      <primitive object={object} />
-      <OrbitControls ref={controlsRef} makeDefault enableDamping dampingFactor={0.08} />
+      {paint?.active ? (
+        <primitive
+          object={object}
+          onPointerDown={paint.handlers.onPointerDown}
+          onPointerMove={paint.handlers.onPointerMove}
+          onPointerUp={paint.handlers.onPointerUp}
+        />
+      ) : (
+        <primitive object={object} />
+      )}
+      <OrbitControls
+        ref={controlsRef}
+        makeDefault
+        enableDamping
+        dampingFactor={0.08}
+        // Painting owns the left button; the camera keeps right/middle/Alt.
+        enabled
+        mouseButtons={
+          paint?.active
+            ? { LEFT: undefined, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+            : undefined
+        }
+      />
     </Canvas>
   );
 }

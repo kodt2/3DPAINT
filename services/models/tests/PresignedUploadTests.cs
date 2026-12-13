@@ -357,11 +357,17 @@ public sealed class PresignedUploadTests : IAsyncLifetime
         // The per-call drains can finish before the last of the concurrent
         // publishers enqueued the model; let the "worker" run until it settles
         // (the invariant below is unchanged: exactly one Ready row).
+        //
+        // The deadline is a *readiness budget*, not an assertion: under a loaded
+        // host (a dev stack, two test stands and a Playwright run at the same
+        // time) the in-process drain can be scheduled seconds later. Waiting for
+        // the state instead of sleeping a fixed amount is the deterministic
+        // version, and a lost event still fails the assertion.
         using (var scope = _factory.Services.CreateScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var settled = await _factory.Services.GetRequiredService<TestProcessor>()
-                .DrainUntilAsync(context, Guid.Parse(id), ModelStatus.Ready, TimeSpan.FromSeconds(5));
+                .DrainUntilAsync(context, Guid.Parse(id), ModelStatus.Ready, TimeSpan.FromSeconds(30));
             Assert.Equal(ModelStatus.Ready, settled);
         }
 

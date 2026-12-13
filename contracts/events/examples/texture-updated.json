@@ -1,0 +1,15 @@
+{
+  "eventId": "c1f2b0a5-2e33-4d51-9a3f-7b1c2e9d4f60",
+  "correlationId": "c1f2b0a5-2e33-4d51-9a3f-7b1c2e9d4f60",
+  "occurredAt": "2026-12-12T11:20:41.114Z",
+  "schemaVersion": 1,
+  "modelId": "180bb60b-2bf8-428b-a42e-290be0fea6e8",
+  "ownerId": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57",
+  "textureKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/textures/v2/baseColor.png",
+  "version": 2,
+  "kind": "baseColor",
+  "width": 1024,
+  "height": 1024,
+  "sizeBytes": 348216,
+  "sourceGlbKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/original/helmet.stl"
+}

@@ -120,7 +120,13 @@ public sealed class ContractSchemaConformanceTests
         var events = document.RootElement.GetProperty("events");
 
         // Every published event of the contract is listed exactly once.
-        var published = new[] { typeof(ModelUploaded), typeof(ModelProcessed), typeof(ModelProcessingFailed) };
+        var published = new[]
+        {
+            typeof(ModelUploaded),
+            typeof(ModelProcessed),
+            typeof(ModelProcessingFailed),
+            typeof(TextureUpdated),
+        };
         var listed = events.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray();
         Assert.Equal(published.Select(t => t.Name).OrderBy(n => n).ToArray(), listed);
 

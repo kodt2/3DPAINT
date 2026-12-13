@@ -5,7 +5,8 @@
 # volumes — the same definition `make e2e` uses), so it neither touches the dev
 # stack nor needs a clean clone. Steps mirror the Phase 6 goals:
 #   register -> upload (plain / Draco / Meshopt) -> wait Ready -> preview is a
-#   real image -> viewer draws it (Playwright) -> broken file fails without
+#   real image -> viewer draws it (Playwright) -> draw + save a paint version ->
+#   the rebuilt preview contains the paint -> broken file fails without
 #   «Повторить» -> delete -> no orphaned objects -> stop Processing -> the model
 #   waits -> start it again -> Ready.
 set -uo pipefail
@@ -74,6 +75,13 @@ if [ "$ready" -eq 0 ]; then
       --grep-invert "deleting a model while it is processing|a rejected GLB lands in Failed" \
     ) >/tmp/acceptance-e2e.log 2>&1
   check "upload/processing/preview/viewer/Draco/Meshopt (E2E, happy paths)" $?
+
+  # Paint slice 1 (step 6.5a, TD-53 regression): draw on the model, save the
+  # PNG, let Processing rebuild the GLB and assert the painted colour is in the
+  # rebuilt preview (plus the version list and the no-UV/conflict guards).
+  (cd frontend && env "${e2e_env[@]}" npx playwright test e2e/paint.spec.ts \
+    ) >/tmp/acceptance-paint.log 2>&1
+  check "drawing and saving: PNG -> rebuilt GLB -> painted preview, versions" $?
 
   # Orphans AFTER the happy paths deleted their models: every remaining object
   # must be referenced by a row, and every row that must have an object must

@@ -29,6 +29,9 @@ export const NON_RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([
   'limit_exceeded',
   'unsupported_extension',
   'unsupported_compression',
+  // Paint slice 1 (ADR 0010 §9): the same file/texture cannot succeed by retry.
+  'texture_invalid',
+  'texture_target_missing',
 ]);
 
 export function canRetryFailedModel(failureCode: string | null | undefined): boolean {

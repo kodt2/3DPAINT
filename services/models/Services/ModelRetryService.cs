@@ -61,6 +61,10 @@ public class ModelRetryService : IModelRetryService
         "limit_exceeded",
         "unsupported_extension",
         "unsupported_compression",
+        // Paint slice 1 (ADR 0010 §9): these cannot succeed by retrying the
+        // same file — the texture or the model has to change.
+        "texture_invalid",
+        "texture_target_missing",
     };
 
     private readonly AppDbContext _context;

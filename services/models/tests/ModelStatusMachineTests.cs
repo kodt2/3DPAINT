@@ -31,6 +31,9 @@ public sealed class ModelStatusMachineTests
         // failed), so the model is Failed instead of being stuck in Uploaded
         // forever — a state no endpoint could move out of.
         (ModelStatus.Uploaded, ModelStatus.Failed),
+        // Step 6.5a (ADR 0010 §10): saving a painted texture version moves a
+        // finished model back to Processing while its GLB is rebuilt.
+        (ModelStatus.Ready, ModelStatus.Processing),
     ];
 
     public static TheoryData<ModelStatus, ModelStatus> AllowedPairsData()
@@ -70,9 +73,9 @@ public sealed class ModelStatusMachineTests
     public void AllowedTransitionsMatchTheArchitectureDiagram(ModelStatus from, ModelStatus to)
     {
         // The machine must expose exactly the transitions of ARCHITECTURE.md
-        // §5 plus the 6.1 retry of a stuck Processing (ADR 0023) — no more
-        // (an eighth entry is a feature) and no less.
-        Assert.Equal(8, ModelStatusMachine.AllowedTransitions.Count);
+        // §5, the 6.1 retry of a stuck Processing (ADR 0023) and the 6.5a paint
+        // rebuild (ADR 0010) — no more and no less.
+        Assert.Equal(9, ModelStatusMachine.AllowedTransitions.Count);
         Assert.Contains((from, to), ModelStatusMachine.AllowedTransitions);
     }
 
@@ -92,13 +95,15 @@ public sealed class ModelStatusMachineTests
     }
 
     [Fact]
-    public void Ready_IsTerminal()
+    public void Ready_LeadsOnlyToThePaintRebuild()
     {
+        // Ready stays terminal for the upload pipeline; the single exception is
+        // the paint rebuild (ADR 0010 §10) — nothing else may leave Ready.
         foreach (var to in All)
         {
-            Assert.False(
-                ModelStatusMachine.IsAllowed(ModelStatus.Ready, to),
-                $"Ready -> {to} must not be allowed");
+            Assert.Equal(
+                to == ModelStatus.Processing,
+                ModelStatusMachine.IsAllowed(ModelStatus.Ready, to));
         }
     }
 
@@ -177,7 +182,7 @@ public sealed class ModelStatusMachineTests
             }
         }
 
-        Assert.Equal(17, data.Count); // 25 pairs - 8 allowed
+        Assert.Equal(16, data.Count); // 25 pairs - 9 allowed
         return data;
     }
 
