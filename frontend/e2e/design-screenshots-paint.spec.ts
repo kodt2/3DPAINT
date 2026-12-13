@@ -58,7 +58,9 @@ test.describe('design screenshots paint (slice 1)', () => {
     const model = await uploadGlbBuffer(
       page,
       'paint-shots.glb',
-      buildCubeGlb({ withUv: true, withMaterial: true, embeddedTexture: true }),
+      // Asymmetric marker texture (step 6.5c): a symmetric cube hides
+      // orientation mistakes, and orientation is what the frames document.
+      buildCubeGlb({ withUv: true, withMaterial: true, embeddedTexture: true, markerTexture: true }),
     );
     expect(await waitForTerminalStatus(page, model.id)).toBe('Ready');
 
