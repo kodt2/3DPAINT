@@ -138,6 +138,7 @@ export default defineConfig({
         '**/auth-scene.spec.ts',
         '**/design-screenshots-3c7b4.spec.ts',
         '**/design-screenshots-3c7b4b.spec.ts',
+        '**/design-screenshots-paint.spec.ts',
       ],
     },
   ],

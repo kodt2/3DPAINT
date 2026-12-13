@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Mesh, Object3D } from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import { DEFAULT_BRUSH, type BrushSettings } from './engine';
-import { TextureApiError, saveTexture } from './paint-api';
+import { TextureApiError, listTextureVersions, saveTexture } from './paint-api';
 import { createPaintSurface, type PaintSurface } from './surface';
 
 /**
@@ -51,9 +51,28 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
   const [canRedo, setCanRedo] = useState(false);
   const [dirty, setDirty] = useState(false);
   const surfaceRef = useRef<PaintSurface | null>(null);
+  // Version the session started from (ADR 0010 §10): the server refuses a
+  // stale baseVersion, so saving twice from one session needs the version the
+  // previous save produced. 0 means "the model had no paint yet".
+  const baseVersionRef = useRef(0);
   // The object the current surface belongs to: a reload of the GLB (after a
   // save) replaces the scene graph, and the session has to move onto it.
   const surfaceObjectRef = useRef<object | null>(null);
+
+  /**
+   * Reads the current texture version so the first save of the session names
+   * the right baseVersion. Best-effort: a failure leaves 0, and the server
+   * answers 409 with the current version, which the panel already explains.
+   */
+  const refreshBaseVersion = useCallback(async () => {
+    try {
+      const versions = await listTextureVersions(modelId);
+      const current = versions.reduce((max, v) => Math.max(max, v.version ?? 0), 0);
+      baseVersionRef.current = Math.max(baseVersionRef.current, current);
+    } catch {
+      // Offline/unauthorised: the save path reports the real error.
+    }
+  }, [modelId]);
 
   /**
    * Creates the surface for `target` and resets the session state.
@@ -86,10 +105,12 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
 
     setStatus('idle');
     setEnabled(true);
+    baseVersionRef.current = 0;
+    void refreshBaseVersion();
     // The old markers are cheap to re-read, but the session starts from the
     // pixels of the object the user is looking at right now.
     attachSurface(object);
-  }, [attachSurface, canPaint, object]);
+  }, [attachSurface, canPaint, object, refreshBaseVersion]);
 
   const stop = useCallback(() => {
     // Leaving the mode drops unsaved pixels on purpose (the original map is
@@ -202,7 +223,9 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
         blob,
         width: surface.width,
         height: surface.height,
+        baseVersion: baseVersionRef.current,
       });
+      baseVersionRef.current = version;
       setStatus('saved');
       setDirty(false);
       onSaved(version);

@@ -15,7 +15,7 @@
  * It is deliberately not a general canvas polyfill: no paths, no transforms, no
  * text. Keep it that way — the paint surface only needs the four operations.
  */
-import { deflateSync } from 'node:zlib';
+import { encodePng as encodePngBytes } from './png';
 
 interface Bitmap {
   width: number;
@@ -185,70 +185,9 @@ function contextFor(canvas: HTMLCanvasElement): FakeContext {
   return context;
 }
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function chunk(type: string, payload: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + payload.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, payload.length);
-  out.set(new TextEncoder().encode(type), 4);
-  out.set(payload, 8);
-  view.setUint32(8 + payload.length, crc32(out.subarray(4, 8 + payload.length)));
-  return out;
-}
-
 /** Encodes the bitmap as a real RGBA PNG (IHDR/IDAT/IEND). */
 export function encodePng(bitmap: Bitmap): Uint8Array {
-  const header = new Uint8Array(13);
-  const view = new DataView(header.buffer);
-  view.setUint32(0, bitmap.width);
-  view.setUint32(4, bitmap.height);
-  header[8] = 8; // bit depth
-  header[9] = 6; // colour type: RGBA
-  header[10] = 0; // deflate
-  header[11] = 0; // adaptive filtering
-  header[12] = 0; // no interlace
-
-  const raw = new Uint8Array((bitmap.width * 4 + 1) * bitmap.height);
-  for (let row = 0; row < bitmap.height; row += 1) {
-    const to = row * (bitmap.width * 4 + 1);
-    raw[to] = 0; // filter: none
-    raw.set(bitmap.data.subarray(row * bitmap.width * 4, (row + 1) * bitmap.width * 4), to + 1);
-  }
-
-  const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const parts = [
-    signature,
-    chunk('IHDR', header),
-    chunk('IDAT', new Uint8Array(deflateSync(raw))),
-    chunk('IEND', new Uint8Array(0)),
-  ];
-  const total = parts.reduce((sum, part) => sum + part.length, 0);
-  const png = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    png.set(part, offset);
-    offset += part.length;
-  }
-  return png;
+  return encodePngBytes(bitmap.width, bitmap.height, bitmap.data);
 }
 
 /**

@@ -8,6 +8,8 @@
  * No binary fixtures are committed: every test builds the file on the fly.
  */
 
+import { encodeSolidPng } from './png';
+
 /**
  * A 2x2 white PNG (8-bit RGB): the smallest valid baseColor image for the paint
  * tests. Generated here on purpose — no binary assets in the repository.
@@ -31,6 +33,12 @@ export interface CubeGlbOptions {
    * real image; the e2e suite paints over it and checks the rebuilt preview).
    */
   embeddedTexture?: boolean;
+  /**
+   * Resolution of the embedded baseColor image (default 2). The paint surface
+   * follows the model's own texture when it is at least 512 px, so the load
+   * measurements build 1024/2048 cubes with this option.
+   */
+  textureSize?: number;
   /**
    * Point the material's base color texture at an external URI. The viewer
    * must never fetch such a URI; the test asserts the parse fails and no
@@ -145,8 +153,16 @@ export const CUBE_VERTEX_COUNT = 24;
 export const CUBE_TRIANGLE_COUNT = 12;
 
 export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
-  const { withUv = true, withMaterial = false, externalImageUri, embeddedTexture = false } = options;
+  const {
+    withUv = true,
+    withMaterial = false,
+    externalImageUri,
+    embeddedTexture = false,
+    textureSize = 2,
+  } = options;
   const hasTexture = externalImageUri !== undefined || embeddedTexture;
+  const baseColorPng =
+    embeddedTexture && textureSize > 2 ? encodeSolidPng(textureSize, textureSize) : WHITE_PNG_2X2;
 
   const positionBytes = CUBE_POSITIONS.byteLength;
   const normalBytes = CUBE_NORMALS.byteLength;
@@ -158,7 +174,7 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
   // Paint slice 1 needs a real baseColor image in the file (the brush paints the
   // material's own texture): a 2x2 white PNG appended to the BIN chunk.
   const textureOffset = indexOffset + indexBytes;
-  const textureBytes = embeddedTexture ? WHITE_PNG_2X2.byteLength : 0;
+  const textureBytes = embeddedTexture ? baseColorPng.byteLength : 0;
   const binLength = textureOffset + textureBytes;
 
   const attributes: Record<string, number> = { POSITION: 0, NORMAL: 1 };
@@ -252,7 +268,7 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
   }
   bin.set(new Uint8Array(CUBE_INDICES.buffer, 0, CUBE_INDICES.byteLength), indexOffset);
   if (embeddedTexture) {
-    bin.set(WHITE_PNG_2X2.subarray(0, textureBytes), textureOffset);
+    bin.set(baseColorPng.subarray(0, textureBytes), textureOffset);
   }
 
   return assembleGlb(json, bin);

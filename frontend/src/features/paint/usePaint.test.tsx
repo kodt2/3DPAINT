@@ -14,9 +14,11 @@ import * as THREE from 'three';
 import sharp from 'sharp';
 
 const saveTexture = vi.fn(async (..._args: unknown[]) => 1);
+const listTextureVersions = vi.fn(async (..._args: unknown[]) => [] as { version: number }[]);
 
 vi.mock('./paint-api', () => ({
   saveTexture: (...args: unknown[]) => saveTexture(...args),
+  listTextureVersions: (...args: unknown[]) => listTextureVersions(...args),
   TextureApiError: class TextureApiError extends Error {
     failureCode?: string;
     status = 400;
@@ -53,6 +55,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   saveTexture.mockClear();
+  saveTexture.mockResolvedValue(1);
+  listTextureVersions.mockClear();
+  listTextureVersions.mockResolvedValue([]);
 });
 
 describe('paint session export (TD-53)', () => {
@@ -133,6 +138,50 @@ describe('paint session export (TD-53)', () => {
 
     const [request] = saveTexture.mock.calls[0] as [{ blob: Blob }];
     expect(await redPixels(request.blob)).toBeGreaterThan(1000);
+  });
+
+  it('chains the baseVersion so a session can save repeatedly', async () => {
+    // ADR 0010 §10: the server refuses a stale baseVersion. A session that
+    // saved once must name the version it just produced, otherwise the second
+    // "Сохранить" in the same session is a 409.
+    const props: PaintSessionOptions = {
+      modelId: 'model-chain',
+      object: paintableMesh(),
+      canPaint: true,
+      onSaved: vi.fn(),
+    };
+    const { result } = renderHook((p: PaintSessionOptions) => usePaintSession(p), {
+      initialProps: props,
+    });
+
+    listTextureVersions.mockResolvedValue([{ version: 3 }]);
+    act(() => result.current.start());
+    await act(async () => {
+      // Let the base-version probe settle.
+      await Promise.resolve();
+    });
+
+    saveTexture.mockResolvedValueOnce(4);
+    act(() => {
+      result.current.beginStroke();
+      result.current.strokeTo({ x: 100, y: 100 }, { x: 200, y: 100 });
+      result.current.endStroke();
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    saveTexture.mockResolvedValueOnce(5);
+    act(() => {
+      result.current.beginStroke();
+      result.current.strokeTo({ x: 300, y: 300 }, { x: 400, y: 300 });
+      result.current.endStroke();
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(saveTexture.mock.calls.map((call) => (call[0] as { baseVersion?: number }).baseVersion)).toEqual([3, 4]);
   });
 
   it('does not upload anything after the mode was closed', async () => {
