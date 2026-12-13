@@ -93,6 +93,26 @@ public class TexturesController : ControllerBase
         return result.IsSuccess ? Ok(result.Value) : Problem(result);
     }
 
+    /// <summary>
+    /// POST .../{version}/restore — «сделать эту версию текущей» (ADR 0010 §10):
+    /// a NEW version that reuses the saved object, then the usual rebuild.
+    /// </summary>
+    [HttpPost("{version:int}/restore")]
+    [ProducesResponseType(typeof(CompleteTextureResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Restore(Guid modelId, int version, CancellationToken ct)
+    {
+        var ownerId = OwnerId;
+        if (ownerId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _textures.RestoreAsync(modelId, ownerId, version, ct);
+        return result.IsSuccess ? Ok(result.Value) : Problem(result);
+    }
+
     /// <summary>Presigned GET for a saved version (owner only; list/download only one at a time).</summary>
     [HttpGet("{version:int}/download-url")]
     [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]

@@ -25,6 +25,74 @@ function paintableCube(): ArrayBuffer {
 }
 
 /**
+ * The same cube with an ASYMMETRIC texture (grey quadrants + a black corner):
+ * a symmetric white texture hides orientation mistakes (TD-56), this one does
+ * not, and a non-grey stroke is unambiguous in every assertion below.
+ */
+function markerCube(): ArrayBuffer {
+  return buildCubeGlb({ withUv: true, withMaterial: true, embeddedTexture: true, markerTexture: true });
+}
+
+/**
+ * Element screenshots capture everything painted over the element, and the
+ * brush panel sits on top of the canvas (its cyan slider/preset would count as
+ * "paint"). Hide the panel for the shot, then restore it.
+ */
+async function shotWithoutPanel(page: Page): Promise<Buffer> {
+  // A CSS locator, not a role locator: role locators are visibility-aware, so
+  // the restore call would hang on the element this helper just hid.
+  const panel = page.locator('.paint-panel');
+  const canvas = page.locator('.viewer-canvas-wrap canvas');
+  await canvas.waitFor({ state: 'visible', timeout: 120_000 });
+  await panel.evaluate((element) => {
+    (element as HTMLElement).style.visibility = 'hidden';
+  });
+  try {
+    return await canvas.screenshot();
+  } finally {
+    await panel.evaluate((element) => {
+      (element as HTMLElement).style.visibility = '';
+    });
+  }
+}
+
+/** Counts pixels of the cyan brush colour in a PNG screenshot. */
+async function cyanPixels(buffer: Buffer): Promise<number> {
+  const { data } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 1] > 150 && data[i + 2] > 150 && data[i] < 120) count += 1;
+  }
+  return count;
+}
+
+/** PNG inside a GLB (first image), decoded, counting cyan pixels. */
+async function cyanInGlb(glb: Buffer): Promise<{ images: number; cyan: number }> {
+  // Container: 12-byte header, then chunks [length][type][payload].
+  let offset = 12;
+  let json: { images?: { bufferView?: number }[]; bufferViews?: { byteOffset?: number; byteLength?: number }[] } = {};
+  let bin = Buffer.alloc(0);
+  while (offset + 8 <= glb.length) {
+    const length = glb.readUInt32LE(offset);
+    const type = glb.readUInt32LE(offset + 4);
+    const payload = glb.subarray(offset + 8, offset + 8 + length);
+    if (type === 0x4e4f534a) json = JSON.parse(payload.toString('utf8'));
+    if (type === 0x004e4942) bin = payload;
+    offset += 8 + length;
+  }
+
+  let cyan = 0;
+  for (const image of json.images ?? []) {
+    const view = json.bufferViews?.[image.bufferView ?? -1];
+    if (!view || view.byteOffset === undefined || view.byteLength === undefined) continue;
+    const png = bin.subarray(view.byteOffset, view.byteOffset + view.byteLength);
+    cyan += await cyanPixels(png);
+  }
+
+  return { images: (json.images ?? []).length, cyan };
+}
+
+/**
  * Colour statistics of a preview image: the averages of the model's pixels, the
  * number of strongly-red ones and the *red dominance* (r - max(g, b)).
  *
@@ -193,6 +261,86 @@ test.describe('paint slice 1', () => {
     expect(beforePreview.redness).toBeLessThan(5);
     expect(afterPreview.redPixels).toBeGreaterThan(20);
     expect(afterPreview.redness - beforePreview.redness).toBeGreaterThan(20);
+  });
+
+  test('versions: the latest view shows the paint, «Исходная» is clean, the download is the rebuilt GLB', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const login = uniqueLogin('paint-versions');
+    await registerViaUi(page, login);
+    await expect(page).toHaveURL(/\/spa\/library/);
+
+    // Asymmetric texture: the painter's stroke is the only cyan thing in the
+    // scene, on the model and in the exported texture.
+    const model = await uploadGlbBuffer(page, 'paint-marker.glb', markerCube());
+    expect(await waitForTerminalStatus(page, model.id)).toBe('Ready');
+
+    await openPaintedViewer(page, model.id);
+    await page.getByRole('button', { name: 'Рисовать' }).click();
+    const panel = page.getByRole('region', { name: 'Панель рисования' });
+    await expect(panel).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Цвет #00f0ff' }).click();
+    await panel.getByRole('slider').first().fill('64');
+    await drawStrokes(page);
+    await expect(panel.getByText('Есть несохранённые изменения')).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Сохранить' }).click();
+    await expect(panel.getByText(/Сохранено/)).toBeVisible({ timeout: 30_000 });
+
+    // The viewer must NOT reload the stale GLB: it shows «Обрабатывается…»
+    // and swaps the rebuilt model in only after Ready (TD-59).
+    //
+    // The canvas legitimately UNMOUNTS during the GLB swap, so waiting for it
+    // with the default 5 s expect timeout is a race on a loaded host: wait for
+    // it to come back instead (the pixel polls below do the real waiting).
+    const canvas = page.locator('.viewer-canvas-wrap canvas');
+    await canvas.waitFor({ state: 'visible', timeout: 120_000 });
+    await expect(page.getByText(/Обрабатывается…/)).toBeHidden({ timeout: 120_000 });
+    expect(await waitForTerminalStatus(page, model.id)).toBe('Ready');
+    await waitForDrawn(page);
+    await expect(page.getByLabel('Версия модели')).toHaveValue('latest');
+
+    const painted = await cyanPixels(await shotWithoutPanel(page));
+    expect(painted).toBeGreaterThan(200);
+
+    // «Исходная»: the untouched upload — the stroke is gone.
+    await page.getByLabel('Версия модели').selectOption('original');
+    await expect(page).toHaveURL(/v=original/);
+    await waitForDrawn(page);
+    await expect
+      .poll(async () => cyanPixels(await shotWithoutPanel(page)), { timeout: 60_000 })
+      .toBeLessThan(20);
+
+    // Back via the URL: the browser history is not flooded (replace) and the
+    // painted version comes back.
+    await page.getByLabel('Версия модели').selectOption('latest');
+    await waitForDrawn(page);
+    await expect
+      .poll(async () => cyanPixels(await shotWithoutPanel(page)), { timeout: 60_000 })
+      .toBeGreaterThan(200);
+
+    // The download is the PROCESSED GLB with the paint baked into the texture.
+    const headers = await apiHeaders(page);
+    const response = await page.request.get(`${BASE_URL}/api/models/${model.id}/download?version=latest`, {
+      headers,
+    });
+    expect(response.ok()).toBe(true);
+    expect(response.headers()['content-disposition'] ?? '').toContain('.glb');
+    const glb = Buffer.from(await response.body());
+    expect(glb.subarray(0, 4).toString('ascii')).toBe('glTF');
+    const inside = await cyanInGlb(glb);
+    expect(inside.images).toBeGreaterThan(0);
+    expect(inside.cyan).toBeGreaterThan(200);
+
+    // The original file is the upload, not the painted model.
+    const original = await page.request.get(
+      `${BASE_URL}/api/models/${model.id}/download?version=original&target=original`,
+      { headers },
+    );
+    expect(original.ok()).toBe(true);
+    expect(original.headers()['content-disposition'] ?? '').toContain('.glb');
   });
 
   test('a stale baseVersion is refused with the current version', async ({ page }) => {

@@ -1,9 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { ApiError } from '../../api/auth';
 import { getModel, type ModelDetail } from '../../api/models';
+import { getAppConfig } from '../../api/config';
+import {
+  downloadFile,
+  listVersions,
+  resolveVersionParam,
+  restoreVersion,
+  type VersionSelection,
+  type VersionsPayload,
+} from '../../api/versions';
 import { formatNumber, formatSize } from '../../lib/format';
 import { GlbLoadError, loadGlb, type GlbProgress } from './glb-loader';
 import { computeModelInfo, type ModelInfo } from './model-info';
@@ -54,6 +63,12 @@ function ViewerModel({ id }: { id: string }) {
   const [contextLost, setContextLost] = useState(false);
   const [sceneKey, setSceneKey] = useState(0);
   const [glbAttempt, setGlbAttempt] = useState(0);
+  // Versions & downloads (step 6.5c-1, TD-59).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [versions, setVersions] = useState<VersionsPayload | null>(null);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+  const [canDownloadProcessed, setCanDownloadProcessed] = useState(true);
   const presignedRetried = useRef(false);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -90,6 +105,118 @@ function ViewerModel({ id }: { id: string }) {
     };
   }, [id]);
 
+  // ---- Versions (step 6.5c-1, TD-59) -------------------------------------
+  // `?v=` is the single source of truth: "latest" (default, the processed GLB),
+  // "original" (the untouched upload) or a texture version number. The selector
+  // rewrites it with `replace`, so it never floods the browser history.
+  const selection = resolveVersionParam(searchParams.get('v'));
+  const refreshVersions = useCallback(() => {
+    listVersions(id)
+      .then(setVersions)
+      .catch(() => setVersions(null));
+  }, [id]);
+
+  useEffect(() => {
+    refreshVersions();
+  }, [refreshVersions]);
+
+  useEffect(() => {
+    getAppConfig()
+      .then((config) => setCanDownloadProcessed(config.canDownloadProcessed ?? true))
+      .catch(() => setCanDownloadProcessed(true));
+  }, []);
+
+  const versionEntry =
+    typeof selection === 'number'
+      ? versions?.versions?.find((entry) => entry.version === selection)
+      : undefined;
+  const currentVersion = versions?.versions?.find((entry) => entry.isCurrent);
+  // "latest" is the model's current processed object; it only exists once the
+  // rebuild finished, so a Processing model resolves to null and the viewer
+  // shows the progress state instead of an outdated GLB (that was the
+  // "вьюер показывает чистую модель" bug).
+  const activeGlbUrl =
+    selection === 'original'
+      ? versions?.original?.downloadUrl ?? null
+      : selection === 'latest'
+        ? model?.status === 'Ready'
+          ? // The PROCESSED GLB (paint baked in), not the original upload — the
+            // reason the viewer looked untouched after a save (TD-59).
+            model.modelUrl ?? null
+          : null
+        : versionEntry?.modelUrl ?? null;
+
+  /**
+   * After a save the rebuild is asynchronous. Poll the DTO and only then swap
+   * the GLB in: reloading earlier fetches the OLD processed object, which is
+   * exactly what made the viewer look untouched.
+   */
+  useEffect(() => {
+    if (!rebuilding) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const detail = await getModel(id);
+        if (cancelled) return;
+        setModel(detail);
+        if (detail.status !== 'Processing' && detail.status !== 'Uploaded') {
+          setRebuilding(false);
+          refreshVersions();
+          setGlbAttempt((attempt) => attempt + 1);
+        }
+      } catch {
+        // Keep polling: a blip must not leave the viewer stuck.
+      }
+    };
+
+    const timer = window.setInterval(() => void poll(), 1500);
+    void poll();
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [rebuilding, id, refreshVersions]);
+
+  const runDownload = useCallback(
+    async (version: VersionSelection, target: 'glb' | 'original' | 'png') => {
+      setDownloadError('');
+      try {
+        await downloadFile(id, { version, target });
+      } catch {
+        setDownloadError('Не удалось скачать файл. Попробуйте ещё раз.');
+      }
+    },
+    [id],
+  );
+
+  const selectVersion = useCallback(
+    (value: string) => {
+      const next = new URLSearchParams(searchParams);
+      const param = value === 'latest' ? null : value;
+      if (param === null) {
+        next.delete('v');
+      } else {
+        next.set('v', param);
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const makeCurrent = useCallback(async () => {
+    if (typeof selection !== 'number') return;
+    setDownloadError('');
+    try {
+      await restoreVersion(id, selection);
+      setRebuilding(true);
+    } catch {
+      setDownloadError('Не удалось сделать версию текущей. Попробуйте ещё раз.');
+    }
+  }, [id, selection]);
+
   // 2) GLB download + parse. One retry with a fresh DTO when the presigned
   // URL fails (it lives 30 minutes); aborts on unmount/navigation.
   useEffect(() => {
@@ -99,15 +226,35 @@ function ViewerModel({ id }: { id: string }) {
     if (modelExtension(model.name) !== '.glb' || !webglOk) {
       return;
     }
-    if (model.downloadUrl === null || model.downloadUrl === undefined) {
-      // Defensive: the backend always sets downloadUrl, but a missing URL
-      // must not leave the viewer stuck on "loading" forever.
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- defensive error state, one-shot on a new model DTO
-      failLoad(new Error('missing downloadUrl'));
+    if (model.status === 'Failed') {
+      // A rejected upload has no processed GLB and never will: show the reason
+      // instead of an endless "Загрузка…" (the library card shows it too).
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot on a terminal status
+      failLoad(new GlbLoadError(model.failureReason ?? 'Модель не была обработана.', 'parse'));
+      return;
+    }
+
+    if (!activeGlbUrl) {
+      const missingForADifferentReason =
+        (selection === 'original' && versions !== null) ||
+        (selection === 'latest' && model.status === 'Ready');
+      if (missingForADifferentReason) {
+        // The DTO/versions say the object exists but no URL came back: the old
+        // defensive error, so the viewer never hangs silently.
+        failLoad(new Error('missing downloadUrl'));
+        return;
+      }
+
+      // A version that is not rebuilt yet (or the model is still Processing):
+      // stay on the "Обрабатывается…" state instead of loading a stale GLB.
+      setGlbStatus('loading');
       return;
     }
     const controller = new AbortController();
     let cancelled = false;
+    // The marker is set once per canvas; without clearing it a version switch
+    // would look "drawn" before the new GLB arrives.
+    wrapperRef.current?.removeAttribute('data-viewer-drawn');
     // The GLB state machine must be reset when a fresh DTO arrives (the
     // presigned-URL retry path) — an effect-level reset is the only place
     // where "model changed" is observable.
@@ -115,7 +262,7 @@ function ViewerModel({ id }: { id: string }) {
     setGlbError('');
     setProgress(null);
 
-    loadGlb(model.downloadUrl, {
+    loadGlb(activeGlbUrl, {
       signal: controller.signal,
       onProgress: (p) => {
         if (!cancelled) {
@@ -164,7 +311,7 @@ function ViewerModel({ id }: { id: string }) {
       cancelled = true;
       controller.abort();
     };
-  }, [model, glbAttempt, webglOk, id]);
+  }, [model, versions, selection, activeGlbUrl, glbAttempt, webglOk, id]);
 
   const info = useMemo(() => (object ? computeModelInfo(object) : null), [object]);
 
@@ -177,9 +324,10 @@ function ViewerModel({ id }: { id: string }) {
     object,
     canPaint,
     onSaved: () => {
-      // The rebuild is asynchronous: re-read the model until it is Ready again
-      // and reload the GLB so the canvas shows the saved paint.
-      setGlbAttempt((attempt) => attempt + 1);
+      // Do NOT reload the GLB yet: Processing has not rebuilt it, so the file
+      // on the current URL is still the unpainted one. The polling effect
+      // swaps it in once the model is Ready and the versions are refreshed.
+      setRebuilding(true);
     },
   });
   const paintHandlers = usePaintPointer({
@@ -262,9 +410,49 @@ function ViewerModel({ id }: { id: string }) {
           >
             {paint.enabled ? 'Закончить рисование' : 'Рисовать'}
           </button>
-          <a className="viewer-download" href={model.downloadUrl ?? undefined} download>
-            Скачать
-          </a>
+          <label className="viewer-version">
+            <span>Версия</span>
+            <select
+              aria-label="Версия модели"
+              value={selection === 'latest' ? 'latest' : String(selection)}
+              onChange={(event) => selectVersion(event.target.value)}
+            >
+              <option value="latest">Последняя</option>
+              <option value="original">Исходная</option>
+              {versions?.versions?.map((entry) => (
+                <option key={entry.version} value={String(entry.version)}>
+                  {`Версия ${entry.version}`}
+                  {entry.status === 'Applied' ? '' : ` (${entry.status})`}
+                </option>
+              ))}
+            </select>
+          </label>
+          {typeof selection === 'number' && !versionEntry?.isCurrent && (
+            <button type="button" onClick={() => void makeCurrent()} disabled={rebuilding}>
+              Сделать текущей
+            </button>
+          )}
+          {canDownloadProcessed && (
+            <button
+              type="button"
+              onClick={() => void runDownload(selection, 'glb')}
+              disabled={rebuilding}
+              title="Пересобранная модель с вшитой покраской"
+            >
+              Скачать модель
+            </button>
+          )}
+          <button type="button" onClick={() => void runDownload('original', 'original')}>
+            Исходный файл
+          </button>
+          {currentVersion?.version ? (
+            <button
+              type="button"
+              onClick={() => void runDownload(currentVersion.version!, 'png')}
+            >
+              Текстура PNG
+            </button>
+          ) : null}
           <Link to="/library">← В библиотеку</Link>
         </div>
       </header>
@@ -296,7 +484,17 @@ function ViewerModel({ id }: { id: string }) {
             {paint.enabled && (
               <PaintPanel session={paint} modelId={id} onClose={paint.stop} />
             )}
-            {glbStatus === 'loading' && (
+            {rebuilding && (
+              <div className="viewer-loading" role="status">
+                Обрабатывается… Покраска появится после пересборки модели.
+              </div>
+            )}
+            {downloadError && (
+              <div className="viewer-error" role="alert">
+                <p>{downloadError}</p>
+              </div>
+            )}
+            {glbStatus === 'loading' && !rebuilding && (
               <div className="viewer-loading" role="status">
                 {progress?.total
                   ? `Загрузка… ${Math.min(100, Math.round((progress.loaded / progress.total) * 100))}%`

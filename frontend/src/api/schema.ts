@@ -616,6 +616,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/{modelId}/textures/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    modelId: string;
+                    version: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["CompleteTextureResponse"];
+                        "application/json": components["schemas"]["CompleteTextureResponse"];
+                        "text/json": components["schemas"]["CompleteTextureResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ProblemDetails"];
+                        "application/json": components["schemas"]["ProblemDetails"];
+                        "text/json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ProblemDetails"];
+                        "application/json": components["schemas"]["ProblemDetails"];
+                        "text/json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/{modelId}/textures/{version}/download-url": {
         parameters: {
             query?: never;
@@ -644,6 +706,120 @@ export interface paths {
                         "text/plain": unknown;
                         "application/json": unknown;
                         "text/json": unknown;
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ProblemDetails"];
+                        "application/json": components["schemas"]["ProblemDetails"];
+                        "text/json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{modelId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    modelId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["VersionsResponse"];
+                        "application/json": components["schemas"]["VersionsResponse"];
+                        "text/json": components["schemas"]["VersionsResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ProblemDetails"];
+                        "application/json": components["schemas"]["ProblemDetails"];
+                        "text/json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models/{modelId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    version?: string;
+                    target?: string;
+                };
+                header?: never;
+                path: {
+                    modelId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                        "application/json": string;
+                        "text/json": string;
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["ProblemDetails"];
+                        "application/json": components["schemas"]["ProblemDetails"];
+                        "text/json": components["schemas"]["ProblemDetails"];
                     };
                 };
                 /** @description Not Found */
@@ -945,6 +1121,7 @@ export interface components {
             /** Format: int64 */
             maxUploadBytes?: number;
             allowedUploadExtensions?: string[] | null;
+            canDownloadProcessed?: boolean;
             /** Format: int32 */
             processingTimeoutSeconds?: number;
         };
@@ -999,6 +1176,9 @@ export interface components {
             failureReason?: string | null;
             thumbnailUrl?: string | null;
             downloadUrl?: string | null;
+            /** Format: int32 */
+            textureVersions?: number;
+            modelUrl?: string | null;
         };
         ModelDto: {
             /** Format: uuid */
@@ -1013,6 +1193,8 @@ export interface components {
             failureCode?: string | null;
             failureReason?: string | null;
             thumbnailUrl?: string | null;
+            /** Format: int32 */
+            textureVersions?: number;
         };
         ModelsPageDto: {
             items?: components["schemas"]["ModelDto"][] | null;
@@ -1024,6 +1206,14 @@ export interface components {
             totalCount?: number;
             /** Format: int32 */
             totalPages?: number;
+        };
+        OriginalVersionDto: {
+            name?: string | null;
+            /** Format: int64 */
+            sizeBytes?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            downloadUrl?: string | null;
         };
         ProblemDetails: {
             type?: string | null;
@@ -1054,6 +1244,23 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
             downloadUrl?: string | null;
+        };
+        TextureVersionDto: {
+            /** Format: int32 */
+            version?: number;
+            status?: string | null;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: int32 */
+            restoredFromVersion?: number | null;
+            isCurrent?: boolean;
+            previewUrl?: string | null;
+            modelUrl?: string | null;
+            textureUrl?: string | null;
+        };
+        VersionsResponse: {
+            original?: components["schemas"]["OriginalVersionDto"];
+            versions?: components["schemas"]["TextureVersionDto"][] | null;
         };
         AuthUserDto: {
             id?: string | null;

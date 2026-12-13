@@ -25,6 +25,18 @@ namespace ThreePaint.Models.Tests;
 /// </summary>
 public sealed class TestProcessor
 {
+    /// <summary>A 12-byte GLB header: enough for a real "is it a GLB" check.</summary>
+    private static readonly byte[] MinimalGlb = BuildMinimalGlb();
+
+    private static byte[] BuildMinimalGlb()
+    {
+        var bytes = new byte[12];
+        System.Text.Encoding.ASCII.GetBytes("glTF").CopyTo(bytes, 0);
+        bytes[4] = 2;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8, 4), 12);
+        return bytes;
+    }
+
     /// <summary>A 1x1 PNG: enough to have a real preview object in S3.</summary>
     private static readonly byte[] PreviewPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==");
@@ -147,6 +159,27 @@ public sealed class TestProcessor
             {
                 continue;
             }
+
+            // Step 6.5c: the real worker writes per-version artifacts and
+            // reports them in ModelProcessed; the stand replays that too, so
+            // the versions API has keys to hand out.
+            var versionGlbKey = $"{model.owner_id}/{model.id}/processed/v{item.Version}/model.glb";
+            var versionPreviewKey = $"{model.owner_id}/{model.id}/preview/v{item.Version}/preview.webp";
+            texture.glb_key = versionGlbKey;
+            texture.preview_key = versionPreviewKey;
+            texture.updated_at = DateTime.UtcNow;
+            await _s3.PutObjectAsync(new PutObjectArgs()
+                .WithBucket(ModelsAppFactory.Bucket)
+                .WithObject(versionGlbKey)
+                .WithStreamData(new MemoryStream(MinimalGlb))
+                .WithObjectSize(MinimalGlb.Length)
+                .WithContentType("model/gltf-binary"));
+            await _s3.PutObjectAsync(new PutObjectArgs()
+                .WithBucket(ModelsAppFactory.Bucket)
+                .WithObject(versionPreviewKey)
+                .WithStreamData(new MemoryStream(PreviewPng))
+                .WithObjectSize(PreviewPng.Length)
+                .WithContentType("image/webp"));
 
             model.MoveTo(ModelStatus.Ready);
             await context.SaveChangesAsync();

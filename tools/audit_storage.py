@@ -53,7 +53,8 @@ def db_keys(project: str, values: dict[str, str]) -> tuple[set[str], dict[str, s
     when complete() rejects an upload (422) it deletes the object on purpose
     and keeps the row so the user sees the reason (RUNBOOK §6).
 
-    Paint versions (step 6.5a, ADR 0010) live in their own table: a Pending
+    Paint versions (step 6.5a, ADR 0010) live in their own table together with
+    their per-version artifacts (step 6.5c-1: glb_key, preview_key): a Pending
     version may legitimately have no object yet (the row is created before the
     presigned PUT), and a Failed one may have none either. Applied/Superseded
     versions must have theirs.
@@ -61,7 +62,9 @@ def db_keys(project: str, values: dict[str, str]) -> tuple[set[str], dict[str, s
     columns = ", ".join(f'"{field}"' for field in FIELDS)
     sql = (
         f'SELECT {columns}, "status" FROM "Models";'
-        ' SELECT "object_key", "status" FROM "ModelTextures";'
+        # Step 6.5c-1: a version row also owns its immutable rebuilt GLB and
+        # preview; without them every painted model looks orphaned.
+        ' SELECT "object_key", "glb_key", "preview_key", "status" FROM "ModelTextures";'
     )
     result = subprocess.run(
         [

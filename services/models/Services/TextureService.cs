@@ -23,6 +23,15 @@ public interface ITextureService
     Task<ServiceResult<IReadOnlyList<TextureDto>>> ListAsync(Guid modelId, string ownerId, CancellationToken ct = default);
     Task<ServiceResult<CreateTextureResponse>> CreateAsync(Guid modelId, string ownerId, CreateTextureRequest request, CancellationToken ct = default);
     Task<ServiceResult<CompleteTextureResponse>> CompleteAsync(Guid modelId, string ownerId, int version, CancellationToken ct = default);
+    /// <summary>
+    /// Roll a saved version forward (ADR 0010 §10: versions are immutable, so a
+    /// rollback is a NEW version that reuses an old object and records
+    /// <c>restored_from_version</c>). No upload happens: the object already
+    /// exists, and the rebuild is queued exactly like a normal save.
+    /// </summary>
+    Task<ServiceResult<CompleteTextureResponse>> RestoreAsync(
+        Guid modelId, string ownerId, int version, CancellationToken ct = default);
+
     Task<ServiceResult<string>> GetDownloadUrlAsync(Guid modelId, string ownerId, int version, CancellationToken ct = default);
 }
 
@@ -46,6 +55,7 @@ public sealed record ServiceResult<T>(
     public static ServiceResult<T> BadRequest(string code, string detail) => new(default, 400, code, detail);
     public static ServiceResult<T> Unprocessable(string code, string detail) => new(default, 422, code, detail);
     public static ServiceResult<T> TooMany(string detail) => new(default, 429, null, detail);
+    public static ServiceResult<T> Forbidden(string code, string detail) => new(default, 403, code, detail);
 }
 
 public sealed class TextureService : ITextureService
@@ -334,6 +344,75 @@ WHERE model_id = {modelId} AND version = {version} AND status = 'Pending'");
 
         return ServiceResult<CompleteTextureResponse>.Ok(
             new CompleteTextureResponse(version, TextureStatus.Applied.ToString(), tracked.status.ToString()));
+    }
+
+    public async Task<ServiceResult<CompleteTextureResponse>> RestoreAsync(
+        Guid modelId, string ownerId, int version, CancellationToken ct = default)
+    {
+        var model = await OwnedModelAsync(modelId, ownerId, ct);
+        if (model is null)
+        {
+            return ServiceResult<CompleteTextureResponse>.NotFound("Модель не найдена.");
+        }
+
+        if (model.status != Domain.ModelStatus.Ready)
+        {
+            return ServiceResult<CompleteTextureResponse>.Conflict(
+                "model_not_ready", "Модель занята обработкой: дождитесь завершения.");
+        }
+
+        var source = await _context.ModelTextures
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.model_id == modelId && t.version == version, ct);
+        if (source is null || source.status == TextureStatus.Pending)
+        {
+            return ServiceResult<CompleteTextureResponse>.NotFound("Версия не найдена.");
+        }
+
+        var currentVersion = await _context.ModelTextures
+            .Where(t => t.model_id == modelId)
+            .Select(t => (int?)t.version)
+            .MaxAsync(ct) ?? 0;
+        var next = currentVersion + 1;
+
+        using var transaction = await _context.Database.BeginTransactionAsync(ct);
+        await _context.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE ""ModelTextures""
+SET status = 'Superseded', updated_at = now()
+WHERE model_id = {modelId} AND status = 'Applied'");
+
+        var row = new ModelTexture
+        {
+            id = Guid.NewGuid(),
+            model_id = modelId,
+            version = next,
+            kind = source.kind,
+            status = TextureStatus.Applied,
+            object_key = source.object_key,
+            size_bytes = source.size_bytes,
+            width = source.width,
+            height = source.height,
+            restored_from_version = source.version,
+            created_at = DateTime.UtcNow,
+            updated_at = DateTime.UtcNow,
+        };
+        _context.ModelTextures.Add(row);
+        await _context.SaveChangesAsync(ct);
+
+        var tracked = await _context.Models.FirstAsync(m => m.id == modelId, ct);
+        var applied = await _context.ModelTextures.FirstAsync(
+            t => t.model_id == modelId && t.version == next, ct);
+        await _publisher.PublishTextureUpdatedAsync(tracked, applied, ct);
+        tracked.MoveTo(Domain.ModelStatus.Processing);
+        await _context.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        _logger.LogInformation(
+            ">>> [PAINT] Model {ModelId} restored version {Source} as v{Version}; rebuild queued",
+            modelId, version, next);
+
+        return ServiceResult<CompleteTextureResponse>.Ok(
+            new CompleteTextureResponse(next, TextureStatus.Applied.ToString(), tracked.status.ToString()));
     }
 
     public async Task<ServiceResult<string>> GetDownloadUrlAsync(

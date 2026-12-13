@@ -93,6 +93,11 @@ class ModelProcessed(EventBase):
     face_count: int = Field(alias="faceCount", ge=0)
     bounding_box: BoundingBox = Field(alias="boundingBox")
     has_uv: bool | None = Field(default=None, alias="hasUv")
+    # Step 6.5c-1: a paint rebuild reports the version it produced and that
+    # version's immutable artifacts (ADR 0010 §10). Absent for a plain upload.
+    version: int | None = Field(default=None, alias="version", ge=1)
+    version_glb_key: str | None = Field(default=None, alias="versionGlbKey", min_length=1)
+    version_preview_key: str | None = Field(default=None, alias="versionPreviewKey", min_length=1)
 
 
 class TextureUpdated(EventBase):

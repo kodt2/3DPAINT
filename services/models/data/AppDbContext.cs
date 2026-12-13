@@ -61,6 +61,9 @@ public class AppDbContext : DbContext
         {
             entity.Property(f => f.kind).IsRequired().HasMaxLength(32);
             entity.Property(f => f.object_key).IsRequired().HasMaxLength(500);
+            // Step 6.5c-1: per-version artifacts (nullable until the rebuild ran).
+            entity.Property(f => f.glb_key).HasMaxLength(500);
+            entity.Property(f => f.preview_key).HasMaxLength(500);
             entity.Property(f => f.status).HasConversion<string>().HasMaxLength(16);
 
             // Versions are unique per (model, kind): the number identifies the

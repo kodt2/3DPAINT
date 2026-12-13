@@ -125,6 +125,7 @@ builder.Services.Configure<ThreePaint.Models.Options.TextureOptions>(
     builder.Configuration.GetSection(ThreePaint.Models.Options.TextureOptions.SectionName));
 builder.Services.AddSingleton<ThreePaint.Models.IUserLimits, ThreePaint.Models.DefaultUserLimits>();
 builder.Services.AddScoped<ITextureService, TextureService>();
+builder.Services.AddScoped<IVersionService, VersionService>();
 builder.Services.AddHttpClient("s3");
 builder.Services.AddScoped<IUploadCompletionService, UploadCompletionService>();
 builder.Services.AddScoped<IModelRetryService, ModelRetryService>();

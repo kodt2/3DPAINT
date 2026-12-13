@@ -8,7 +8,7 @@
  * No binary fixtures are committed: every test builds the file on the fly.
  */
 
-import { encodeSolidPng } from './png';
+import { encodePng, encodeSolidPng } from './png';
 
 /**
  * A 2x2 white PNG (8-bit RGB): the smallest valid baseColor image for the paint
@@ -23,6 +23,37 @@ export const WHITE_PNG_2X2 = new Uint8Array([
   0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]);
 
+/** 64x64 asymmetric marker: grey quadrants + a black corner square. */
+function markerPng(): Uint8Array {
+  const size = 64;
+  const data = new Uint8ClampedArray(size * size * 4);
+  const levels = [30, 90, 150, 210];
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const quadrant = (y < size / 2 ? 0 : 2) + (x < size / 2 ? 0 : 1);
+      const level = levels[quadrant];
+      const i = (y * size + x) * 4;
+      data[i] = level;
+      data[i + 1] = level;
+      data[i + 2] = level;
+      data[i + 3] = 255;
+    }
+  }
+
+  // Top-left corner marker: an unmistakable "is the image flipped?" anchor.
+  for (let y = 0; y < 8; y += 1) {
+    for (let x = 0; x < 8; x += 1) {
+      const i = (y * size + x) * 4;
+      data[i] = 0;
+      data[i + 1] = 0;
+      data[i + 2] = 0;
+      data[i + 3] = 255;
+    }
+  }
+
+  return encodePng(size, size, data);
+}
+
 export interface CubeGlbOptions {
   /** Add a TEXCOORD_0 attribute (default true). */
   withUv?: boolean;
@@ -33,6 +64,12 @@ export interface CubeGlbOptions {
    * real image; the e2e suite paints over it and checks the rebuilt preview).
    */
   embeddedTexture?: boolean;
+  /**
+   * Embed an ASYMMETRIC baseColor image instead of the white 2x2: four grey
+   * quadrants (30/90/150/210) plus a black 8x8 square in the top-left corner.
+   * A symmetric texture hides orientation errors (TD-56); this one does not.
+   */
+  markerTexture?: boolean;
   /**
    * Resolution of the embedded baseColor image (default 2). The paint surface
    * follows the model's own texture when it is at least 512 px, so the load
@@ -161,8 +198,11 @@ export function buildCubeGlb(options: CubeGlbOptions = {}): ArrayBuffer {
     textureSize = 2,
   } = options;
   const hasTexture = externalImageUri !== undefined || embeddedTexture;
-  const baseColorPng =
-    embeddedTexture && textureSize > 2 ? encodeSolidPng(textureSize, textureSize) : WHITE_PNG_2X2;
+  const baseColorPng = options.markerTexture
+    ? markerPng()
+    : embeddedTexture && textureSize > 2
+      ? encodeSolidPng(textureSize, textureSize)
+      : WHITE_PNG_2X2;
 
   const positionBytes = CUBE_POSITIONS.byteLength;
   const normalBytes = CUBE_NORMALS.byteLength;

@@ -95,6 +95,22 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
         {
             model.has_uv = message.HasUv.Value;
         }
+        // Paint rebuild (step 6.5c): the per-version artifacts belong to the
+        // texture row, while the model keeps pointing at the CURRENT objects.
+        if (message.Version is int version
+            && !string.IsNullOrWhiteSpace(message.VersionGlbKey)
+            && !string.IsNullOrWhiteSpace(message.VersionPreviewKey))
+        {
+            var texture = await _context.ModelTextures.FirstOrDefaultAsync(
+                t => t.model_id == message.ModelId && t.version == version, cancellationToken);
+            if (texture is not null)
+            {
+                texture.glb_key = message.VersionGlbKey;
+                texture.preview_key = message.VersionPreviewKey;
+                texture.updated_at = DateTime.UtcNow;
+            }
+        }
+
         model.MoveTo(ModelStatus.Ready);
 
         // The marker INSERT and this update share one transaction.

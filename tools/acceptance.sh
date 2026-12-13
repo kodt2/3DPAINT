@@ -83,6 +83,14 @@ if [ "$ready" -eq 0 ]; then
     ) >/tmp/acceptance-paint.log 2>&1
   check "drawing and saving: PNG -> rebuilt GLB -> painted preview, versions" $?
 
+  # Step 6.5c-1 (TD-59): the viewer shows the processed GLB by default, the
+  # «Исходная» view is clean, «Версии» works from the URL and the download is
+  # the rebuilt GLB with the stroke inside its texture (asymmetric marker cube).
+  (cd frontend && env "${e2e_env[@]}" npx playwright test e2e/paint.spec.ts \
+    --grep "versions: the latest view" \
+    ) >/tmp/acceptance-versions.log 2>&1
+  check "versions: latest shows the paint, «Исходная» clean, download = rebuilt GLB" $?
+
   # Orphans AFTER the happy paths deleted their models: every remaining object
   # must be referenced by a row, and every row that must have an object must
   # find one (a Failed row legitimately has none: a rejected upload is deleted

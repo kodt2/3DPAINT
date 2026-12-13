@@ -21,6 +21,16 @@ def processed_glb_key(owner_id: str, model_id: str) -> str:
     return f"{owner_id}/{model_id}/processed/model.glb"
 
 
+def processed_version_glb_key(owner_id: str, model_id: str, version: int) -> str:
+    """Immutable rebuilt GLB of one paint version (step 6.5c-1, ADR 0010 §10)."""
+    return f"{owner_id}/{model_id}/processed/v{version}/model.glb"
+
+
+def preview_version_key(owner_id: str, model_id: str, version: int, ext: str = "webp") -> str:
+    """Preview rendered from one paint version (step 6.5c-1)."""
+    return f"{owner_id}/{model_id}/preview/v{version}/preview.{ext}"
+
+
 def preview_key(owner_id: str, model_id: str, ext: str = "webp") -> str:
     """Object key of the preview image of the model (ARCHITECTURE.md §4.3)."""
     return f"{owner_id}/{model_id}/preview/preview.{ext}"

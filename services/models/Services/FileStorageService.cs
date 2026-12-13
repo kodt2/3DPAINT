@@ -56,6 +56,26 @@ public class FileStorageService : IFileStorageService
         return await GetPresignClient().PresignedGetObjectAsync(args);
     }
 
+    public async Task<byte[]?> ReadObjectAsync(
+        string objectPath, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var buffer = new MemoryStream();
+            await _minioClient.GetObjectAsync(
+                new GetObjectArgs()
+                    .WithBucket(_options.BucketName)
+                    .WithObject(objectPath)
+                    .WithCallbackStream(stream => stream.CopyTo(buffer)),
+                cancellationToken);
+            return buffer.ToArray();
+        }
+        catch (Minio.Exceptions.ObjectNotFoundException)
+        {
+            return null;
+        }
+    }
+
     public async Task DeleteFileAsync(Model model, CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
