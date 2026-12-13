@@ -423,7 +423,7 @@ guard ассета, скриншоты и до/после локально.
   минимальный набор `models`+`auth` (если dev-стек не поднят) и гашение после;
   перед `e2e`/`e2e-https` dev-стек останавливается и восстанавливается; 
   `E2E_WORKERS` = 2. Тайминг-зависимые тесты сделаны детерминированными.
-- **Проверки:** Models 114, Gateway 115, Auth 32, pytest 40, vitest 261,
+- **Проверки:** Models 114, Gateway 115, Auth 32, pytest 40, vitest 261 (на тот момент),
   `tsc`/eslint/`gen:api:check`, e2e 130 passed / 7 skipped, e2e-https 132 passed / 5 skipped (включая
   `paint.spec.ts` 3/3 без `fixme`), `make verify-full` PASS три раза подряд, `make acceptance` 8/8
   (+сценарий «рисование и сохранение»), нагрузка 20/20 сохранений на 1024² и
