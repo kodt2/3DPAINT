@@ -200,11 +200,17 @@ async def _cdp_render(
     os.close(stderr_w)
 
     async def kill_browser() -> None:
-        if proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            with contextlib.suppress(ProcessLookupError, TimeoutError):
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
+        # Always kill the whole process group, even when the leader has already
+        # exited: Chromium's renderer/crashpad children outlive it, and the old
+        # `if proc.returncode is None` guard skipped the group kill exactly in
+        # that case. The leak was measurable (TD-55): after ~90 renders the
+        # container held 720 `chromium` + 180 `chrome_crashpad` processes, hit
+        # `pids.max` and every further render failed with `render_failed` or
+        # `timeout` ("Cannot fork"). SIGKILL to the group is idempotent.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError, TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=5.0)
 
     try:
         ws_url: str | None = None
@@ -437,6 +443,73 @@ except (MemoryError, OSError):
 """
 
 
+#: Process names whose zombies are ours to collect (the Chromium tree).
+_BROWSER_COMM_PREFIXES = ("chromium", "chrome")
+
+#: The container runs `python -m processing` as PID 1, and PID 1 must reap
+#: every orphan. Chromium's children are reparented to it as soon as the
+#: sandbox child exits, so without this they stay zombies and eat the PID
+#: budget (`pids_limit`): measured 410 zombies after ~41 renders (TD-55).
+_PROC = Path("/proc")
+
+
+def zombie_browser_pids(ppid: int, proc_root: Path = _PROC) -> list[int]:
+    """Zombie Chromium processes whose parent is `ppid` (ours to reap).
+
+    Pure except for reading `/proc`, so the parsing is unit-testable with a
+    fake proc directory.
+    """
+    pids: list[int] = []
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return pids
+
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+
+        # /proc/<pid>/stat: "pid (comm) state ppid ...". `comm` may contain
+        # spaces and parentheses, so the LAST ')' is the separator.
+        close = stat.rfind(")")
+        fields = stat[close + 2 :].split()
+        if len(fields) < 2:
+            continue
+        state, parent = fields[0], fields[1]
+        if state != "Z" or not parent.isdigit() or int(parent) != ppid:
+            continue
+        if not comm.startswith(_BROWSER_COMM_PREFIXES):
+            continue
+        pids.append(int(entry.name))
+
+    # /proc iteration order is arbitrary; a stable order keeps logs and the
+    # unit test comparable.
+    return sorted(pids)
+
+
+def reap_orphan_browsers(proc_root: Path = _PROC) -> int:
+    """Collects zombie Chromium processes reparented to this process.
+
+    Only zombies are touched and only those whose command name is Chromium —
+    asyncio's own subprocess watcher keeps its own children, so there is no
+    interference with the sandbox tasks.
+    """
+    reaped = 0
+    for pid in zombie_browser_pids(os.getpid(), proc_root):
+        try:
+            os.waitpid(pid, os.WNOHANG)
+            reaped += 1
+        except ChildProcessError:
+            # Not our child (yet): the next call will collect it.
+            continue
+    return reaped
+
+
 def run_sandboxed_task(
     glb_path: Path,
     workdir: Path,
@@ -568,6 +641,10 @@ def run_sandboxed_task(
         )
     if not preview_out.is_file() or preview_out.stat().st_size == 0:
         raise ProcessingError("render_failed", "Рендерер не создал файл превью.")
+
+    # The render itself is done: collect the Chromium tree's zombies now (the
+    # periodic worker tick does it too, this keeps the pids budget flat).
+    reap_orphan_browsers()
 
     return SandboxResult(
         glb_path=glb_path,

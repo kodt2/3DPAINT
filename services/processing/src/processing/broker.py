@@ -20,7 +20,7 @@ from .config import Settings
 from .events import InvalidEventError, message_type
 from .metrics import METRICS
 from .s3 import S3Storage
-from .sandbox import assets_ready, three_version
+from .sandbox import assets_ready, reap_orphan_browsers, three_version
 from .worker import ProcessingWorker
 
 log = structlog.get_logger(__name__)
@@ -102,6 +102,11 @@ async def run(settings: Settings, is_ready=None) -> None:
             """Periodic structured counter line (no external monitoring)."""
             while True:
                 await asyncio.sleep(settings.metrics_interval_seconds)
+                # TD-55: the container's PID 1 must collect the Chromium
+                # zombies reparented to it after every sandbox task, otherwise
+                # they accumulate until `pids_limit` and every render fails
+                # with "Cannot fork".
+                reap_orphan_browsers()
                 log.info("processing_metrics", **METRICS.snapshot())
 
         metrics_task = asyncio.create_task(report_metrics())

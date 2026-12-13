@@ -424,3 +424,29 @@ def test_three_assets_match_the_frontend_lockfile() -> None:
         f"processing assets use three {three_version() or '?'} but the SPA locks {locked}; "
         "run services/processing/scripts/sync-three-assets.mjs"
     )
+
+
+def test_zombie_browser_pids_reads_proc_and_ignores_non_browsers(tmp_path: Path) -> None:
+    """TD-55: only zombie Chromium children of ours are reaped.
+
+    The container's PID 1 must collect reparented Chromium zombies; reading
+    /proc is the only stdlib way, so the parser is pinned here with a fake
+    procfs: a browser zombie, a browser that is still running, a zombie of a
+    different parent and a zombie with a different name must all be ignored.
+    """
+    from processing.sandbox import zombie_browser_pids
+
+    def fake(pid: int, comm: str, state: str, ppid: int) -> None:
+        entry = tmp_path / str(pid)
+        entry.mkdir()
+        (entry / "comm").write_text(comm + "\n")
+        (entry / "stat").write_text(f"{pid} ({comm}) {state} {ppid} 1 1 0 0\n")
+
+    fake(101, "chromium", "Z", 4242)  # ours, zombie -> reaped
+    fake(102, "chrome_crashpad", "Z", 4242)  # ours, zombie -> reaped
+    fake(103, "chromium", "S", 4242)  # still running -> left alone
+    fake(104, "chromium", "Z", 1)  # other parent -> left alone
+    fake(105, "python", "Z", 4242)  # not a browser -> left alone
+    (tmp_path / "self").mkdir()  # non-numeric /proc entries are skipped
+
+    assert zombie_browser_pids(4242, tmp_path) == [101, 102]

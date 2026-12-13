@@ -12,6 +12,7 @@ import type { ThreeEvent } from '@react-three/fiber';
 import { DEFAULT_BRUSH, type BrushSettings } from './engine';
 import { TextureApiError, listTextureVersions, saveTexture } from './paint-api';
 import { createPaintSurface, type PaintSurface } from './surface';
+import { mark, paintTimingSink } from './timing';
 
 /**
  * Paint mode of the viewer (step 6.5a, ADR 0010 §8/§10).
@@ -50,6 +51,10 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [dirty, setDirty] = useState(false);
+  // True until the current texture version is known: the server refuses a
+  // stale `baseVersion` (409), so «Сохранить» waits for the probe instead of
+  // racing it (a session started a moment ago can still be mid-probe).
+  const [versionPending, setVersionPending] = useState(false);
   const surfaceRef = useRef<PaintSurface | null>(null);
   // Version the session started from (ADR 0010 §10): the server refuses a
   // stale baseVersion, so saving twice from one session needs the version the
@@ -65,12 +70,16 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
    * answers 409 with the current version, which the panel already explains.
    */
   const refreshBaseVersion = useCallback(async () => {
+    setVersionPending(true);
     try {
       const versions = await listTextureVersions(modelId);
       const current = versions.reduce((max, v) => Math.max(max, v.version ?? 0), 0);
       baseVersionRef.current = Math.max(baseVersionRef.current, current);
     } catch {
-      // Offline/unauthorised: the save path reports the real error.
+      // Offline/unauthorised: the save path reports the real error. The button
+      // is re-enabled so the user is not locked out by a failed probe.
+    } finally {
+      setVersionPending(false);
     }
   }, [modelId]);
 
@@ -208,22 +217,29 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
 
   const save = useCallback(async () => {
     const surface = surfaceRef.current;
-    if (!surface || status === 'saving') {
+    // `versionPending`: the probe has not answered yet, so a save now could
+    // name a stale baseVersion and lose the race against another tab. The
+    // button is disabled in the UI; this guard covers programmatic callers.
+    if (!surface || status === 'saving' || versionPending) {
       return;
     }
 
     setStatus('saving');
     setError(null);
+    const tick = paintTimingSink();
     try {
       // exportPng() flushes the engine's pending dirty rectangle first, so the
       // blob always reflects the last stroke (TD-53).
+      const started = mark();
       const blob = await surface.exportPng();
+      tick('png-encode', mark() - started, { bytes: blob.size });
       const version = await saveTexture({
         modelId,
         blob,
         width: surface.width,
         height: surface.height,
         baseVersion: baseVersionRef.current,
+        timings: tick,
       });
       baseVersionRef.current = version;
       setStatus('saved');
@@ -250,9 +266,16 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
 
       setStatus('error');
     }
-  }, [modelId, onSaved, status]);
+  }, [modelId, onSaved, status, versionPending]);
 
   const isSaving = status === 'saving';
+  /**
+   * One source of truth for the «Сохранить» button: the panel disables it and
+   * the tests assert on it, so "waiting for the version probe" can never drift
+   * apart from "disabled".
+   */
+  const saveButtonState: 'saving' | 'version-pending' | 'no-changes' | 'ready' =
+    isSaving ? 'saving' : versionPending ? 'version-pending' : dirty ? 'ready' : 'no-changes';
 
   return useMemo(
     () => ({
@@ -270,6 +293,8 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
       dirty,
       status,
       isSaving,
+      versionPending,
+      saveButtonState,
       error,
       save,
       beginStroke,
@@ -291,6 +316,8 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
       dirty,
       status,
       isSaving,
+      versionPending,
+      saveButtonState,
       error,
       save,
       beginStroke,
