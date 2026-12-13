@@ -555,3 +555,41 @@ dev-хранилища) дала список дефектов. Шаг нача�
 Debug-оверлей UV (`?paintDebug=1`), E2E на несимметричной модели, мульти-материальная
 покраска, ключи версий/селектор/скачивание GLB, права `canDownloadProcessed`,
 редизайн панели, приёмочные сценарии и 3× `verify-full`.
+
+---
+
+## 6.5c-1: версии, просмотр и скачивание (2026-12-13, `step/6.5c1-versions-download`)
+
+- **Корень «вьюер чистый»:** `ModelDetailDto.downloadUrl` — это presigned-URL
+  **исходного** файла, и вьюер грузил именно его; пересобранный GLB он не видел
+  никогда, а после сохранения ещё и перезагружал старый файл до окончания
+  пересборки. Добавлен `modelUrl` (обработанный GLB), вьюер по умолчанию грузит
+  его и ждёт `Ready` («Обрабатывается…»).
+- **Версии:** `processed/v{N}/model.glb` + `preview/v{N}/preview.webp`;
+  `ModelProcessed` расширен опциональными `version`/`versionGlbKey`/
+  `versionPreviewKey`; `ModelTexture.glb_key`/`preview_key` (+миграция
+  `20261213210000_ModelTextureVersionKeys`, пин в `infra/compose.yml` поднят);
+  `GET /api/models/{id}/versions` (original + версии: статус, дата, превью, GLB,
+  PNG, `restoredFromVersion`, `isCurrent`); `POST .../textures/{N}/restore` —
+  новая версия с `restored_from_version`.
+- **Скачивание:** `GET /api/models/{id}/download?version=latest|original|N&target=glb|original|png`
+  — одна серверная проверка `IUserLimits.CanDownloadProcessed` (по умолчанию
+  true, флаг в `/api/config`), имя файла `{имя}.glb` / `{имя}-v{N}.glb` /
+  `{имя}-v{N}.png`. Minio SDK 7.0.0 не подписывает `response-content-disposition`
+  (проверено рефлексией: у `PresignedGetObjectArgs` только `WithExpiry`/
+  `WithRequestDate`), поэтому файл отдаёт сам Models потоком — цена и
+  обоснование в ADR 0010 (поправка 6.5c-1).
+- **Библиотека:** `textureVersions` в DTO (один grouped-запрос), бейдж
+  «Изменена · N верс.», кнопки «Открыть»/«Скачать модель»/«Версии».
+- **Тесты:** Models 119 (5 новых `VersionsTests`: версии/ключи, имя+magic
+  скачанного GLB, гейт права и исходник, IDOR, restore), Processing pytest 41
+  (контракт), frontend vitest 267 (`versions.test.ts` 4 + обновлённый
+  `ViewerPage.test.tsx`), e2e `paint.spec.ts` 4/4, включая новый сценарий
+  «versions: вьюер показывает покраску по умолчанию → «Исходная» чистая →
+  скачанный GLB содержит цвет штриха». Для этого в `glbfactory` появилась
+  **несимметричная** текстура (4 серых квадранта + чёрный угол): симметричный
+  куб скрывал ошибки ориентации (TD-56).
+- **Приёмка:** сценарий добавлен в `make acceptance`; кадры `paint-*`
+  перегенерируются на несимметричной модели.
+- **Будущее:** премиум-скачивание и «Заказать печать» — TD-61 (только право и
+  единая проверка уже есть).
