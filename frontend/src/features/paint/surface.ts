@@ -15,6 +15,13 @@ import { PaintEngine, createBuffer, parseColor } from './engine';
  * - restore the original maps on dispose, so leaving the paint mode cannot
  *   leave the viewer showing unsaved edits.
  *
+ * Lifecycle invariant (TD-53): one surface per paint session, created by the
+ * session (`start()`), not by an effect with dependencies. `flush()` and
+ * `exportPng()` both act on the canvas this closure owns — the very canvas the
+ * CanvasTexture wraps — and `exportPng()` flushes the engine's pending dirty
+ * rectangle first. `dispose()` releases the texture but never resizes the
+ * canvas (resizing clears every pixel a caller may still be reading).
+ *
  * Nothing here runs in unit tests (jsdom has no canvas); the maths lives in
  * engine.ts, which is fully covered there.
  */
@@ -35,8 +42,15 @@ export interface PaintSurface {
   readonly materialCount: number;
   /** Uploads the dirty rectangle into the canvas + flags the texture. */
   flush(): void;
+  /**
+   * Flushes whatever is still pending and exports the working canvas as a PNG
+   * (the upload payload). Always reads the SAME canvas the engine flushes into.
+   */
+  exportPng(): Promise<Blob>;
   /** Restores the original maps and releases the canvas texture. */
   dispose(): void;
+  /** True after `dispose()`: the surface no longer accepts paint or export. */
+  readonly disposed: boolean;
 }
 
 interface Target {
@@ -108,17 +122,19 @@ export function createPaintSurface(
   if (!context) {
     return null;
   }
+  // Bound once: the closures below must paint into exactly this context.
+  const ctx = context;
 
   // Seed the working canvas with the model's own texture (the eraser and the
   // "unsaved changes" comparison both start from these pixels).
   if (sourceImage) {
-    context.drawImage(sourceImage, 0, 0, width, height);
+    ctx.drawImage(sourceImage, 0, 0, width, height);
   } else {
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
   }
 
-  const imageData = context.getImageData(0, 0, width, height);
+  const imageData = ctx.getImageData(0, 0, width, height);
   const engine = new PaintEngine(createBuffer(width, height, imageData.data));
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -133,45 +149,78 @@ export function createPaintSurface(
     target.material.needsUpdate = true;
   }
 
+  let disposed = false;
+
+  function flush(): void {
+    if (disposed) {
+      return;
+    }
+
+    const dirty = engine.dirtyRect;
+    if (!dirty) {
+      return;
+    }
+
+    const w = dirty.x1 - dirty.x0 + 1;
+    const h = dirty.y1 - dirty.y0 + 1;
+    const slice = new Uint8ClampedArray(w * h * 4);
+    for (let row = 0; row < h; row += 1) {
+      const from = ((dirty.y0 + row) * width + dirty.x0) * 4;
+      slice.set(engine.pixels.subarray(from, from + w * 4), row * w * 4);
+    }
+
+    ctx.putImageData(new ImageData(slice, w, h), dirty.x0, dirty.y0);
+    engine.clearDirty();
+    texture.needsUpdate = true;
+  }
+
   return {
     engine,
     texture,
     width,
     height,
     materialCount: targets.length,
-    flush() {
-      const dirty = engine.dirtyRect;
-      if (!dirty) {
+    get disposed() {
+      return disposed;
+    },
+    flush,
+    async exportPng() {
+      if (disposed) {
+        throw new Error('Paint surface is disposed');
+      }
+
+      // A pointer stroke is flushed on every move, but the last move (or an
+      // undo/redo right before "Сохранить") may still sit in the engine's
+      // dirty rectangle. Export goes through this method only, so the canvas
+      // can never lag behind the engine buffer (TD-53).
+      flush();
+      return toPng(canvas);
+    },
+    dispose() {
+      if (disposed) {
         return;
       }
 
-      const w = dirty.x1 - dirty.x0 + 1;
-      const h = dirty.y1 - dirty.y0 + 1;
-      const slice = new Uint8ClampedArray(w * h * 4);
-      for (let row = 0; row < h; row += 1) {
-        const from = ((dirty.y0 + row) * width + dirty.x0) * 4;
-        slice.set(engine.pixels.subarray(from, from + w * 4), row * w * 4);
-      }
-
-      context.putImageData(new ImageData(slice, w, h), dirty.x0, dirty.y0);
-      engine.clearDirty();
-      texture.needsUpdate = true;
-    },
-    dispose() {
+      disposed = true;
       for (const target of targets) {
         target.material.map = target.originalMap;
         target.material.needsUpdate = true;
       }
       texture.dispose();
-      canvas.width = 1;
-      canvas.height = 1;
+      // The canvas is deliberately NOT resized to 1x1 here: a disposed surface
+      // may still be referenced (an in-flight export, a log/inspection or the
+      // undo history of the session), and writing width/height clears every
+      // pixel. Releasing the texture is enough for the GPU/GC.
     },
   };
 }
 
-/** Exports the working canvas as a PNG blob (the upload payload). */
-export function surfaceToPng(surface: PaintSurface): Promise<Blob> {
-  const canvas = surface.texture.image as HTMLCanvasElement;
+/**
+ * Canvas -> PNG blob. `roundRect`/preview tooling never needs this: one helper
+ * keeps the "blob from the canvas the engine flushes into" invariant in a
+ * single place.
+ */
+function toPng(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error('PNG export failed'))),

@@ -1,0 +1,179 @@
+/**
+ * TD-53 regression suite: the paint SESSION (hook) around the surface.
+ *
+ * The old implementation created the surface inside a
+ * `useEffect(..., [enabled, object, canPaint])`. Every dependency flip
+ * re-created it and the previous `dispose()` cleared the shared canvas, so the
+ * export could hand a blank image to the API. These tests drive the hook the
+ * way the viewer does — start, draw, flip `canPaint`, swap the GLB — and assert
+ * that the bytes handed to `saveTexture` still contain the stroke.
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import * as THREE from 'three';
+import sharp from 'sharp';
+
+const saveTexture = vi.fn(async (..._args: unknown[]) => 1);
+
+vi.mock('./paint-api', () => ({
+  saveTexture: (...args: unknown[]) => saveTexture(...args),
+  TextureApiError: class TextureApiError extends Error {
+    failureCode?: string;
+    status = 400;
+    currentVersion?: number;
+  },
+}));
+
+import { usePaintSession, type PaintSessionOptions } from './usePaint';
+import { installFakeCanvas } from '../../test/fake-canvas';
+
+function paintableMesh(): THREE.Mesh {
+  const source = { width: 2, height: 2, rgba: [255, 255, 255, 255] as [number, number, number, number] };
+  const material = new THREE.MeshStandardMaterial({
+    map: new THREE.Texture(source as unknown as HTMLImageElement),
+  });
+  return new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+}
+
+const RED = { color: '#ff0000', radius: 40, hardness: 1, opacity: 1 };
+
+async function redPixels(blob: Blob): Promise<number> {
+  const buffer = Buffer.from(await blob.arrayBuffer());
+  const { data } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 0) count += 1;
+  }
+  return count;
+}
+
+beforeAll(() => {
+  installFakeCanvas();
+});
+
+beforeEach(() => {
+  saveTexture.mockClear();
+});
+
+describe('paint session export (TD-53)', () => {
+  it('saves the stroke after canPaint flipped false -> true (surface is kept)', async () => {
+    const object = paintableMesh();
+    const onSaved = vi.fn();
+    const props: PaintSessionOptions = { modelId: 'model-1', object, canPaint: true, onSaved };
+    const { result, rerender } = renderHook((p: PaintSessionOptions) => usePaintSession(p), {
+      initialProps: props,
+    });
+
+    act(() => result.current.start());
+    const surface = result.current.surface.current;
+    expect(surface).not.toBeNull();
+
+    act(() => result.current.setBrush({ ...RED }));
+    act(() => {
+      result.current.beginStroke();
+      result.current.strokeTo({ x: 150, y: 300 }, { x: 800, y: 300 });
+      result.current.endStroke();
+    });
+
+    // The model goes Processing/server-round-trip after a save; the viewer
+    // recomputes canPaint several times. None of that may touch the surface.
+    rerender({ ...props, canPaint: false });
+    rerender({ ...props, canPaint: true });
+    expect(result.current.surface.current).toBe(surface);
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(saveTexture).toHaveBeenCalledTimes(1);
+    const [request] = saveTexture.mock.calls[0] as [{ blob: Blob; width: number; height: number }];
+    expect(request.width).toBe(1024);
+    expect(request.height).toBe(1024);
+    expect(await redPixels(request.blob)).toBeGreaterThan(1000);
+    expect(onSaved).toHaveBeenCalledWith(1);
+    expect(result.current.dirty).toBe(false);
+  });
+
+  it('moves the session onto a reloaded GLB and saves its strokes', async () => {
+    const onSaved = vi.fn();
+    const props: PaintSessionOptions = {
+      modelId: 'model-2',
+      object: paintableMesh(),
+      canPaint: true,
+      onSaved,
+    };
+    const { result, rerender } = renderHook((p: PaintSessionOptions) => usePaintSession(p), {
+      initialProps: props,
+    });
+
+    act(() => result.current.start());
+    act(() => result.current.setBrush({ ...RED }));
+    act(() => {
+      result.current.beginStroke();
+      result.current.strokeTo({ x: 100, y: 100 }, { x: 400, y: 100 });
+      result.current.endStroke();
+    });
+
+    // A reload after a save replaces the scene graph: the session continues on
+    // the new object with a fresh (clean) base version.
+    rerender({ ...props, object: paintableMesh() });
+    const moved = result.current.surface.current;
+    expect(moved).not.toBeNull();
+    expect(result.current.dirty).toBe(false);
+
+    act(() => {
+      result.current.beginStroke();
+      result.current.strokeTo({ x: 200, y: 600 }, { x: 900, y: 600 });
+      result.current.endStroke();
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    const [request] = saveTexture.mock.calls[0] as [{ blob: Blob }];
+    expect(await redPixels(request.blob)).toBeGreaterThan(1000);
+  });
+
+  it('does not upload anything after the mode was closed', async () => {
+    const props: PaintSessionOptions = {
+      modelId: 'model-3',
+      object: paintableMesh(),
+      canPaint: true,
+      onSaved: vi.fn(),
+    };
+    const { result } = renderHook((p: PaintSessionOptions) => usePaintSession(p), {
+      initialProps: props,
+    });
+
+    act(() => result.current.start());
+    act(() => {
+      result.current.beginStroke();
+      result.current.strokeTo({ x: 10, y: 10 }, { x: 100, y: 100 });
+      result.current.endStroke();
+    });
+    act(() => result.current.stop());
+
+    expect(result.current.surface.current).toBeNull();
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(saveTexture).not.toHaveBeenCalled();
+  });
+
+  it('refuses to paint when the model cannot be painted', () => {
+    const props: PaintSessionOptions = {
+      modelId: 'model-4',
+      object: paintableMesh(),
+      canPaint: false,
+      onSaved: vi.fn(),
+    };
+    const { result } = renderHook((p: PaintSessionOptions) => usePaintSession(p), {
+      initialProps: props,
+    });
+
+    act(() => result.current.start());
+    expect(result.current.enabled).toBe(false);
+    expect(result.current.surface.current).toBeNull();
+  });
+});

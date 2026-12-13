@@ -5,13 +5,13 @@
  * rules (refs/immutability/set-state-in-effect) assume a pure render function,
  * so they are disabled here on purpose — the same exception ModelScene takes.
  */
-/* eslint-disable react-hooks/refs, react-hooks/set-state-in-effect */
+/* eslint-disable react-hooks/refs */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Mesh, Object3D } from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import { DEFAULT_BRUSH, type BrushSettings } from './engine';
 import { TextureApiError, saveTexture } from './paint-api';
-import { createPaintSurface, surfaceToPng, type PaintSurface } from './surface';
+import { createPaintSurface, type PaintSurface } from './surface';
 
 /**
  * Paint mode of the viewer (step 6.5a, ADR 0010 §8/§10).
@@ -51,50 +51,78 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
   const [canRedo, setCanRedo] = useState(false);
   const [dirty, setDirty] = useState(false);
   const surfaceRef = useRef<PaintSurface | null>(null);
+  // The object the current surface belongs to: a reload of the GLB (after a
+  // save) replaces the scene graph, and the session has to move onto it.
+  const surfaceObjectRef = useRef<object | null>(null);
 
-  // The surface lives as long as the paint mode is on AND the model object is
-  // the same instance (a reload after saving replaces it).
-  useEffect(() => {
-    if (!enabled || !object || !canPaint) {
-      return undefined;
-    }
-
-    const surface = createPaintSurface(object);
+  /**
+   * Creates the surface for `target` and resets the session state.
+   *
+   * TD-53: the surface is created ONCE per paint session — from `start()` and
+   * from the "the GLB was reloaded" branch below. It is deliberately not a
+   * `useEffect` body with `[enabled, object, canPaint]` dependencies: that
+   * re-created the surface on every dependency flip and the previous
+   * `dispose()` cleared the shared canvas.
+   */
+  const attachSurface = useCallback((target: Object3D) => {
+    surfaceRef.current?.dispose();
+    const surface = createPaintSurface(target);
     surfaceRef.current = surface;
+    surfaceObjectRef.current = target;
     setRevision((value) => value + 1);
     setCanUndo(false);
     setCanRedo(false);
     setDirty(false);
-    if (!surface) {
-      setError('У модели нет текстуры baseColor — рисовать некуда.');
-    } else {
-      setError(null);
-    }
-
-    return () => {
-      surface?.dispose();
-      surfaceRef.current = null;
-    };
-  }, [enabled, object, canPaint]);
+    setError(
+      surface ? null : 'У модели нет текстуры baseColor — рисовать некуда.',
+    );
+    return surface;
+  }, []);
 
   const start = useCallback(() => {
-    if (!canPaint) {
+    if (!canPaint || !object) {
       return;
     }
 
     setStatus('idle');
-    setError(null);
     setEnabled(true);
-  }, [canPaint]);
+    // The old markers are cheap to re-read, but the session starts from the
+    // pixels of the object the user is looking at right now.
+    attachSurface(object);
+  }, [attachSurface, canPaint, object]);
 
   const stop = useCallback(() => {
     // Leaving the mode drops unsaved pixels on purpose (the original map is
     // restored by dispose); the UI asks for confirmation first.
+    surfaceRef.current?.dispose();
+    surfaceRef.current = null;
+    surfaceObjectRef.current = null;
     setEnabled(false);
     setErase(false);
     setStatus('idle');
     setError(null);
   }, []);
+
+  // Lifecycle: a NEW object instance (the GLB was reloaded after a save) moves
+  // the session onto it exactly once; unmount disposes. `canPaint` is
+  // intentionally not a dependency — it only gates starting/pointer input, and
+  // flipping it must never touch (or blank) a live surface.
+  useEffect(() => {
+    if (!enabled || !object || surfaceObjectRef.current === object) {
+      return;
+    }
+
+    attachSurface(object);
+  }, [attachSurface, enabled, object]);
+
+  useEffect(
+    () => () => {
+      surfaceRef.current?.dispose();
+      surfaceRef.current = null;
+      surfaceObjectRef.current = null;
+    },
+    [],
+  );
 
   const syncHistory = useCallback(() => {
     const engine = surfaceRef.current?.engine;
@@ -166,7 +194,9 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
     setStatus('saving');
     setError(null);
     try {
-      const blob = await surfaceToPng(surface);
+      // exportPng() flushes the engine's pending dirty rectangle first, so the
+      // blob always reflects the last stroke (TD-53).
+      const blob = await surface.exportPng();
       const version = await saveTexture({
         modelId,
         blob,

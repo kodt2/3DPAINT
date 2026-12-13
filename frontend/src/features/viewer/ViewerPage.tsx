@@ -183,7 +183,10 @@ function ViewerModel({ id }: { id: string }) {
     },
   });
   const paintHandlers = usePaintPointer({
-    active: paint.enabled,
+    // Only while the model can be painted: once a save puts it into Processing
+    // the object on screen is stale, and a stroke would land on a texture the
+    // server is about to replace.
+    active: paint.enabled && canPaint,
     surface: paint.surface,
     onBegin: paint.beginStroke,
     onStroke: paint.strokeTo,

@@ -25,15 +25,19 @@ function paintableCube(): ArrayBuffer {
 }
 
 /**
- * Colour statistics of a preview image: the average of the model's pixels and
- * the number of strongly-red ones. A thin brush stroke changes an average by a
- * few units but produces hundreds of unmistakably red pixels, so the count is
- * the assertion and the average is reported for context.
+ * Colour statistics of a preview image: the averages of the model's pixels, the
+ * number of strongly-red ones and the *red dominance* (r - max(g, b)).
+ *
+ * The dominance is the metric that actually moves: the original cube is a lit
+ * white surface whose red channel is already high (~180), so painting it red
+ * makes the average RED CHANNEL go DOWN, not up. What changes is that red wins
+ * over green/blue, which is exactly what "the preview contains the painted
+ * colour" means.
  */
 async function previewColour(
   page: Page,
   url: string,
-): Promise<{ red: number; green: number; blue: number; redPixels: number }> {
+): Promise<{ red: number; green: number; blue: number; redness: number; redPixels: number }> {
   const response = await page.request.get(url);
   expect(response.ok()).toBe(true);
   const buffer = Buffer.from(await response.body());
@@ -42,6 +46,7 @@ async function previewColour(
   let red = 0;
   let green = 0;
   let blue = 0;
+  let dominance = 0;
   let count = 0;
   let redPixels = 0;
   for (let i = 0; i < data.length; i += 4) {
@@ -51,6 +56,7 @@ async function previewColour(
     red += data[i];
     green += data[i + 1];
     blue += data[i + 2];
+    dominance += data[i] - Math.max(data[i + 1], data[i + 2]);
     count += 1;
     if (data[i] > 140 && data[i] - data[i + 1] > 40 && data[i] - data[i + 2] > 40) {
       redPixels += 1;
@@ -58,11 +64,12 @@ async function previewColour(
   }
 
   return count === 0
-    ? { red: 0, green: 0, blue: 0, redPixels: 0 }
+    ? { red: 0, green: 0, blue: 0, redness: 0, redPixels: 0 }
     : {
         red: Math.round(red / count),
         green: Math.round(green / count),
         blue: Math.round(blue / count),
+        redness: Math.round(dominance / count),
         redPixels,
       };
 }
@@ -82,13 +89,17 @@ async function drawStrokes(page: Page) {
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
 
-  const left = box!.x + box!.width * 0.33;
-  const right = box!.x + box!.width * 0.67;
-  const top = box!.y + box!.height * 0.38;
-  const bottom = box!.y + box!.height * 0.62;
+  const left = box!.x + box!.width * 0.25;
+  const right = box!.x + box!.width * 0.75;
+  const top = box!.y + box!.height * 0.26;
+  const bottom = box!.y + box!.height * 0.74;
 
-  for (let row = 0; row <= 2; row += 1) {
-    const y = top + ((bottom - top) * row) / 2;
+  // Five bands across the two front faces: a small stroke is a few hundred
+  // texels out of a million and moves the average colour of a 512x512 preview
+  // by less than a unit, which makes the assertion below flaky rather than
+  // meaningful.
+  for (let row = 0; row <= 4; row += 1) {
+    const y = top + ((bottom - top) * row) / 4;
     await page.mouse.move(left, y);
     await page.mouse.down();
     for (let x = left; x <= right; x += 6) {
@@ -99,12 +110,18 @@ async function drawStrokes(page: Page) {
 }
 
 test.describe('paint slice 1', () => {
-  // OPEN (TD-53): the strokes reach the engine (the panel shows "несохранённые
-  // изменения", the save creates and applies a version, Processing rebuilds the
-  // GLB with the texture), but the exported PNG is pure white — the working
-  // canvas never receives the flushed pixels. The version/conflict/no-UV tests
-  // below cover the rest of slice 1. Re-enable when TD-53 is fixed.
-  test.fixme('draw, save, rebuild: the preview contains the painted colour', async ({ page }) => {
+  // TD-53 regression: the test below used to be `test.fixme` because the
+  // saved PNG was white. Two independent defects produced that symptom:
+  //  1) the surface was re-created by an effect and its `dispose()` reset the
+  //     shared canvas to 1x1 (fixed in surface.ts/usePaint.ts — the surface is
+  //     created once per session, dispose keeps the canvas, the export flushes
+  //     the pending dirty rect);
+  //  2) the *test* set the brush colour through a raw `input.value` write, which
+  //     React's controlled input ignores — the stroke was saved in the default
+  //     purple (#8a2be2), so "red pixels" was 0 even though the paint was there.
+  //     The colour is now set through the native setter below, exactly as a real
+  //     user edit reaches React.
+  test('draw, save, rebuild: the preview contains the painted colour', async ({ page }) => {
     const login = uniqueLogin('paint');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
@@ -129,12 +146,19 @@ test.describe('paint slice 1', () => {
     const panel = page.getByRole('region', { name: 'Панель рисования' });
     await expect(panel).toBeVisible();
 
-    // Bright red so the preview comparison is unambiguous.
+    // Bright red so the preview comparison is unambiguous. A controlled React
+    // input ignores a plain `input.value = ...`: the native setter updates the
+    // tracker React compares against, so the `input` event really commits.
     await panel.getByLabel('Цвет кисти').evaluate((input: HTMLInputElement) => {
-      input.value = '#ff0000';
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )?.set;
+      setter?.call(input, '#ff0000');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    await expect(panel.getByLabel('Цвет кисти')).toHaveValue('#ff0000');
 
     // A wide brush, so the stroke covers a visible part of the face.
     const size = panel.getByRole('slider').first();
@@ -163,15 +187,12 @@ test.describe('paint slice 1', () => {
     });
     const after = await detailAfter.json();
     const afterPreview = await previewColour(page, after.thumbnailUrl);
-    // The painted stroke must be visible: hundreds of red pixels where there
-    // were none before (the original cube is white).
+    // The painted stroke must be visible: thousands of red pixels where there
+    // were none before, and a red-dominant model instead of a neutral one.
     expect(beforePreview.redPixels).toBe(0);
-    // The painted strokes must be visible in the rebuilt preview: either as
-    // clearly red pixels, or as a measurable lift of the red channel (the
-    // preview is lit and antialiased, so the count can be small).
-    const redLift = afterPreview.red - beforePreview.red;
+    expect(beforePreview.redness).toBeLessThan(5);
     expect(afterPreview.redPixels).toBeGreaterThan(20);
-    expect(redLift).toBeGreaterThan(3);
+    expect(afterPreview.redness - beforePreview.redness).toBeGreaterThan(20);
   });
 
   test('a stale baseVersion is refused with the current version', async ({ page }) => {
