@@ -2,7 +2,8 @@
 """Report-only S3 <-> DB audit (step 6.3 item 5).
 
 Lists every object in the bucket and every object key the Models database
-references (original / processed GLB / preview), then prints the difference:
+references (original / processed GLB / preview / every saved paint version),
+then prints the difference:
 
   * orphaned  — in S3 but referenced by no row (leftovers of an interrupted
     upload, a failed conversion or a manual delete);
@@ -51,9 +52,17 @@ def db_keys(project: str, values: dict[str, str]) -> tuple[set[str], dict[str, s
     The status matters because a Failed row may legitimately have no object:
     when complete() rejects an upload (422) it deletes the object on purpose
     and keeps the row so the user sees the reason (RUNBOOK §6).
+
+    Paint versions (step 6.5a, ADR 0010) live in their own table: a Pending
+    version may legitimately have no object yet (the row is created before the
+    presigned PUT), and a Failed one may have none either. Applied/Superseded
+    versions must have theirs.
     """
     columns = ", ".join(f'"{field}"' for field in FIELDS)
-    sql = f'SELECT {columns}, "status" FROM "Models";'
+    sql = (
+        f'SELECT {columns}, "status" FROM "Models";'
+        ' SELECT "object_key", "status" FROM "ModelTextures";'
+    )
     result = subprocess.run(
         [
             "docker", "compose", "-p", project,
@@ -103,9 +112,12 @@ def main() -> int:
     keys_s3 = s3_keys(values)
     orphaned = sorted(keys_s3 - keys_db)
     absent = sorted(keys_db - keys_s3)
-    # A Failed row's object was deleted by complete() on purpose.
-    missing = [key for key in absent if status_by_key.get(key) != "Failed"]
-    expected_absent = [key for key in absent if status_by_key.get(key) == "Failed"]
+    # A Failed model row's object was deleted by complete() on purpose; a paint
+    # version row exists before its object does (Pending) and a Failed version
+    # has none either.
+    ALLOWED_ABSENT = {"Failed", "Pending"}
+    missing = [key for key in absent if status_by_key.get(key) not in ALLOWED_ABSENT]
+    expected_absent = [key for key in absent if status_by_key.get(key) in ALLOWED_ABSENT]
 
     print("storage audit (report only, nothing is deleted)")
     print(f"  objects in S3 : {len(keys_s3)}")
@@ -119,7 +131,7 @@ def main() -> int:
     for key in missing[:50]:
         print(f"    ! {key}")
     if expected_absent:
-        print(f"  Failed rows without an object (expected): {len(expected_absent)}")
+        print(f"  rows without an object (expected: Failed/Pending): {len(expected_absent)}")
 
     if os.environ.get("AUDIT_JSON"):
         print(json.dumps({"orphaned": orphaned, "missing": missing}))

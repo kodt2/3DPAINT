@@ -85,6 +85,10 @@ test.describe('paint load run', () => {
   test('sequential saves: PNG size and rebuild time', async ({ page }) => {
     test.setTimeout(45 * 60_000);
 
+    // A load run must fail with a clear message instead of waiting for the
+    // (deliberately huge) test timeout if the viewer gets stuck.
+    page.setDefaultTimeout(60_000);
+
     const login = uniqueLogin('paint-load');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
@@ -107,16 +111,23 @@ test.describe('paint load run', () => {
     // A wide brush: the same area in every save, so PNG sizes stay comparable.
     await panel.getByRole('slider').first().fill('48');
 
-    const colours = ['#8a2be2', '#00f0ff', '#ff7b9f', '#fbbf24', '#7cf4ca', '#ff0000'];
+    // The brush presets (BRUSH_PRESETS): every iteration paints with a
+    // different colour through the real panel control.
+    const colours = ['#8a2be2', '#00f0ff', '#ff7b9f', '#fbbf24', '#7cf4ca', '#f1f4ff', '#0d0d12'];
     const samples: Sample[] = [];
 
     for (let i = 1; i <= SAVES; i += 1) {
       const colour = colours[(i - 1) % colours.length];
+      console.log(`save ${i}/${SAVES}: colour ${colour}`);
       await panel
         .getByRole('button', { name: `Цвет ${colour}` })
         .click();
 
       await drawStroke(page, i);
+      const viewerError = page.locator('.viewer-error');
+      if ((await viewerError.count()) > 0) {
+        console.log(`save ${i}/${SAVES}: viewer overlay: ${await viewerError.innerText()}`);
+      }
       await expect(panel.getByText('Есть несохранённые изменения')).toBeVisible();
 
       const started = Date.now();
