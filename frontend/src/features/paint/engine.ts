@@ -123,22 +123,26 @@ export function parseColor(color: string): [number, number, number] {
 }
 
 /**
- * UV -> texel. UVs outside [0, 1] wrap (tiling textures do exist); the result
- * is clamped to the last texel so a point on the far edge does not fall off.
+ * UV -> texel (step 6.5c, TD-56).
+ *
+ * glTF puts **v = 0 at the TOP row** of the texture and three.js sets
+ * `flipY = false` for it, so the canvas row of a hit is `v * height`. The old
+ * `1 - v` mirrored every stroke vertically — invisible on a symmetric cube,
+ * and a real "the line appears somewhere else" bug on a character.
+ *
+ * UVs outside [0, 1] wrap (tiling textures do exist; Mario's body texture
+ * repeats three times horizontally). The last row/column is clamped so an
+ * exact 1.0 does not fall off the canvas.
  */
 export function uvToPixel(uv: UvPoint, width: number, height: number): { x: number; y: number } {
   const wrap = (value: number) => value - Math.floor(value);
-  const clampRow = (value: number) => Math.min(height - 1, Math.max(0, Math.floor(value)));
-
-  // v is flipped (graphics convention: v=0 is the bottom row). The exact
-  // endpoints stay exact — v=1 is the top row, not the wrapped seam — and only
-  // values outside [0,1] (a tiling texture) are wrapped.
-  const flipped = uv.v >= 0 && uv.v <= 1 ? 1 - uv.v : 1 - wrap(uv.v);
+  const clampIndex = (value: number, size: number) =>
+    Math.min(size - 1, Math.max(0, Math.floor(value)));
 
   return {
     // u = 1 wraps to 0: on a tiling texture that is the same column.
-    x: Math.min(width - 1, Math.max(0, Math.floor(wrap(uv.u) * width))),
-    y: clampRow(flipped * height),
+    x: clampIndex(wrap(uv.u) * width, width),
+    y: clampIndex(wrap(uv.v) * height, height),
   };
 }
 

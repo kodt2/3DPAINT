@@ -19,6 +19,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import sharp from 'sharp';
 import { createPaintSurface } from './surface';
+import { uvToPixel } from './engine';
 import { installFakeCanvas } from '../../test/fake-canvas';
 
 interface Decoded {
@@ -87,6 +88,54 @@ describe('paint surface -> PNG export (TD-53)', () => {
     // is no longer the white seed it started from.
     expect(png.countColour(255, 0, 0)).toBeGreaterThan(1000);
     expect(png.nonWhite).toBeGreaterThan(1000);
+  });
+
+  it('keeps the texture orientation: v = 0 is the top row (TD-56)', async () => {
+    // Asymmetric seeded texture: four horizontal bands, top -> bottom.
+    const bands: [number, number, number][] = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [255, 255, 0],
+    ];
+    const pixels = new Uint8ClampedArray(4 * 4 * 4);
+    for (let row = 0; row < 4; row += 1) {
+      for (let col = 0; col < 4; col += 1) {
+        const i = (row * 4 + col) * 4;
+        pixels[i] = bands[row][0];
+        pixels[i + 1] = bands[row][1];
+        pixels[i + 2] = bands[row][2];
+        pixels[i + 3] = 255;
+      }
+    }
+
+    // A 4x4 image is below the 512 px threshold, so the working canvas is the
+    // 1024 default: the bands are upscaled, but their ORDER must not change.
+    const source = { width: 4, height: 4, rgba: [0, 0, 0, 255] as [number, number, number, number], pixels };
+    const material = new THREE.MeshStandardMaterial({
+      map: new THREE.Texture(source as unknown as HTMLImageElement),
+    });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+
+    const layer = createPaintSurface(mesh);
+    expect(layer).not.toBeNull();
+
+    // The seeded canvas keeps band order: the top quarter is the first band.
+    const canvas = layer!.texture.image as HTMLCanvasElement;
+    const top = canvas.getContext('2d')!.getImageData(8, 8, 1, 1).data;
+    const bottom = canvas.getContext('2d')!.getImageData(8, 1015, 1, 1).data;
+    expect([top[0], top[1], top[2]]).toEqual([255, 0, 0]);
+    expect([bottom[0], bottom[1], bottom[2]]).toEqual([255, 255, 0]);
+
+    // A stroke at v = 0.75 lands in the bottom quarter, not the top one.
+    const texel = uvToPixel({ u: 0.5, v: 0.75 }, layer!.width, layer!.height);
+    layer!.engine.strokeTo(texel, texel, { color: '#ffffff', radius: 20, hardness: 1, opacity: 1 });
+    layer!.flush();
+
+    const painted = canvas.getContext('2d')!.getImageData(texel.x, texel.y, 1, 1).data;
+    expect([painted[0], painted[1], painted[2]]).toEqual([255, 255, 255]);
+    // Still the same canvas the material samples.
+    expect((mesh.material as THREE.MeshStandardMaterial).map).toBe(layer!.texture);
   });
 
   it('flushes a pending dirty rectangle before exporting', async () => {
