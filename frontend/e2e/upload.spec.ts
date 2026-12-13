@@ -99,7 +99,9 @@ test.describe('SPA presigned upload panel (step 5.3)', () => {
     await expect(doneRow).toHaveCount(1, { timeout: 60_000 });
     // The panel invalidates the models query: the card appears without a reload.
     await expect(grid.getByRole('heading', { name: 'upload-ok.glb' })).toBeVisible();
-    await expect(grid.getByRole('link', { name: 'Открыть 3D' })).toBeVisible();
+    // Step 6.5c-1: the card menu now reads «Открыть» (плюс «Скачать модель»/
+    // «Версии»), so match the prefix instead of the old exact label.
+    await expect(grid.getByRole('link', { name: /^Открыть/ })).toBeVisible();
 
     // The uploaded model opens in the viewer (step 5.3 acceptance flow).
     // 3c.7b-3: the queue row of the open drawer carries its own «Открыть»

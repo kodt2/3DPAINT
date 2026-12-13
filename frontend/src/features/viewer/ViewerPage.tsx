@@ -226,6 +226,14 @@ function ViewerModel({ id }: { id: string }) {
     if (modelExtension(model.name) !== '.glb' || !webglOk) {
       return;
     }
+    if (model.status === 'Failed') {
+      // A rejected upload has no processed GLB and never will: show the reason
+      // instead of an endless "Загрузка…" (the library card shows it too).
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot on a terminal status
+      failLoad(new GlbLoadError(model.failureReason ?? 'Модель не была обработана.', 'parse'));
+      return;
+    }
+
     if (!activeGlbUrl) {
       const missingForADifferentReason =
         (selection === 'original' && versions !== null) ||
@@ -233,7 +241,6 @@ function ViewerModel({ id }: { id: string }) {
       if (missingForADifferentReason) {
         // The DTO/versions say the object exists but no URL came back: the old
         // defensive error, so the viewer never hangs silently.
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- defensive error state, one-shot
         failLoad(new Error('missing downloadUrl'));
         return;
       }
@@ -245,6 +252,9 @@ function ViewerModel({ id }: { id: string }) {
     }
     const controller = new AbortController();
     let cancelled = false;
+    // The marker is set once per canvas; without clearing it a version switch
+    // would look "drawn" before the new GLB arrives.
+    wrapperRef.current?.removeAttribute('data-viewer-drawn');
     // The GLB state machine must be reset when a fresh DTO arrives (the
     // presigned-URL retry path) — an effect-level reset is the only place
     // where "model changed" is observable.

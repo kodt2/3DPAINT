@@ -58,6 +58,7 @@ test('the model list DTO contains no internal addresses, S3 keys or owner data',
       'name',
       'sizeBytes',
       'status',
+      'textureVersions',
       'thumbnailUrl',
     ].sort(),
   );
