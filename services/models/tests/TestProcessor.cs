@@ -68,7 +68,25 @@ public sealed class TestProcessor
             using var scope = _scopeFactory.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var model = await context.Models.FirstOrDefaultAsync(m => m.id == modelId);
-            if (model is null || model.status != ModelStatus.Processing)
+            if (model is null)
+            {
+                // Deleted before the worker got to it: nothing to apply.
+                continue;
+            }
+
+            if (model.status == ModelStatus.Uploaded)
+            {
+                // The fake publisher is called INSIDE complete()'s transaction,
+                // so the id can be dequeued before that transaction commits and
+                // the row still reads Uploaded. Dropping it here lost the event
+                // for good and left the model in Processing (the 5-concurrent-
+                // complete test hit this regularly). Put it back and let the
+                // next drain — the one DrainUntilAsync polls for — apply it.
+                _pending.Enqueue(modelId);
+                return processed;
+            }
+
+            if (model.status != ModelStatus.Processing)
             {
                 continue;
             }
@@ -111,7 +129,21 @@ public sealed class TestProcessor
             var model = await context.Models.FirstOrDefaultAsync(m => m.id == item.ModelId);
             var texture = await context.ModelTextures
                 .FirstOrDefaultAsync(t => t.model_id == item.ModelId && t.version == item.Version);
-            if (model is null || texture is null || model.status != ModelStatus.Processing)
+            if (model is null || texture is null)
+            {
+                continue;
+            }
+
+            if (model.status == ModelStatus.Ready)
+            {
+                // Same publish-before-commit window as DrainAsync: the model is
+                // still Ready until complete() commits and moves it to
+                // Processing. Re-queue instead of dropping the rebuild.
+                _pendingTextures.Enqueue(item);
+                return processed;
+            }
+
+            if (model.status != ModelStatus.Processing)
             {
                 continue;
             }
