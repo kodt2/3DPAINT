@@ -95,12 +95,14 @@ function fill(bitmap: Bitmap, rgba: [number, number, number, number], x: number,
   }
 }
 
-/** Source images used by the tests: a solid-colour bitmap of any size. */
+/** Source images used by the tests: a solid colour or a real bitmap. */
 export interface FakeImageSource {
   width: number;
   height: number;
-  /** RGBA of every pixel of the source. */
+  /** RGBA of every pixel of the source (ignored when `pixels` is given). */
   rgba: [number, number, number, number];
+  /** Optional row-major RGBA bitmap (asymmetric fixtures — orientation tests). */
+  pixels?: Uint8ClampedArray;
 }
 
 function isFakeSource(source: unknown): source is FakeImageSource {
@@ -130,6 +132,24 @@ function drawImage(
   for (let row = y0; row < y1; row += 1) {
     for (let col = x0; col < x1; col += 1) {
       const i = (row * bitmap.width + col) * 4;
+      if (source.pixels) {
+        // Nearest-neighbour sampling of the fixture bitmap: orientation must be
+        // preserved exactly (that is what the paint tests assert).
+        const srcRow = Math.min(
+          source.height - 1,
+          Math.max(0, Math.floor(((row - dy) / Math.max(1, dh)) * source.height)),
+        );
+        const srcCol = Math.min(
+          source.width - 1,
+          Math.max(0, Math.floor(((col - dx) / Math.max(1, dw)) * source.width)),
+        );
+        const s = (srcRow * source.width + srcCol) * 4;
+        bitmap.data[i] = source.pixels[s];
+        bitmap.data[i + 1] = source.pixels[s + 1];
+        bitmap.data[i + 2] = source.pixels[s + 2];
+        bitmap.data[i + 3] = source.pixels[s + 3];
+        continue;
+      }
       bitmap.data[i] = source.rgba[0];
       bitmap.data[i + 1] = source.rgba[1];
       bitmap.data[i + 2] = source.rgba[2];

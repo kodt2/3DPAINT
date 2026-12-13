@@ -22,11 +22,18 @@ function pixel(buffer: PaintBuffer, x: number, y: number) {
 }
 
 describe('uvToPixel', () => {
-  it('maps the UV corners to the texel corners', () => {
-    // v is flipped: (0,0) is the bottom-left of the texture, (0,1) the top-left.
-    expect(uvToPixel({ u: 0, v: 0 }, 64, 64)).toEqual({ x: 0, y: 63 });
+  it('maps the UV corners to the texel corners (glTF: v = 0 is the top row)', () => {
+    // TD-56: glTF textures are sampled with v = 0 at the TOP and the viewer
+    // sets flipY = false, so (0,0) is the top-left texel. A vertical mirror
+    // here is invisible on a symmetric cube and wrong on a character.
+    expect(uvToPixel({ u: 0, v: 0 }, 64, 64)).toEqual({ x: 0, y: 0 });
+    expect(uvToPixel({ u: 0, v: 0.25 }, 64, 64)).toEqual({ x: 0, y: 16 });
+    // Exactly 1.0 is the seam: with repeat wrapping the GPU samples texel 0 of
+    // the next tile, which is texel 0 of this one (same as u = 1).
     expect(uvToPixel({ u: 0, v: 1 }, 64, 64)).toEqual({ x: 0, y: 0 });
-    expect(uvToPixel({ u: 0.999, v: 0.999 }, 64, 64)).toEqual({ x: 63, y: 0 });
+    expect(uvToPixel({ u: 0.999, v: 0.999 }, 64, 64)).toEqual({ x: 63, y: 63 });
+    // Asymmetric anchor: a hit at v = 0.25 must land in the first quarter.
+    expect(uvToPixel({ u: 0.25, v: 0.25 }, 64, 64)).toEqual({ x: 16, y: 16 });
   });
 
   it('wraps UVs outside [0,1] (tiling textures)', () => {
