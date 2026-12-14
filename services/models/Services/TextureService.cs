@@ -321,6 +321,13 @@ public sealed class TextureService : ITextureService
             }
         }
 
+        // Verification filled size/width/height on the tracked rows; persist it
+        // before the status UPDATE below (which is raw SQL and bypasses the
+        // change tracker). Without this the published event carried
+        // sizeBytes = 0, which the worker's contract rejects — the model then
+        // sat in Processing forever (found by the multi-material e2e run).
+        await _context.SaveChangesAsync(ct);
+
         using var transaction = await _context.Database.BeginTransactionAsync(ct);
 
         // Previous current versions step down (history is append-only, nothing
