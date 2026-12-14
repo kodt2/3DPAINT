@@ -43,6 +43,10 @@ export type PaintStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSessionOptions) {
   const [enabled, setEnabled] = useState(false);
+  // 6.5c-2 (TD-60): one finger / one left button cannot both draw and rotate.
+  // «Кисть» paints, «Камера» gives the pointer back to OrbitControls — the
+  // explicit toggle touch devices need (desktop keeps Alt/right-drag too).
+  const [mode, setMode] = useState<'draw' | 'orbit'>('draw');
   const [brush, setBrush] = useState<BrushSettings>(DEFAULT_BRUSH);
   const [erase, setErase] = useState(false);
   const [status, setStatus] = useState<PaintStatus>('idle');
@@ -128,6 +132,7 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
     surfaceRef.current = null;
     surfaceObjectRef.current = null;
     setEnabled(false);
+    setMode('draw');
     setErase(false);
     setStatus('idle');
     setError(null);
@@ -282,6 +287,8 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
       enabled,
       start,
       stop,
+      mode,
+      setMode,
       brush,
       setBrush,
       erase,
@@ -307,6 +314,7 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
       enabled,
       start,
       stop,
+      mode,
       brush,
       erase,
       undo,

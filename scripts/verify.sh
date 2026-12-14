@@ -81,11 +81,14 @@ wait_for_openapi() {
 run() {
   local name="$1"
   shift
-  local start rc
+  local start rc started elapsed
   printf '\n===== %s =====\n' "$name" >>"$log"
   start=$(( $(wc -l <"$log") + 1 ))
+  started=$SECONDS
   "$@" >>"$log" 2>&1
   rc=$?
+  elapsed=$((SECONDS - started))
+  printf '[TIME] %-35s %4ds\n' "$name" "$elapsed" | tee -a "$log"
   if [ "$rc" -ne 0 ]; then
     failed=1
     printf '\n--- FAIL: %s (exit %d) ---\n' "$name" "$rc"

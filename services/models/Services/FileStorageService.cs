@@ -76,19 +76,55 @@ public class FileStorageService : IFileStorageService
         }
     }
 
+    /// <summary>
+    /// Deletes everything S3 keeps for a model: the original upload, the
+    /// processed GLB (the current <c>processed/model.glb</c> and every
+    /// immutable <c>processed/v{N}/model.glb</c>), the previews
+    /// (<c>preview/…</c> and <c>preview/v{N}/preview.webp</c>) and every paint
+    /// version texture (step 6.5c-2, TD-63: the version keys were added in
+    /// 6.5c-1 and the delete path did not know about them, so removing a model
+    /// left its rebuilt GLBs and previews orphaned in storage).
+    /// Texture rows are removed by the cascade, so their keys are collected
+    /// here BEFORE the database delete.
+    /// </summary>
     public async Task DeleteFileAsync(Model model, CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation(
-            ">>> [S3 DELETE] Model {ModelId}: original {OriginalObjectKey}, preview {PreviewObjectKey}",
-            model.id,
-            model.original_object_key,
-            model.preview_object_key ?? "<none>");
+        var textureKeys = await _context.ModelTextures
+            .Where(t => t.model_id == model.id)
+            .Select(t => new { t.object_key, t.glb_key, t.preview_key })
+            .ToListAsync(cancellationToken);
 
-        await DeleteObjectAsync(model.original_object_key, cancellationToken);
-
+        var keys = new List<string> { model.original_object_key };
+        if (!string.IsNullOrWhiteSpace(model.glb_object_key))
+        {
+            keys.Add(model.glb_object_key);
+        }
         if (!string.IsNullOrWhiteSpace(model.preview_object_key))
         {
-            await DeleteObjectAsync(model.preview_object_key, cancellationToken);
+            keys.Add(model.preview_object_key);
+        }
+        foreach (var row in textureKeys)
+        {
+            keys.Add(row.object_key);
+            if (!string.IsNullOrWhiteSpace(row.glb_key))
+            {
+                keys.Add(row.glb_key);
+            }
+            if (!string.IsNullOrWhiteSpace(row.preview_key))
+            {
+                keys.Add(row.preview_key);
+            }
+        }
+
+        _logger.LogInformation(
+            ">>> [S3 DELETE] Model {ModelId}: {Count} object(s) ({Keys})",
+            model.id,
+            keys.Count,
+            string.Join(", ", keys));
+
+        foreach (var key in keys.Distinct(StringComparer.Ordinal))
+        {
+            await DeleteObjectAsync(key, cancellationToken);
         }
     }
 

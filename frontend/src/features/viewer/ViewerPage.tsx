@@ -334,12 +334,33 @@ function ViewerModel({ id }: { id: string }) {
     // Only while the model can be painted: once a save puts it into Processing
     // the object on screen is stale, and a stroke would land on a texture the
     // server is about to replace.
-    active: paint.enabled && canPaint,
+    active: paint.enabled && canPaint && paint.mode === 'draw',
     surface: paint.surface,
     onBegin: paint.beginStroke,
     onStroke: paint.strokeTo,
     onEnd: paint.endStroke,
   });
+
+  /**
+   * Entering paint mode always edits the LATEST version (6.5c-2): the brush
+   * writes over the current texture, so starting from an old version would
+   * silently repaint history. The selector is disabled while painting.
+   */
+  function startPainting() {
+    if (selection !== 'latest') {
+      selectVersion('latest');
+    }
+    paint.start();
+  }
+
+  /** «Редактируется: версия N (последняя)» — what the brush writes over. */
+  const editedVersionLabel = useMemo(() => {
+    const latest = versions?.versions?.find((entry) => entry.isCurrent);
+    const number = latest?.version ?? currentVersion?.version ?? 0;
+    return number > 0
+      ? `Редактируется: версия ${number} (последняя)`
+      : 'Редактируется: последняя версия';
+  }, [versions, currentVersion]);
 
   function handleReloadScene() {
     wrapperRef.current?.removeAttribute('data-viewer-drawn');
@@ -352,7 +373,7 @@ function ViewerModel({ id }: { id: string }) {
   }
   if (detailStatus === 'error') {
     return (
-      <main className="page viewer-page">
+      <main className={'page viewer-page' + (paint.enabled ? ' viewer-painting' : '')}>
         <p role="alert">Не удалось получить модель.</p>
         <p>
           <Link to="/library">← В библиотеку</Link>
@@ -380,6 +401,7 @@ function ViewerModel({ id }: { id: string }) {
         <div className="viewer-actions">
           <button
             type="button"
+            className="viewer-action-secondary"
             onClick={() => controlsRef.current?.reset()}
             disabled={glbStatus !== 'ready'}
           >
@@ -398,7 +420,7 @@ function ViewerModel({ id }: { id: string }) {
             type="button"
             className={'paint-toggle' + (paint.enabled ? ' paint-toggle-active' : '')}
             aria-pressed={paint.enabled}
-            onClick={() => (paint.enabled ? paint.stop() : paint.start())}
+            onClick={() => (paint.enabled ? paint.stop() : startPainting())}
             disabled={!canPaint && !paint.enabled}
             title={
               canPaint
@@ -416,6 +438,10 @@ function ViewerModel({ id }: { id: string }) {
               aria-label="Версия модели"
               value={selection === 'latest' ? 'latest' : String(selection)}
               onChange={(event) => selectVersion(event.target.value)}
+              // Painting edits the newest version, so the version cannot move
+              // under the brush: it is fixed until the mode is left (6.5c-2).
+              disabled={paint.enabled}
+              title={paint.enabled ? 'Пока вы рисуете, версия зафиксирована' : undefined}
             >
               <option value="latest">Последняя</option>
               <option value="original">Исходная</option>
@@ -435,6 +461,7 @@ function ViewerModel({ id }: { id: string }) {
           {canDownloadProcessed && (
             <button
               type="button"
+              className="viewer-action-secondary"
               onClick={() => void runDownload(selection, 'glb')}
               disabled={rebuilding}
               title="Пересобранная модель с вшитой покраской"
@@ -442,12 +469,17 @@ function ViewerModel({ id }: { id: string }) {
               Скачать модель
             </button>
           )}
-          <button type="button" onClick={() => void runDownload('original', 'original')}>
+          <button
+            type="button"
+            className="viewer-action-secondary"
+            onClick={() => void runDownload('original', 'original')}
+          >
             Исходный файл
           </button>
           {currentVersion?.version ? (
             <button
               type="button"
+              className="viewer-action-secondary"
               onClick={() => void runDownload(currentVersion.version!, 'png')}
             >
               Текстура PNG
@@ -468,7 +500,7 @@ function ViewerModel({ id }: { id: string }) {
           <p>Обновите браузер или включите аппаратное ускорение.</p>
         </div>
       ) : (
-        <div className="viewer-body">
+        <div className={'viewer-body' + (paint.enabled ? ' viewer-body-paint' : '')}>
           <div ref={wrapperRef} className="viewer-canvas-wrap">
             {glbStatus === 'ready' && object && !contextLost && (
               <ModelScene
@@ -478,11 +510,15 @@ function ViewerModel({ id }: { id: string }) {
                 controlsRef={controlsRef}
                 wrapperRef={wrapperRef}
                 onContextLost={() => setContextLost(true)}
-                paint={{ active: paint.enabled, handlers: paintHandlers }}
+                paint={{ active: paint.enabled && paint.mode === 'draw', handlers: paintHandlers }}
               />
             )}
-            {paint.enabled && (
-              <PaintPanel session={paint} modelId={id} onClose={paint.stop} />
+            {paint.enabled && paint.mode === 'draw' && (
+              <BrushCursor
+                wrapperRef={wrapperRef}
+                radius={paint.brush.radius}
+                textureWidth={paint.surface.current?.width}
+              />
             )}
             {rebuilding && (
               <div className="viewer-loading" role="status">
@@ -515,7 +551,16 @@ function ViewerModel({ id }: { id: string }) {
               </div>
             )}
           </div>
-          {glbStatus === 'ready' && info && <ModelInfoPanel info={info} />}
+          {paint.enabled ? (
+            <PaintPanel
+              session={paint}
+              modelId={id}
+              editedVersionLabel={editedVersionLabel}
+              onClose={paint.stop}
+            />
+          ) : (
+            glbStatus === 'ready' && info && <ModelInfoPanel info={info} />
+          )}
         </div>
       )}
     </main>
@@ -602,4 +647,64 @@ function modelExtension(name: string | null | undefined): string {
   }
   const dot = name.lastIndexOf('.');
   return dot >= 0 ? name.slice(dot).toLowerCase() : '';
+}
+
+/**
+ * Brush cursor (6.5c-2, TD-60): a circle over the model whose diameter follows
+ * the brush size, so "Размер 128 px" is something you can see before painting.
+ *
+ * The ring is a DOM overlay, not a canvas change: the pointer events keep going
+ * to the 3D scene. The texture radius is converted to screen pixels through the
+ * canvas width (the whole texture is assumed to span the model), which is an
+ * approximation on a perspective view — documented in ADR 0010 (поправка
+ * 6.5c-2). It is a hint, not a measurement instrument.
+ */
+function BrushCursor({
+  wrapperRef,
+  radius,
+  textureWidth,
+}: {
+  wrapperRef: React.RefObject<HTMLDivElement | null>;
+  radius: number;
+  textureWidth?: number;
+}) {
+  const [cursor, setCursor] = useState<{ x: number; y: number; diameter: number } | null>(null);
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return undefined;
+    const onMove = (event: PointerEvent) => {
+      const rect = wrapper.getBoundingClientRect();
+      // Whole texture is assumed to span the model (a hint, not a measurement).
+      const scale = textureWidth && textureWidth > 0 ? rect.width / textureWidth : 1;
+      const diameter = Math.min(240, Math.max(8, radius * 2 * scale));
+      setCursor({
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+        diameter,
+      });
+    };
+    const onLeave = () => setCursor(null);
+    wrapper.addEventListener('pointermove', onMove);
+    wrapper.addEventListener('pointerleave', onLeave);
+    return () => {
+      wrapper.removeEventListener('pointermove', onMove);
+      wrapper.removeEventListener('pointerleave', onLeave);
+    };
+  }, [wrapperRef, radius, textureWidth]);
+
+  if (!cursor) return null;
+
+  return (
+    <span
+      className="paint-cursor-ring"
+      data-testid="paint-cursor-ring"
+      aria-hidden="true"
+      style={{
+        transform: `translate(${cursor.x - cursor.diameter / 2}px, ${cursor.y - cursor.diameter / 2}px)`,
+        width: `${cursor.diameter}px`,
+        height: `${cursor.diameter}px`,
+      }}
+    />
+  );
 }

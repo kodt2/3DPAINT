@@ -1,17 +1,20 @@
 /*
- * Paint panel (step 6.5a, ADR 0010 §8) — glass surface on the design tokens,
- * compact enough to sit over the viewer canvas on a laptop and at 390 px.
+ * Paint panel (step 6.5a, ADR 0010 §8; layout 6.5c-2, ADR 0010 поправка
+ * 6.5c-2). It is a COLUMN of the viewer grid, never an overlay: the scene keeps
+ * its full area and no part of the panel covers the centre of the canvas
+ * (asserted by e2e/paint-ui.spec.ts). On a phone the same panel becomes a
+ * bottom sheet under the scene instead of a column next to it.
  */
 
 .paint-panel {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 5;
-  width: min(320px, calc(100% - 24px));
-  max-height: calc(100% - 24px);
+  position: static;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  max-height: min(72vh, 640px);
   overflow-y: auto;
-  padding: 0.85rem;
+  padding: 0.85rem 0.85rem 1.1rem;
   border: 1px solid var(--glass-border);
   border-radius: 14px;
   background: var(--glass-strong);
@@ -223,18 +226,227 @@
   border-color: var(--accent-text, #8a2be2);
 }
 
-/* 390 px: the panel takes the full width under the header. */
-@media (max-width: 768px) {
-  .paint-panel {
-    left: 8px;
-    right: 8px;
-    top: 8px;
-    width: auto;
-  }
-}
-
 /* Crosshair while a stroke is in progress (set by the pointer hook). */
 body.paint-cursor,
 body.paint-cursor canvas {
   cursor: crosshair;
 }
+
+/* --- 6.5c-2 layout: paint mode owns the content area ---------------------- */
+
+/* Desktop: the brush panel is the right column (280–320 px), the scene takes
+   everything else. The model info column is replaced by the panel. */
+.viewer-body-paint {
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 320px);
+  align-items: stretch;
+}
+
+.viewer-body-paint .viewer-canvas-wrap {
+  height: clamp(360px, calc(100dvh - 15rem), 82vh);
+}
+
+.viewer-body-paint .paint-panel {
+  height: clamp(360px, calc(100dvh - 15rem), 82vh);
+  max-height: none;
+}
+
+.paint-panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.paint-icon-button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.paint-icon-button:hover {
+  color: var(--text);
+  border-color: var(--accent-strong);
+}
+
+/* Collapsed: a narrow rail that still keeps the essentials (mode, undo, redo,
+   save, versions) one tap away — the scene gets the width back. */
+.viewer-body-paint:has(.paint-panel-collapsed) {
+  grid-template-columns: minmax(0, 1fr) 72px;
+}
+
+.paint-panel-collapsed {
+  padding: 0.5rem 0.35rem;
+  overflow-x: hidden;
+}
+
+.paint-panel-collapsed .paint-panel-header {
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.paint-panel-collapsed .paint-panel-header h2,
+.paint-panel-collapsed .paint-editing,
+.paint-panel-collapsed .paint-shortcut,
+.paint-panel-collapsed .paint-close {
+  display: none;
+}
+
+.paint-panel-collapsed .paint-panel-body,
+.paint-panel-collapsed .paint-versions,
+.paint-panel-collapsed .paint-save .paint-dirty,
+.paint-panel-collapsed .paint-save .paint-saved {
+  display: none;
+}
+
+/* Collapsed rail: stack the actions vertically so they stay tappable. */
+.paint-panel-collapsed .paint-row-tools,
+.paint-panel-collapsed .paint-save {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+}
+
+.paint-panel-collapsed .paint-tool,
+.paint-panel-collapsed .paint-save-button {
+  width: 100%;
+  min-width: 0;
+  padding: 0.4rem 0.2rem;
+  font-size: 0.7rem;
+}
+
+/* The unsaved marker: a dot next to the title, never the only signal (the text
+   «Есть несохранённые изменения» stays in the body). */
+.paint-unsaved-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 0.4rem;
+  border-radius: 50%;
+  background: var(--accent-text);
+  vertical-align: middle;
+}
+
+.paint-editing {
+  margin: -0.15rem 0 0.5rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.paint-mode {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.15rem;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--field-bg);
+}
+
+.paint-shortcut {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--text-faint);
+}
+
+.paint-panel-body[hidden] {
+  display: none;
+}
+
+/* Brush cursor: a ring over the model, pointer events pass through to the
+   canvas (the size follows the brush size — see BrushCursor). */
+.paint-cursor-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  border: 2px solid var(--accent-text);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+
+body.paint-cursor,
+body.paint-cursor canvas {
+  cursor: crosshair;
+}
+
+/* Tablet / phone (<= 768 px): single column — the scene on top, the panel as a
+   bottom sheet with a compact toolbar. Nothing overlaps the drawing area. */
+@media (max-width: 768px) {
+  .viewer-body-paint,
+  .viewer-body-paint:has(.paint-panel-collapsed) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(240px, 1fr) auto;
+    gap: 0.5rem;
+  }
+
+  /* Paint mode on a phone: the header keeps only the mode switch, the version
+     label and «← В библиотеку» (downloads are a post-painting action), so the
+     scene and the sheet both fit without scrolling the page. */
+  .viewer-painting .viewer-action-secondary {
+    display: none;
+  }
+
+  .viewer-painting .viewer-actions {
+    gap: 0.4rem;
+  }
+
+  .viewer-body-paint .viewer-canvas-wrap {
+    height: clamp(240px, calc(100dvh - 25rem), 52vh);
+  }
+
+  .viewer-body-paint .paint-panel {
+    height: auto;
+    max-height: 46vh;
+    border-radius: 14px;
+    padding: 0.6rem 0.7rem;
+  }
+
+  .paint-panel-collapsed {
+    padding: 0.5rem 0.7rem;
+  }
+
+  .paint-panel-collapsed .paint-panel-header {
+    flex-direction: row;
+  }
+
+  .paint-panel-collapsed .paint-panel-header h2 {
+    display: block;
+    font-size: 0.9rem;
+  }
+
+  /* Keep the primary actions in one row on a phone. */
+  .paint-row-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .paint-shortcut {
+    display: none;
+  }
+}
+
+/* Reading order vs. priority (6.5c-2): the actions a painter needs mid-stroke
+   (undo/redo/save) sit right under the tool switch, the sliders and the version
+   history below them. A phone then never needs a scroll to reach «Сохранить»;
+   `hidden` on the body still removes it from the layout when collapsed. */
+/* The panel is a flex column with a bounded height: nothing inside it may be
+   squeezed to zero (a `overflow-x: auto` row would otherwise collapse to 0 and
+   take the undo/redo buttons with it). The panel itself scrolls instead. */
+.paint-panel > * {
+  flex-shrink: 0;
+}
+
+.paint-panel-header { order: 1; }
+.paint-editing { order: 2; }
+.paint-mode-row { order: 3; }
+.paint-row-tools { order: 4; }
+.paint-save { order: 5; }
+.paint-error { order: 6; }
+.paint-panel-body { order: 7; }
+.paint-versions { order: 8; }
