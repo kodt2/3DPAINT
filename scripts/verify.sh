@@ -263,7 +263,11 @@ npm_ci() {
 }
 
 job_frontend() {
-  step "frontend:npm-ci" npm_ci || return 1
+  # `npm ci` runs in `install_deps` before the parallel phase: it rewrites
+  # node_modules, and `job_openapi` calls `npx openapi-typescript` from the same
+  # directory — running them concurrently made `npx` fail with
+  # "MODULE_NOT_FOUND .../.bin/openapi-typescript" (npm reports it as
+  # "npm ERR! canceled") whenever package-lock and the installed tree drifted.
   step "frontend:lint" bash -c 'cd frontend && npm run lint' || return 1
   # 'tsc -b' (not 'tsc --noEmit': this project uses build mode / project
   # references, so --noEmit silently checks nothing).
@@ -367,6 +371,13 @@ fi
 if [ "${VERIFY_SKIP_DOTNET:-0}" = "1" ]; then
   need_dotnet=0
   printf '[SKIP] .NET steps skipped (VERIFY_SKIP_DOTNET=1) — a merge needs the full run\n'
+fi
+
+# ---- sequential pre-step: install dependencies once ------------------------
+# Must not overlap the parallel phase: `npm ci` deletes node_modules/.bin, which
+# `frontend:gen-api-check` (via npx) and the frontend steps use.
+if [ "$need_frontend" = 1 ]; then
+  run "frontend:npm-ci" npm_ci
 fi
 
 # ---- phase 1: everything that does not need the host to itself --------------

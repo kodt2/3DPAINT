@@ -442,6 +442,79 @@ export class PaintEngine {
     this.revision += 1;
   }
 
+  /**
+   * A dab from an explicit texel list (variant B, step 6.5c-3c): every texel
+   * carries its own coverage, so the caller can clip the dab to the surface
+   * sphere and never touch a texel of a neighbouring UV island.
+   */
+  dabShaped(
+    samples: { indices: Int32Array; coverages: Float32Array; count: number },
+    brush: BrushSettings,
+    erase = false,
+  ): void {
+    if (samples.count === 0) {
+      return;
+    }
+
+    const width = this.buffer.width;
+    const pixels = this.buffer.pixels;
+    const opacity = Math.min(1, Math.max(0, brush.opacity));
+    const color = erase ? null : parseColor(brush.color);
+    const mask = this.strokeMask;
+    const base = this.strokeBase;
+    const original = this.original.pixels;
+
+    let x0 = width;
+    let y0 = this.buffer.height;
+    let x1 = -1;
+    let y1 = -1;
+
+    for (let i = 0; i < samples.count; i += 1) {
+      const pixelIndex = samples.indices[i];
+      let coverage = samples.coverages[i];
+      if (!(coverage > 0)) continue;
+      if (coverage > 1) coverage = 1;
+
+      const x = pixelIndex % width;
+      const y = (pixelIndex - x) / width;
+
+      let prevCoverage = 0;
+      if (mask) {
+        prevCoverage = mask[pixelIndex];
+        if (coverage <= prevCoverage) continue;
+        mask[pixelIndex] = coverage;
+      }
+
+      const alpha = coverage * opacity;
+      if (alpha <= 0) continue;
+      const index = pixelIndex * 4;
+      if (erase) {
+        for (let channel = 0; channel < 4; channel += 1) {
+          const from = original[index + channel];
+          const start = base ? base[index + channel] : pixels[index + channel];
+          pixels[index + channel] = start + (from - start) * alpha;
+        }
+      } else if (color) {
+        const start = base ? base : pixels;
+        pixels[index] = start[index] + (color[0] - start[index]) * alpha;
+        pixels[index + 1] = start[index + 1] + (color[1] - start[index + 1]) * alpha;
+        pixels[index + 2] = start[index + 2] + (color[2] - start[index + 2]) * alpha;
+        pixels[index + 3] = 255;
+      }
+
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+    }
+
+    this.dirty = mergeRect(
+      this.dirty,
+      x1 >= x0 && y1 >= y0 ? { x0, y0, x1, y1 } : null,
+    );
+    this.revision += 1;
+  }
+
   undo(): boolean {
     const previous = this.undoStack.pop();
     if (!previous) return false;

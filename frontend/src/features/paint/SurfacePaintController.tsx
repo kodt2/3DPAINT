@@ -5,12 +5,23 @@ import type { PaintSurfaces } from './surface';
 import { uvToTexel } from './surface';
 import {
   computeTriangleDensity,
+  isStrokeGap,
   sampleScreenSegment,
   texelRadiusFromWorld,
   worldRadiusFromScreen,
   type SurfaceHitSample,
   type Vec2,
 } from './surface-stroke';
+import {
+  createDabSamples,
+  gatherTrianglesNear,
+  paintShapeMode,
+  rasteriseSphericalDab,
+  type DabSamples,
+  type PaintShapeMode,
+  type TriangleSample,
+} from './surface-dab';
+import type { TraceSample } from './diagnostics';
 
 /**
  * Surface-space paint controller mounted inside r3f `<Canvas>` (step 6.5c-3b).
@@ -23,6 +34,10 @@ import {
  *  - NEVER bridges a gap (miss, mesh/material change, depth/3D jump);
  *  - sizes each dab from the LOCAL UV/3D density of the hit triangle;
  *  - stamps individual dabs via `onDab` (never draws a UV line).
+ *
+ * Step 6.5c-3c adds the spherical dab (variant B): the dab is rasterised from
+ * the triangles inside the brush sphere with a 3D distance test, so it cannot
+ * leak onto an island that is adjacent in UV but far away on the surface.
  */
 
 export interface SurfacePaintControllerProps {
@@ -33,9 +48,18 @@ export interface SurfacePaintControllerProps {
   screenRadiusPx: number;
   /** Fallback texel radius when a triangle has degenerate UVs. */
   fallbackTexelRadius: number;
+  /** Brush hardness for the spherical dab falloff (0..1). */
+  hardness?: number;
+  /** `disc` = UV circle (legacy), `sphere` = variant B (default). */
+  shapeMode?: PaintShapeMode;
   onBeginStroke: (materialIndex: number) => void;
   onDab: (materialIndex: number, texel: Vec2, texelRadius: number) => void;
+  onDabShaped?: (materialIndex: number, samples: DabSamples) => void;
   onEndStroke: () => void;
+  /** Diagnostics hooks (step 6.5c-3c); no-ops unless `?paintDebug=1`. */
+  onTraceStart?: (viewport: { width: number; height: number }) => void;
+  onTraceSample?: (trace: TraceSample) => void;
+  onTraceEnd?: () => void;
 }
 
 export function SurfacePaintController({
@@ -44,15 +68,23 @@ export function SurfacePaintController({
   surfaces,
   screenRadiusPx,
   fallbackTexelRadius,
+  hardness = 0.7,
+  shapeMode = paintShapeMode(),
   onBeginStroke,
   onDab,
+  onDabShaped,
   onEndStroke,
+  onTraceStart,
+  onTraceSample,
+  onTraceEnd,
 }: SurfacePaintControllerProps) {
   const { camera, gl } = useThree();
   const paintingRef = useRef(false);
   const lastScreenRef = useRef<Vec2 | null>(null);
   const lastHitRef = useRef<SurfaceHitSample | null>(null);
+  const lastStampedRef = useRef<SurfaceHitSample | null>(null);
   const activeMaterialRef = useRef<number | null>(null);
+  const meshByHit = useRef(new WeakMap<SurfaceHitSample, THREE.Mesh>());
 
   // Reusable scratch objects to keep pointer moves allocation-light.
   const raycasterRef = useRef(new THREE.Raycaster());
@@ -60,10 +92,51 @@ export function SurfacePaintController({
   const p0Ref = useRef(new THREE.Vector3());
   const p1Ref = useRef(new THREE.Vector3());
   const p2Ref = useRef(new THREE.Vector3());
+  const trianglesRef = useRef<TriangleSample[]>([]);
+  const samplesRef = useRef<DabSamples>(createDabSamples());
+
+  /**
+   * The callbacks and the live brush settings are read through a ref: the
+   * viewer re-renders on every dab (`syncHistory`), and with inline callbacks
+   * in the dependency list the effect would tear the listeners down in the
+   * middle of a stroke — which silently ended the stroke after one dab.
+   */
+  const liveRef = useRef({
+    fallbackTexelRadius,
+    hardness,
+    screenRadiusPx,
+    shapeMode,
+    onBeginStroke,
+    onDab,
+    onDabShaped,
+    onEndStroke,
+    onTraceStart,
+    onTraceSample,
+    onTraceEnd,
+  });
+  useEffect(() => {
+    liveRef.current = {
+      fallbackTexelRadius,
+      hardness,
+      screenRadiusPx,
+      shapeMode,
+      onBeginStroke,
+      onDab,
+      onDabShaped,
+      onEndStroke,
+      onTraceStart,
+      onTraceSample,
+      onTraceEnd,
+    };
+  });
 
   useEffect(() => {
     if (!active) return undefined;
     const dom = gl.domElement;
+    const meshes = meshByHit.current;
+    // Live values: read at use time so the effect never depends on their
+    // identity (a re-render must not interrupt an in-flight stroke).
+    const live = () => liveRef.current;
 
     const raycastAt = (screen: Vec2): SurfaceHitSample | null => {
       const session = surfaces.current;
@@ -108,7 +181,7 @@ export function SurfacePaintController({
         perspective.isPerspectiveCamera && perspective.fov
           ? THREE.MathUtils.degToRad(perspective.fov)
           : Math.PI / 4;
-      const worldRadius = worldRadiusFromScreen(screenRadiusPx, hit.distance, fovRad, rect.height);
+      const worldRadius = worldRadiusFromScreen(live().screenRadiusPx, hit.distance, fovRad, rect.height);
 
       let density: number | null = null;
       const posAttr = mesh.geometry?.getAttribute('position');
@@ -132,8 +205,8 @@ export function SurfacePaintController({
         );
       }
 
-      const texelRadius = texelRadiusFromWorld(worldRadius, density, fallbackTexelRadius);
-      return {
+      const texelRadius = texelRadiusFromWorld(worldRadius, density, live().fallbackTexelRadius);
+      const sample: SurfaceHitSample = {
         point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
         depth: hit.distance,
         meshId: mesh.uuid,
@@ -141,18 +214,65 @@ export function SurfacePaintController({
         texel,
         texelRadius,
         worldRadius,
+        faceIndex: hit.faceIndex ?? -1,
+        uv: { x: u, y: v },
       };
+      meshes.set(sample, mesh);
+      return sample;
     };
 
-    const stampHit = (hit: SurfaceHitSample) => {
+    /** Variant B: rasterise the dab over the triangles inside the brush sphere. */
+    const stampSpherical = (hit: SurfaceHitSample): boolean => {
+      const session = surfaces.current;
+      const mesh = meshes.get(hit) ?? null;
+      const surface = session?.byIndex.get(hit.materialIndex) ?? null;
+      if (!session || !mesh || !surface || !live().onDabShaped) return false;
+
+      const triangles = trianglesRef.current;
+      triangles.length = 0;
+      gatherTrianglesNear(
+        {
+          mesh,
+          texCoord: surface.texCoord,
+          uvTransform: surface.uvTransform,
+          width: surface.width,
+          height: surface.height,
+        },
+        hit.point,
+        hit.worldRadius,
+        triangles,
+      );
+      if (triangles.length === 0) return false;
+
+      const samples = rasteriseSphericalDab(
+        triangles,
+        { center: hit.point, worldRadius: hit.worldRadius, hardness: live().hardness },
+        surface.width,
+        surface.height,
+        samplesRef.current,
+      );
+      if (samples.count === 0) return false;
+      live().onDabShaped!(hit.materialIndex, samples);
+      return true;
+    };
+
+    const stampHit = (hit: SurfaceHitSample, screen: Vec2) => {
+      const prevStamped = lastStampedRef.current;
+      const gap = prevStamped !== null && isStrokeGap(prevStamped, hit);
+
       if (activeMaterialRef.current !== hit.materialIndex) {
         if (activeMaterialRef.current !== null) {
-          onEndStroke();
+          live().onEndStroke();
         }
         activeMaterialRef.current = hit.materialIndex;
-        onBeginStroke(hit.materialIndex);
+        live().onBeginStroke(hit.materialIndex);
       }
-      onDab(hit.materialIndex, hit.texel, hit.texelRadius);
+
+      if (live().shapeMode !== 'sphere' || !stampSpherical(hit)) {
+        live().onDab(hit.materialIndex, hit.texel, hit.texelRadius);
+      }
+      lastStampedRef.current = hit;
+      live().onTraceSample?.({ screen, hit, gap });
     };
 
     const toLocalScreen = (event: PointerEvent): Vec2 => {
@@ -171,9 +291,12 @@ export function SurfacePaintController({
       paintingRef.current = true;
       lastScreenRef.current = screen;
       lastHitRef.current = hit;
+      lastStampedRef.current = null;
       activeMaterialRef.current = hit.materialIndex;
-      onBeginStroke(hit.materialIndex);
-      onDab(hit.materialIndex, hit.texel, hit.texelRadius);
+      const rect = dom.getBoundingClientRect();
+      live().onTraceStart?.({ width: rect.width, height: rect.height });
+      live().onBeginStroke(hit.materialIndex);
+      stampHit(hit, screen);
       document.body.classList.add('paint-cursor');
     };
 
@@ -194,15 +317,15 @@ export function SurfacePaintController({
             prevScreen,
             curScreen,
             raycastAt,
-            { screenRadiusPx },
+            { screenRadiusPx: live().screenRadiusPx },
             prevHit,
             curHit,
           );
           for (const h of hits) {
-            stampHit(h);
+            stampHit(h, curScreen);
           }
         } else if (curHit) {
-          stampHit(curHit);
+          stampHit(curHit, curScreen);
         }
 
         lastScreenRef.current = curScreen;
@@ -215,10 +338,12 @@ export function SurfacePaintController({
       paintingRef.current = false;
       lastScreenRef.current = null;
       lastHitRef.current = null;
+      lastStampedRef.current = null;
       if (activeMaterialRef.current !== null) {
         activeMaterialRef.current = null;
-        onEndStroke();
+        live().onEndStroke();
       }
+      live().onTraceEnd?.();
       document.body.classList.remove('paint-cursor');
     };
 
@@ -233,18 +358,7 @@ export function SurfacePaintController({
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
     };
-  }, [
-    active,
-    camera,
-    fallbackTexelRadius,
-    gl,
-    object,
-    onBeginStroke,
-    onDab,
-    onEndStroke,
-    screenRadiusPx,
-    surfaces,
-  ]);
+  }, [active, camera, gl, object, surfaces]);
 
   return null;
 }

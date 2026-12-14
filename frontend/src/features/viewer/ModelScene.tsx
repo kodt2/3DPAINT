@@ -5,6 +5,8 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { disposeSceneObject } from './scene-dispose';
 import { SurfacePaintController } from '../paint/SurfacePaintController';
+import type { DabSamples, PaintShapeMode } from '../paint/surface-dab';
+import type { TraceSample } from '../paint/diagnostics';
 import type { PaintSurfaces } from '../paint/surface';
 import type { Vec2 } from '../paint/surface-stroke';
 
@@ -41,7 +43,13 @@ interface ModelSceneProps {
     fallbackTexelRadius: number;
     onBeginStroke: (materialIndex: number) => void;
     onDab: (materialIndex: number, texel: Vec2, texelRadius: number) => void;
+    onDabShaped: (materialIndex: number, samples: DabSamples) => void;
     onEndStroke: () => void;
+    hardness: number;
+    shapeMode: PaintShapeMode;
+    onTraceStart: (viewport: { width: number; height: number }) => void;
+    onTraceSample: (trace: TraceSample) => void;
+    onTraceEnd: () => void;
   };
 }
 
@@ -92,9 +100,15 @@ export function ModelScene({
           surfaces={paint.surfaces}
           screenRadiusPx={paint.screenRadiusPx}
           fallbackTexelRadius={paint.fallbackTexelRadius}
+          hardness={paint.hardness}
+          shapeMode={paint.shapeMode}
           onBeginStroke={paint.onBeginStroke}
           onDab={paint.onDab}
+          onDabShaped={paint.onDabShaped}
           onEndStroke={paint.onEndStroke}
+          onTraceStart={paint.onTraceStart}
+          onTraceSample={paint.onTraceSample}
+          onTraceEnd={paint.onTraceEnd}
         />
       )}
       <OrbitControls

@@ -56,6 +56,12 @@ export interface SurfaceHitSample {
   texelRadius: number;
   /** World brush radius at this hit depth. */
   worldRadius: number;
+  /** Triangle index inside the geometry (diagnostics only). */
+  faceIndex?: number;
+  /** Raw sample UV before `KHR_texture_transform` (diagnostics only). */
+  uv?: Vec2;
+  /** `subdivided` samples were added by recursive subdivision (diagnostics). */
+  source?: 'primary' | 'subdivided';
 }
 
 export function distance3(a: Vec3, b: Vec3): number {
@@ -230,7 +236,7 @@ export function sampleScreenSegment(
     if (!isStrokeGap(hA, midHit, gapMultiplier)) {
       subdivide(sA, hA, midScreen, midHit, depth + 1);
     }
-    hits.push(midHit);
+    hits.push({ ...midHit, source: 'subdivided' });
     if (!isStrokeGap(midHit, hB, gapMultiplier)) {
       subdivide(midScreen, midHit, sB, hB, depth + 1);
     }

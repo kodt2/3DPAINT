@@ -299,6 +299,23 @@ export function usePaintSession({
     [brush, erase, syncHistory],
   );
 
+  /** Variant B dab: an explicit texel list clipped to the surface sphere. */
+  const dabShapedAt = useCallback(
+    (
+      materialIndex: number,
+      samples: { indices: Int32Array; coverages: Float32Array; count: number },
+    ) => {
+      const surface = surfacesRef.current?.byIndex.get(materialIndex) ?? activeRef.current;
+      if (!surface) return;
+      activeRef.current = surface;
+      surface.markChanged();
+      surface.engine.dabShaped(samples, { ...brush, radius: brush.radius }, erase);
+      surface.flush();
+      syncHistory();
+    },
+    [brush, erase, syncHistory],
+  );
+
   const endStroke = useCallback(() => {
     activeRef.current?.engine.endStroke();
     syncHistory();
@@ -428,6 +445,7 @@ export function usePaintSession({
       beginStroke,
       strokeTo,
       dabAt,
+      dabShapedAt,
       endStroke,
       /** All per-material canvases of the session (null before `start()`). */
       surfaces: surfacesRef,
@@ -458,6 +476,7 @@ export function usePaintSession({
       beginStroke,
       strokeTo,
       dabAt,
+      dabShapedAt,
       endStroke,
       changedCount,
       budgetHit,

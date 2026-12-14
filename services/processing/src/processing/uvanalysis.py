@@ -19,6 +19,13 @@ Both are capped in work: at most ``max_triangles`` triangles (sampled
 deterministically by stride, never randomly) and at most ``max_cells`` rasterised
 cells. So the answer for a 150k-triangle model is stable between runs and the
 worker cannot be stalled by a hostile file.
+
+The cell budget follows the grid (``4 * grid * grid`` by default, step
+6.5c-3c): a fixed 4M budget used to trigger the early return on the 1024² grid
+and inflate the ratio of Spider-Man (10.1 instead of 6.32), while the same
+model read 6.32 on 256² and 512². Measured after the fix: helmet 1.250,
+Mario 1.261, Spider-Man 6.323 on 256/512/1024 (2048² reproduces the same
+values, 15 s for Spider-Man — the worker uses 1024²).
 """
 
 from __future__ import annotations
@@ -68,7 +75,7 @@ def analyse_glb(
     strong_overlap_threshold: float = 5.0,
     max_triangles: int = 20_000,
     grid: int = 1024,
-    max_cells: int = 4_000_000,
+    max_cells: int = 0,
 ) -> UvReport:
     """Computes the UV report of a GLB (never raises on odd but readable data).
 
@@ -154,7 +161,11 @@ def analyse_glb(
 
             sampled = _sample(triangles, max_triangles)
             area_sum = sum(abs(_signed_area(*tri)) for tri in sampled)
-            coverage = _rasterised_coverage(sampled, grid=grid, max_cells=max_cells)
+            coverage = _rasterised_coverage(
+                sampled,
+                grid=grid,
+                max_cells=max_cells if max_cells > 0 else max(2_000_000, grid * grid * 4),
+            )
             if coverage > 0 and sampled:
                 # The area sum is measured on the sampled set; scale it back to
                 # the whole primitive so the ratio is size-independent.
@@ -274,29 +285,60 @@ def _rasterised_coverage(
 ) -> float:
     """Area covered by the triangles in UV space, at ``grid`` resolution.
 
-    Cell-centre sampling with a barycentric test: exact enough to separate
-    "1 texel = 1 surface point" from "two islands share the texels", and bounded
-    by ``max_cells`` so a hostile model cannot make the worker loop forever.
+    Cell-centre sampling with a barycentric test. Each triangle is scanned
+    row by row over the x-span of the triangle at that row (not over the whole
+    bounding box), so the work is proportional to the covered area plus one
+    span per row — a long thin triangle no longer burns the budget on empty
+    cells, which is what made the 1024 grid read a *higher* overlap ratio than
+    the 512 grid (the old budget check returned early and under-counted the
+    denominator).
+
+    ``max_cells`` remains as a hard safety net for hostile input: if it is hit,
+    the covered fraction is measured on what was scanned so far, and the caller
+    is told nothing else, so the worst case is a biased ratio on a malicious
+    file, never an unbounded loop.
     """
     covered: set[int] = set()
     cells = 0
+
+    def span_crossings(
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        py: float,
+    ) -> float | None:
+        low, high = (y0, y1) if y0 <= y1 else (y1, y0)
+        if py < low or py >= high:
+            return None
+        return x0 + (py - y0) * (x1 - x0) / (y1 - y0)
+
     for a, b, c in triangles:
         ax, ay = a[0] * grid, a[1] * grid
         bx, by = b[0] * grid, b[1] * grid
         cx, cy = c[0] * grid, c[1] * grid
-        min_x = max(0, int(min(ax, bx, cx)))
-        max_x = min(grid - 1, int(max(ax, bx, cx)) + 1)
-        min_y = max(0, int(min(ay, by, cy)))
-        max_y = min(grid - 1, int(max(ay, by, cy)) + 1)
         det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
         if abs(det) < 1e-12:
             continue  # degenerate in UV space: no area, no coverage
+
+        min_y = max(0, int(min(ay, by, cy) - 0.5))
+        max_y = min(grid - 1, int(max(ay, by, cy) + 0.5))
         for y in range(min_y, max_y + 1):
-            for x in range(min_x, max_x + 1):
+            py = y + 0.5
+            hits: list[float] = []
+            for x0, y0, x1, y1 in ((ax, ay, bx, by), (bx, by, cx, cy), (cx, cy, ax, ay)):
+                crossing = span_crossings(x0, y0, x1, y1, py)
+                if crossing is not None:
+                    hits.append(crossing)
+            if len(hits) < 2:
+                continue  # the row misses the triangle (or touches one vertex)
+            lo = max(0, math.ceil(min(hits) - 0.5))
+            hi = min(grid - 1, math.floor(max(hits) - 0.5))
+            for x in range(lo, hi + 1):
                 cells += 1
                 if cells > max_cells:
                     return len(covered) / (grid * grid)
-                px, py = x + 0.5, y + 0.5
+                px = x + 0.5
                 l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / det
                 l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / det
                 l3 = 1.0 - l1 - l2
