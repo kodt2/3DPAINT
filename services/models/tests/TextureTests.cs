@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Minio;
@@ -54,6 +55,21 @@ public sealed class TextureTests : IAsyncLifetime
         await _factory.DisposeAsync();
         await _jwks.DisposeAsync();
         _http.Dispose();
+    }
+
+    private async Task<bool> ObjectExistsAsync(string key)
+    {
+        try
+        {
+            await _s3.StatObjectAsync(new StatObjectArgs()
+                .WithBucket(ModelsAppFactory.Bucket)
+                .WithObject(key));
+            return true;
+        }
+        catch (Minio.Exceptions.ObjectNotFoundException)
+        {
+            return false;
+        }
     }
 
     private string Owner(string login = "paint") =>
@@ -402,6 +418,87 @@ public sealed class TextureTests : IAsyncLifetime
         // current (Applied) + one Superseded kept.
         Assert.Equal(2, versions.Count);
         Assert.Single(versions, v => v.GetProperty("status").GetString() == "Applied");
+
+        // Decision 2026-12-13: pruning a version deletes its objects too — the
+        // PNG, the rebuilt GLB and the preview of every removed version. The
+        // kept rows must still own all three.
+        var kept = versions.Select(v => v.GetProperty("version").GetInt32()).ToHashSet();
+        foreach (var keptVersion in kept)
+        {
+            Assert.True(
+                await ObjectExistsAsync($"{owner}/{modelId}/textures/v{keptVersion}/baseColor.png"),
+                $"PNG of kept version {keptVersion} is gone");
+        }
+
+        for (var prunedVersion = 1; prunedVersion <= 3; prunedVersion++)
+        {
+            if (kept.Contains(prunedVersion))
+            {
+                continue;
+            }
+            Assert.False(
+                await ObjectExistsAsync($"{owner}/{modelId}/textures/v{prunedVersion}/baseColor.png"),
+                $"PNG of pruned version {prunedVersion} was not deleted");
+            Assert.False(
+                await ObjectExistsAsync($"{owner}/{modelId}/processed/v{prunedVersion}/model.glb"),
+                $"GLB of pruned version {prunedVersion} was not deleted");
+            Assert.False(
+                await ObjectExistsAsync($"{owner}/{modelId}/preview/v{prunedVersion}/preview.webp"),
+                $"preview of pruned version {prunedVersion} was not deleted");
+        }
+    }
+
+    [Fact]
+    public async Task DeletingAModel_DeletesItsOriginalsProcessedGlbVersionsAndPreviews()
+    {
+        var owner = Owner();
+        var modelId = await ReadyModelAsync(owner);
+
+        var create = await CreateTextureAsync(owner, modelId, baseVersion: 0);
+        var version = create.Body.GetProperty("version").GetInt32();
+        await PutTextureAsync(create.Body.GetProperty("uploadUrl").GetString()!, PngBytes(32, 32));
+        await ApiHelpers.Send(
+            _factory, HttpMethod.Post, $"/api/models/{modelId}/textures/{version}/complete", jwtToken: Token(owner));
+        await _factory.Services.GetRequiredService<TestProcessor>().DrainTexturesAsync();
+
+        // Collect the real keys from the database (the stand's processor points
+        // the processed GLB at the original object instead of writing a copy,
+        // so the keys must be read, not guessed).
+        string[] keys;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var model = await context.Models.SingleAsync(m => m.id == Guid.Parse(modelId));
+            var textures = await context.ModelTextures.Where(t => t.model_id == model.id).ToListAsync();
+            keys = new[]
+                {
+                    model.original_object_key,
+                    model.glb_object_key ?? string.Empty,
+                    model.preview_object_key ?? string.Empty,
+                }
+                .Concat(textures.Select(t => t.object_key))
+                .Concat(textures.Select(t => t.glb_key ?? string.Empty))
+                .Concat(textures.Select(t => t.preview_key ?? string.Empty))
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .Distinct()
+                .ToArray();
+        }
+        Assert.Contains(keys, k => k.Contains($"/processed/v{version}/model.glb"));
+        Assert.Contains(keys, k => k.Contains($"/preview/v{version}/preview.webp"));
+        foreach (var key in keys)
+        {
+            Assert.True(await ObjectExistsAsync(key), $"{key} should exist before the delete");
+        }
+
+        var delete = await ApiHelpers.Send(_factory, HttpMethod.Delete, $"/api/models/{modelId}", jwtToken: Token(owner));
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+
+        // Nothing of this model may stay in storage: a rebuilt GLB or a version
+        // preview left behind is exactly what `make audit-storage` reports.
+        foreach (var key in keys)
+        {
+            Assert.False(await ObjectExistsAsync(key), $"{key} survived the model delete");
+        }
     }
 }
 

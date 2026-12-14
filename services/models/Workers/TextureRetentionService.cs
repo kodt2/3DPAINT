@@ -18,6 +18,12 @@ namespace ThreePaint.Models.Workers;
 ///    oldest first. The ORIGINAL texture of the model is not a row here, so it
 ///    is never touched (ADR 0010 §11), and <c>Applied</c>/<c>Pinned</c> rows are
 ///    never removed.
+///
+/// A version row owns up to three objects since 6.5c-1: the painted PNG
+/// (<c>object_key</c>), its rebuilt GLB (<c>glb_key</c>) and its preview
+/// (<c>preview_key</c>). All of them are deleted together with the row —
+/// otherwise every pruned version would leave <c>processed/v{N}/model.glb</c>
+/// and <c>preview/v{N}/preview.webp</c> behind (decision 2026-12-13).
 /// </summary>
 public sealed class TextureRetentionService
 {
@@ -63,7 +69,7 @@ public sealed class TextureRetentionService
             {
                 try
                 {
-                    await _fileStorage.DeleteObjectAsync(row.object_key, cancellationToken);
+                    await TextureRowObjects.DeleteAsync(_fileStorage, row, cancellationToken);
                 }
                 catch (Exception ex)
                 {
@@ -116,7 +122,7 @@ public sealed class TextureRetentionService
             {
                 try
                 {
-                    await _fileStorage.DeleteObjectAsync(row.object_key, cancellationToken);
+                    await TextureRowObjects.DeleteAsync(_fileStorage, row, cancellationToken);
                 }
                 catch (Exception ex)
                 {
@@ -137,5 +143,33 @@ public sealed class TextureRetentionService
         }
 
         return removed;
+    }
+}
+
+/// <summary>
+/// Deletes every S3 object owned by one texture row: the painted PNG
+/// (<see cref="ModelTexture.object_key"/>), its rebuilt GLB
+/// (<see cref="ModelTexture.glb_key"/>) and its preview
+/// (<see cref="ModelTexture.preview_key"/>, added in step 6.5c-1).
+///
+/// The first failure aborts the row, so the database row survives and the next
+/// tick retries — a row without objects is recoverable, an object without a row
+/// is a leak (decision 2026-12-13: version objects follow the same retention as
+/// the PNG, original and Pinned versions are never touched).
+/// </summary>
+internal static class TextureRowObjects
+{
+    public static async Task DeleteAsync(
+        IFileStorageService fileStorage, ModelTexture row, CancellationToken cancellationToken)
+    {
+        await fileStorage.DeleteObjectAsync(row.object_key, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(row.glb_key))
+        {
+            await fileStorage.DeleteObjectAsync(row.glb_key, cancellationToken);
+        }
+        if (!string.IsNullOrWhiteSpace(row.preview_key))
+        {
+            await fileStorage.DeleteObjectAsync(row.preview_key, cancellationToken);
+        }
     }
 }
