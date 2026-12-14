@@ -305,6 +305,7 @@ e2e: ## Run Playwright against a throwaway stack (own ports, raised rate limit)
 	fi
 	@__t=$$(date +%s); status=0; \
 	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) \
+		E2E_COMPOSE_PROJECT=$(E2E_PROJECT) \
 		PLAYWRIGHT_JSON_OUTPUT_FILE=$(E2E_JSON_REPORT) npx playwright test $(E2E_ARGS) --reporter=$(E2E_REPORTER),json) || status=$$?; \
 	echo "[MAKE-TIME] e2e:playwright $$(( $$(date +%s) - __t ))s"; \
 	__t=$$(date +%s); $(E2E_DOWN); echo "[MAKE-TIME] e2e:stand-down $$(( $$(date +%s) - __t ))s"; \
@@ -328,7 +329,7 @@ screenshots: ## Regenerate the canonical docs/screenshots/*.png (explicit comman
 		exit 1; \
 	fi
 	@status=0; \
-	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) E2E_WRITE_SCREENSHOTS=1 npx playwright test e2e/design-screenshots.spec.ts e2e/design-screenshots-3c7b2a.spec.ts e2e/design-screenshots-paint.spec.ts) || status=$$?; \
+	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) E2E_COMPOSE_PROJECT=$(E2E_PROJECT) E2E_WRITE_SCREENSHOTS=1 npx playwright test e2e/design-screenshots.spec.ts e2e/design-screenshots-3c7b2a.spec.ts e2e/design-screenshots-paint.spec.ts) || status=$$?; \
 	$(E2E_DOWN); \
 	exit $$status
 
@@ -396,6 +397,7 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 	(cd frontend && E2E_BASE_URL=https://localhost:$(E2E_HTTPS_PORT) \
 		E2E_MODELS_URL=http://127.0.0.1:$(E2E_HTTPS_MODELS_PORT) \
 		E2E_S3_HTTPS_URL=https://localhost:$(E2E_S3_HTTPS_PORT) \
+		E2E_COMPOSE_PROJECT=$(E2E_HTTPS_PROJECT) \
 		E2E_CUSTOM_CA=$$ca/caddy-root.crt,$$ca/caddy-intermediate.crt \
 		E2E_EXPECT_TIMEOUT_MS=15000 \
 		PLAYWRIGHT_JSON_OUTPUT_FILE=$(PLAYWRIGHT_HTTPS_JSON_REPORT) \
