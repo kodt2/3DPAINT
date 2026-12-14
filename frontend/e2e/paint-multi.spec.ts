@@ -182,9 +182,13 @@ test.describe('multi-material paint (6.5c-3)', () => {
     expect(second.purple).toBe(0);
 
     await page.getByRole('button', { name: 'Закончить рисование' }).click();
-    await page.request.delete(`${BASE_URL}/api/models/${model.id}`, {
-      headers: await apiHeaders(page),
-    });
+    // A failed delete would leave rows without objects and the storage audit
+    // would report them: assert it instead of cleaning up blindly.
+    expect(
+      (await page.request.delete(`${BASE_URL}/api/models/${model.id}`, {
+        headers: await apiHeaders(page),
+      })).status(),
+    ).toBe(204);
   });
 
   test('a shared atlas is split: painting one material leaves the other untouched', async ({
@@ -230,9 +234,13 @@ test.describe('multi-material paint (6.5c-3)', () => {
     expect(untouched.green).toBeGreaterThan(100);
     expect(untouched.purple).toBe(0);
 
-    await page.request.delete(`${BASE_URL}/api/models/${model.id}`, {
-      headers: await apiHeaders(page),
-    });
+    // A failed delete would leave rows without objects and the storage audit
+    // would report them: assert it instead of cleaning up blindly.
+    expect(
+      (await page.request.delete(`${BASE_URL}/api/models/${model.id}`, {
+        headers: await apiHeaders(page),
+      })).status(),
+    ).toBe(204);
   });
 
   test('a tiling unwrap is reported and warned about, not silently painted twice', async ({
@@ -275,8 +283,12 @@ test.describe('multi-material paint (6.5c-3)', () => {
       page.getByRole('region', { name: 'Панель рисования' }).getByText(/развёртка/i),
     ).toBeVisible();
 
-    await page.request.delete(`${BASE_URL}/api/models/${model.id}`, {
-      headers: await apiHeaders(page),
-    });
+    // A failed delete would leave rows without objects and the storage audit
+    // would report them: assert it instead of cleaning up blindly.
+    expect(
+      (await page.request.delete(`${BASE_URL}/api/models/${model.id}`, {
+        headers: await apiHeaders(page),
+      })).status(),
+    ).toBe(204);
   });
 });

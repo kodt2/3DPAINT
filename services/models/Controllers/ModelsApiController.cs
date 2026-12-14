@@ -426,6 +426,19 @@ namespace ThreePaint.Models.Controllers
                     detail: "Не удалось удалить файлы в хранилище, попробуйте ещё раз.");
             }
 
+            // Texture versions have no FK relationship configured (the entity
+            // carries only model_id), so a cascade cannot be relied on: without
+            // this the rows stayed behind after their objects were deleted and
+            // `make audit-storage` reported them as "missing in S3" (found by
+            // the 6.5c-3 acceptance run).
+            var textures = await _context.ModelTextures
+                .Where(t => t.model_id == model.id)
+                .ToListAsync(cancellationToken);
+            if (textures.Count > 0)
+            {
+                _context.ModelTextures.RemoveRange(textures);
+            }
+
             _context.Models.Remove(model);
             await _context.SaveChangesAsync(cancellationToken);
             return NoContent();

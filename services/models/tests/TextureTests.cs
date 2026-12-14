@@ -642,6 +642,16 @@ public sealed class TextureTests : IAsyncLifetime
         {
             Assert.False(await ObjectExistsAsync(key), $"{key} survived the model delete");
         }
+
+        // ...and no texture row may survive either: a row without its objects
+        // is reported as "missing in S3" by the same audit.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.False(
+                await context.ModelTextures.AnyAsync(t => t.model_id == Guid.Parse(modelId)),
+                "texture rows survived the model delete");
+        }
     }
 }
 
