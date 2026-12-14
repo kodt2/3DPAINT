@@ -113,6 +113,10 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
         {
             model.uv_overlap = message.UvOverlap.Value;
         }
+        if (!string.IsNullOrWhiteSpace(message.UvOverlapLevel))
+        {
+            model.uv_overlap_level = message.UvOverlapLevel;
+        }
         // Paint rebuild (step 6.5c): the per-version artifacts belong to the
         // texture row, while the model keeps pointing at the CURRENT objects.
         if (message.Version is int version

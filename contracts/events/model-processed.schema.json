@@ -140,6 +140,19 @@
         "null"
       ],
       "description": "True when uvOverlapRatio crosses the threshold (UV_OVERLAP_THRESHOLD)."
+    },
+    "uvOverlapLevel": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "none",
+        "symmetric",
+        "strong",
+        null
+      ],
+      "description": "Severity of the UV overlap (step 6.5c-3): none | symmetric (>UV_OVERLAP_THRESHOLD) | strong (>UV_OVERLAP_STRONG_THRESHOLD)."
     }
   },
   "required": [

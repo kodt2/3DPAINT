@@ -105,6 +105,9 @@ class ModelProcessed(EventBase):
     uv_overlap_ratio: float | None = Field(default=None, alias="uvOverlapRatio", ge=0)
     uv_tiled: bool | None = Field(default=None, alias="uvTiled")
     uv_overlap: bool | None = Field(default=None, alias="uvOverlap")
+    # "none" | "symmetric" | "strong": the UI picks the wording from this, so
+    # the thresholds live in one place (Processing config).
+    uv_overlap_level: str | None = Field(default=None, alias="uvOverlapLevel")
 
 
 class TextureTarget(BaseModel):

@@ -371,7 +371,8 @@ namespace ThreePaint.Models.Controllers
                 model.uv_out_of_range,
                 model.uv_overlap_ratio,
                 model.uv_tiled,
-                model.uv_overlap));
+                model.uv_overlap,
+                model.uv_overlap_level));
         }
 
         /// <summary>
@@ -462,7 +463,8 @@ namespace ThreePaint.Models.Controllers
                     model.uv_out_of_range,
                     model.uv_overlap_ratio,
                     model.uv_tiled,
-                    model.uv_overlap));
+                    model.uv_overlap,
+                    model.uv_overlap_level));
             }
 
             return result;

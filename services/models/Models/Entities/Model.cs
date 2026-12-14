@@ -63,6 +63,9 @@ public class Model
     public bool? uv_tiled { get; set; }
     public bool? uv_overlap { get; set; }
 
+    /// <summary>"none" | "symmetric" | "strong" (thresholds live in Processing).</summary>
+    public string? uv_overlap_level { get; set; }
+
     /// <summary>Set when <see cref="status"/> is Failed; cleared on retry.</summary>
     public string? failure_code { get; set; }
     public string? failure_reason { get; set; }

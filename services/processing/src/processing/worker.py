@@ -459,6 +459,7 @@ class ProcessingWorker:
                     original,
                     tiled_threshold=self._settings.uv_tiled_threshold,
                     overlap_threshold=self._settings.uv_overlap_threshold,
+                    strong_overlap_threshold=self._settings.uv_overlap_strong_threshold,
                     max_triangles=self._settings.uv_max_triangles,
                 )
             except Exception:  # analysis never fails a model
@@ -480,6 +481,7 @@ class ProcessingWorker:
                 uv_overlap_ratio=uv.overlap_ratio if uv else None,
                 uv_tiled=uv.tiled if uv else None,
                 uv_overlap=uv.overlap if uv else None,
+                uv_overlap_level=uv.level if uv else None,
             )
             await self._publisher.publish(
                 self._settings.model_processed_exchange, processed.to_json()

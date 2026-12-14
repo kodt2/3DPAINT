@@ -34,7 +34,9 @@ public sealed record ModelDto(
     double? UvOutOfRange,
     double? UvOverlapRatio,
     bool? UvTiled,
-    bool? UvOverlap);
+    bool? UvOverlap,
+    /// <summary>"none" | "symmetric" | "strong" — the UI word is chosen from this.</summary>
+    string? UvOverlapLevel);
 
 /// <summary>
 /// Single-model read (GET /api/models/{id}): the card fields plus a
@@ -68,7 +70,9 @@ public sealed record ModelDetailDto(
     double? UvOutOfRange,
     double? UvOverlapRatio,
     bool? UvTiled,
-    bool? UvOverlap);
+    bool? UvOverlap,
+    /// <summary>"none" | "symmetric" | "strong" — the UI word is chosen from this.</summary>
+    string? UvOverlapLevel);
 
 /// <summary>
 /// Paginated page of the current user's models (?page=&pageSize=,

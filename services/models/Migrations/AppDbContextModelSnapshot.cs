@@ -238,6 +238,9 @@ namespace ThreePaint.Models.Migrations
                     b.Property<bool?>("uv_overlap")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("uv_overlap_level")
+                        .HasColumnType("text");
+
                     b.Property<string>("name")
                         .IsRequired()
                         .HasMaxLength(255)

@@ -43,4 +43,9 @@ public sealed record ModelProcessed(
     [property: JsonPropertyName("uvOutOfRange")] [property: Newtonsoft.Json.JsonProperty("uvOutOfRange")] double? UvOutOfRange = null,
     [property: JsonPropertyName("uvOverlapRatio")] [property: Newtonsoft.Json.JsonProperty("uvOverlapRatio")] double? UvOverlapRatio = null,
     [property: JsonPropertyName("uvTiled")] [property: Newtonsoft.Json.JsonProperty("uvTiled")] bool? UvTiled = null,
-    [property: JsonPropertyName("uvOverlap")] [property: Newtonsoft.Json.JsonProperty("uvOverlap")] bool? UvOverlap = null);
+    [property: JsonPropertyName("uvOverlap")] [property: Newtonsoft.Json.JsonProperty("uvOverlap")] bool? UvOverlap = null,
+    /// <summary>
+    /// "none" | "symmetric" | "strong" — the warning level the UI shows. It is
+    /// computed in Processing, so the thresholds stay in one place.
+    /// </summary>
+    [property: JsonPropertyName("uvOverlapLevel")] [property: Newtonsoft.Json.JsonProperty("uvOverlapLevel")] string? UvOverlapLevel = null);

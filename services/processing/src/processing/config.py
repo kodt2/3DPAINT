@@ -69,7 +69,10 @@ class Settings(BaseSettings):
     # analysis is bounded in work (deterministic sampling, never random).
     max_paint_targets: int = Field(default=8, alias="MAX_PAINTED_MATERIALS")
     uv_tiled_threshold: float = Field(default=0.05, alias="UV_TILED_THRESHOLD")
-    uv_overlap_threshold: float = Field(default=1.25, alias="UV_OVERLAP_THRESHOLD")
+    # Decision 2026-12-14 (measured: helmet 1.25, Mario 1.26, Spider-Man 10.7):
+    # >2 = "symmetric paint possible", >5 = "strong overlap".
+    uv_overlap_threshold: float = Field(default=2.0, alias="UV_OVERLAP_THRESHOLD")
+    uv_overlap_strong_threshold: float = Field(default=5.0, alias="UV_OVERLAP_STRONG_THRESHOLD")
     uv_max_triangles: int = Field(default=20_000, alias="UV_ANALYSIS_MAX_TRIANGLES")
 
     # --- operations -------------------------------------------------------

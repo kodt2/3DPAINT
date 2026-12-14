@@ -23,6 +23,7 @@ worker cannot be stalled by a hostile file.
 
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,31 +53,51 @@ class UvReport:
     overlap_ratio: float
     tiled: bool
     overlap: bool
+    level: str  # "none" | "symmetric" | "strong"
     vertex_count: int
     triangle_count: int
     sampled_triangles: int
+    materials: int
 
 
 def analyse_glb(
     path: Path,
     *,
     tiled_threshold: float = 0.05,
-    overlap_threshold: float = 1.25,
+    overlap_threshold: float = 2.0,
+    strong_overlap_threshold: float = 5.0,
     max_triangles: int = 20_000,
     grid: int = 1024,
     max_cells: int = 4_000_000,
 ) -> UvReport:
-    """Computes the UV report of a GLB (never raises on odd but readable data)."""
+    """Computes the UV report of a GLB (never raises on odd but readable data).
+
+    Step 6.5c-3 analyses each material on the UV set it actually samples
+    (`baseColorTexture.texCoord`) and with its `KHR_texture_transform` applied,
+    then aggregates: the model reports the strongest overlap and the largest
+    share of out-of-range UVs, because one tiled material is enough to make a
+    stroke repeat.
+
+    Thresholds (decision 2026-12-14): `uvOutOfRange > 0.05` → "повторяющаяся
+    развёртка"; `uvOverlapRatio > 2` → "возможна симметричная покраска";
+    `> 5` → "сильное перекрытие". Measured baselines: helmet 0.194 / 1.35,
+    Mario 0.884 / 1.94, Spider-Man 0.293 / 57.
+    """
     json_doc, bin_chunk, _ = _read_glb(path)
 
     accessors = _list(json_doc, "accessors")
     views = _list(json_doc, "bufferViews")
     meshes = _list(json_doc, "meshes")
 
+    # materialIndex -> (texCoord set, transform), read from the glTF JSON.
+    material_uv = _material_uv_sets(json_doc)
+
+    worst_out = 0.0
+    worst_ratio = 0.0
     total_vertices = 0
-    out_of_range = 0
-    area_sum = 0.0
-    triangles: list[tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] = []
+    total_triangles = 0
+    total_sampled = 0
+    analysed_materials: set[int] = set()
 
     for mesh in meshes:
         if not isinstance(mesh, dict):
@@ -90,52 +111,137 @@ def analyse_glb(
             attributes = primitive.get("attributes")
             if not isinstance(attributes, dict):
                 continue
-            uv = None
-            for key in sorted(attributes):
-                if key.startswith("TEXCOORD_"):
-                    uv = _accessor_vec2(attributes[key], accessors, views, bin_chunk)
-                    # TEXCOORD_0 is the common case; any other set is analysed
-                    # only when there is no TEXCOORD_0 (sorted(): TEXCOORD_0 first).
-                    if uv:
-                        break
+
+            material_index = primitive.get("material")
+            material_index = material_index if isinstance(material_index, int) else -1
+            tex_coord, transform = material_uv.get(material_index, (0, None))
+            uv = _accessor_vec2(
+                attributes.get(f"TEXCOORD_{tex_coord}", attributes.get("TEXCOORD_0")),
+                accessors,
+                views,
+                bin_chunk,
+            )
             if not uv:
                 continue
 
+            uv = _apply_transform(uv, transform)
+            analysed_materials.add(material_index)
+
             total_vertices += len(uv)
-            for u, v in uv:
-                if u < -1e-6 or u > 1 + 1e-6 or v < -1e-6 or v > 1 + 1e-6:
-                    out_of_range += 1
+            out_of_range = sum(
+                1 for u, v in uv if u < -1e-6 or u > 1 + 1e-6 or v < -1e-6 or v > 1 + 1e-6
+            )
+            worst_out = max(worst_out, out_of_range / len(uv))
+
+            # Overlap is measured on the WRAPPED UVs: the sampler repeats a
+            # tiling unwrap, so "the same texel is used twice" is exactly what
+            # the GPU does. Without wrapping, the out-of-grid part of a tiled
+            # model would be clipped away and the ratio would explode (Mario
+            # measured 449558:1 before this).
+            uv = [(u - math.floor(u), v - math.floor(v)) for u, v in uv]
 
             indices = _accessor_indices(primitive.get("indices"), accessors, views, bin_chunk)
             if not indices:
                 indices = list(range(len(uv)))
+            triangles: list[
+                tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+            ] = []
             for i in range(0, len(indices) - 2, 3):
                 a, b, c = indices[i], indices[i + 1], indices[i + 2]
                 if a >= len(uv) or b >= len(uv) or c >= len(uv):
                     continue
                 triangles.append((uv[a], uv[b], uv[c]))
 
-    sampled = _sample(triangles, max_triangles)
-    for tri in sampled:
-        area_sum += abs(_signed_area(*tri))
+            sampled = _sample(triangles, max_triangles)
+            area_sum = sum(abs(_signed_area(*tri)) for tri in sampled)
+            coverage = _rasterised_coverage(sampled, grid=grid, max_cells=max_cells)
+            if coverage > 0 and sampled:
+                # The area sum is measured on the sampled set; scale it back to
+                # the whole primitive so the ratio is size-independent.
+                scale = len(sampled) / len(triangles) if triangles else 0.0
+                total_area = area_sum / scale if scale else 0.0
+                worst_ratio = max(worst_ratio, total_area / coverage)
+            total_triangles += len(triangles)
+            total_sampled += len(sampled)
 
-    coverage = _rasterised_coverage(sampled, grid=grid, max_cells=max_cells)
-    # Coverage is measured on the sampled set, so the ratio must be compared
-    # against the same set (areas are additive; the sampling is uniform).
-    scale = len(sampled) / len(triangles) if triangles else 0.0
-    total_area = area_sum / scale if scale else 0.0
-    ratio = total_area / coverage if coverage > 0 else 0.0
-
-    out_share = (out_of_range / total_vertices) if total_vertices else 0.0
+    level = _level(worst_ratio, overlap_threshold, strong_overlap_threshold)
     return UvReport(
-        out_of_range=round(out_share, 4),
-        overlap_ratio=round(ratio, 3),
-        tiled=out_share >= tiled_threshold,
-        overlap=ratio >= overlap_threshold,
+        out_of_range=round(worst_out, 4),
+        overlap_ratio=round(worst_ratio, 3),
+        tiled=worst_out >= tiled_threshold,
+        overlap=level != "none",
+        level=level,
         vertex_count=total_vertices,
-        triangle_count=len(triangles),
-        sampled_triangles=len(sampled),
+        triangle_count=total_triangles,
+        sampled_triangles=total_sampled,
+        materials=len(analysed_materials),
     )
+
+
+def _level(ratio: float, symmetric: float, strong: float) -> str:
+    if ratio >= strong:
+        return "strong"
+    if ratio >= symmetric:
+        return "symmetric"
+    return "none"
+
+
+def _material_uv_sets(
+    doc: dict[str, Any],
+) -> dict[int, tuple[int, tuple[float, float, float, float, float] | None]]:
+    """materialIndex -> (texCoord set, KHR_texture_transform as a flat tuple).
+
+    The transform is flattened to (offsetU, offsetV, rotation, scaleU, scaleV)
+    so applying it is a few multiplications per vertex.
+    """
+    out: dict[int, tuple[int, tuple[float, float, float, float, float] | None]] = {}
+    materials = doc.get("materials")
+    if not isinstance(materials, list):
+        return out
+    for index, material in enumerate(materials):
+        if not isinstance(material, dict):
+            continue
+        pbr = material.get("pbrMetallicRoughness")
+        info = pbr.get("baseColorTexture") if isinstance(pbr, dict) else None
+        tex_coord = 0
+        transform = None
+        if isinstance(info, dict):
+            if isinstance(info.get("texCoord"), int):
+                tex_coord = info["texCoord"]
+            extensions = info.get("extensions")
+            raw = extensions.get("KHR_texture_transform") if isinstance(extensions, dict) else None
+            if isinstance(raw, dict):
+                offset = raw.get("offset") if isinstance(raw.get("offset"), list) else [0, 0]
+                scale = raw.get("scale") if isinstance(raw.get("scale"), list) else [1, 1]
+                raw_rotation = raw.get("rotation")
+                rotation = raw_rotation if isinstance(raw_rotation, (int, float)) else 0
+                transform = (
+                    float(offset[0]),
+                    float(offset[1]),
+                    float(rotation),
+                    float(scale[0]),
+                    float(scale[1]),
+                )
+        out[index] = (tex_coord, transform)
+    return out
+
+
+def _apply_transform(
+    uv: list[tuple[float, float]],
+    transform: tuple[float, float, float, float, float] | None,
+) -> list[tuple[float, float]]:
+    """KHR_texture_transform before measuring: uv' = offset + R(scale * uv)."""
+    if transform is None:
+        return uv
+    offset_u, offset_v, rotation, scale_u, scale_v = transform
+    cos = math.cos(rotation)
+    sin = math.sin(rotation)
+    out: list[tuple[float, float]] = []
+    for u, v in uv:
+        su = u * scale_u
+        sv = v * scale_v
+        out.append((cos * su + sin * sv + offset_u, -sin * su + cos * sv + offset_v))
+    return out
 
 
 def _list(doc: dict[str, Any], key: str) -> list[Any]:
