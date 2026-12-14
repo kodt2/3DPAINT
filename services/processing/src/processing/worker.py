@@ -121,7 +121,12 @@ class ProcessingWorker:
             payload = _json.loads(body)
         except ValueError:
             return "invalid"
-        if isinstance(payload, dict) and "textureKey" in payload:
+        # Step 6.5c-3: a version paints a LIST of materials, so the marker is
+        # `targets`. (Keeping `textureKey` here silently routed every
+        # multi-material event into the ModelUploaded validator, which dead-
+        # lettered it and left the model in Processing forever — found by the
+        # first multi-material e2e run.)
+        if isinstance(payload, dict) and ("targets" in payload or "textureKey" in payload):
             return "TextureUpdated"
         return "ModelUploaded"
 
