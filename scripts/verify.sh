@@ -407,8 +407,8 @@ if [ "$mode" != "fast" ] && [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ] && [ "$need_e2
   if [ "$dev_stack_was_up" = 1 ]; then
     run "e2e:restore-dev-stack" make up
   fi
-  printf '%s\t%d\t0\n' "phase2:parallel" "$((SECONDS - phase_started))" >>"$tsv"
-  printf '[TIME] %-35s %4ds\n' "phase2:parallel" "$((SECONDS - phase_started))" | tee -a "$log"
+  # Informational only: the stand runs above are already top-level stages.
+  printf '[TIME] %-35s %4ds\n' "e2e:phase-wall" "$((SECONDS - phase_started))" | tee -a "$log"
   if [ "$mode" = "full" ]; then
     run "prod:make-check-prod" make check-prod
   fi

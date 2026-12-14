@@ -133,7 +133,7 @@ COMPOSE_E2E_SHORT := WEB_PORT=$(E2E_SHORT_PORT) S3_PUBLIC_PORT=$(E2E_SHORT_S3_PO
     docker compose -p $(E2E_SHORT_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml
 E2E_SHORT_DOWN := docker compose -p $(E2E_SHORT_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml down --volumes --remove-orphans --timeout $(E2E_DOWN_TIMEOUT)
 
-# HTTPS E2E stand (step H): the same full suite, but the browser talks to
+# HTTPS E2E stand (step H): the same stand, but the browser talks to
 # Caddy (internal CA) over https: the site on E2E_HTTPS_PORT and the S3
 # presigned endpoint on E2E_S3_HTTPS_PORT (both via Caddy, own project and
 # ports so the stand can run alongside `make e2e`). Chromium trusts Caddy's
@@ -373,7 +373,7 @@ e2e-short: ## Run the short-token spec against a throwaway stand (5s access toke
 	$(E2E_SHORT_DOWN); \
 	exit $$status
 
-e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, internal CA)
+e2e-https: ## Run the @https subset against the HTTPS stand (Caddy, internal CA; E2E_HTTPS_GREP= runs everything)
 	-@$(E2E_HTTPS_DOWN) >/dev/null 2>&1
 	@echo "Starting the https e2e stand (site https://localhost:$(E2E_HTTPS_PORT), S3 https://localhost:$(E2E_S3_HTTPS_PORT))..."
 	@if [ -n "$(E2E_HTTPS_BUILD_ARGS)" ]; then \
