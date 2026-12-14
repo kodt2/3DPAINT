@@ -61,12 +61,7 @@ make up   # = docker compose -f infra/compose.yml -f infra/compose.override.yml 
 `WEB_PORT=18080` в `infra/.env`).
 
 Полезные команды: `make down`, `make logs`, `make build`, `make e2e`,
-`make verify` (быстрый набор проверок: frontend lint/tsc/vitest/build/gen:api +
-`make test` + проверка чистоты дерева; компактный вывод, полный лог в `.tmp/`)
-и `make verify-full` (+ `make test-auth`, `make e2e`, `make e2e-https`, `make check-prod`).
-`VERIFY_SKIP_DOTNET=1` (только для локальной работы над фронтендом, пока недоступен
-nuget.org — TD-51) выбрасывает .NET-шаги; такие прогоны в отчётах помечаются явно,
-слияние в main требует полного `verify-full`.
+проверки — раздел «Проверки» ниже.
 
 **Живая 3D-сцена и форма входа (3c.7b-4 / -4a / -4b, PORT_PLAN P7).** `auth-object.glb`
 (209 KB после оптимизации) грузится ленивым чанком ПОСЛЕ первого кадра формы, не
@@ -142,6 +137,93 @@ docker compose -f infra/compose.yml -f infra/compose.override.yml logs -f proces
 `contracts/dotnet` (`ThreePaint.Contracts.Events`). Топология, права,
 retry/DLQ-политика и семантика `/health/ready` (JWKS получен хотя бы раз +
 апстримы отвечают) — **ADR 0023**.
+
+## Проверки (`make verify*`)
+
+Компактный вывод: на stdout — только блоки упавших шагов, таблица «этап → секунды»
+и итог `PASS`/`FAIL`; полный лог — `.tmp/verify-<mode>.log`, таблица таймингов —
+`.tmp/verify-timing.txt` (копия в `.tmp/verify-timing-<mode>.txt`), характеристики
+хоста, на котором шёл замер (nproc, loadavg, память, storage driver), —
+`.tmp/verify-host.txt`.
+
+### Какую цель когда запускать
+
+| Цель | Когда | Что делает | Время (16 CPU, тёплый кэш) |
+|---|---|---|---|
+| `make verify-changed` | в процессе работы, перед коммитом | только группы, которые задевает дифф (`frontend/**`, `services/**`, `contracts/**`, `infra/**`/`scripts/**`/`Makefile` → всё), плюс e2e-smoke (`@smoke`); `docs/**` → только проверка чистоты дерева | ~2–3 мин |
+| `make verify` | перед PR/пушем | frontend (lint/tsc/vitest/build/gen:api + аудиты) + processing (ruff/pytest) + .NET-тесты (Models/Gateway) + чистота дерева | ~2 мин |
+| `make verify-full` | **обязательно перед слиянием в main** | `verify` + Auth-тесты + e2e на http (полный набор) + e2e на https (`@https`-поднабор) + `check-prod` | ~14 мин |
+
+`verify-changed` — **промежуточная** проверка: выбор групп идёт по путям, поэтому
+она не заменяет `verify-full`. Слияние в main требует полного прогона.
+
+### Что именно проверяется на http и на https
+
+* **http-стенд (`make e2e`)** — полный набор Playwright (149 тестов, 30 спеков):
+  вся UI/логика, axe-доступность, viewport-overflow (в двух проектах — с
+  классическими скроллбарами и без), нативные контролы, скриншот-эталоны
+  раскладки, async-конвейер обработки, presigned-загрузка, рисование.
+* **https-стенд (`make e2e-https`)** — только `@https`-поднабор (7 тестов): то,
+  что принципиально зависит от TLS/порта/Caddy: цикл вход-выход-вход через edge
+  (cookie/refresh), браузерный `PUT` на https-эндпоинт S3 (CORS/Origin под
+  `PUBLIC_ORIGIN=https://localhost:<порт>`), вьюер по TLS (Draco-декодеры с
+  origin сайта, отсутствие mixed content), рисование + сохранение + скачивание
+  пересобранного GLB, редирект `/` с сохранением origin и нестандартного порта,
+  отсутствие HSTS в режиме `lan`. Остальные тесты от протокола не зависят и
+  остаются на http-стенде (см. таблицу покрытия в отчёте шага).
+  `E2E_HTTPS_GREP=` (пусто) заставляет прогнать на https весь набор.
+
+### Как устроен прогон
+
+* **Фаза 1 — параллельно**: контейнеры Models/Auth для `gen:api:check`, фронтенд
+  (npm/tsc/vitest/build/аудиты), Python-suite и .NET-стенды (`make test`,
+  `make test-auth`). Группы используют разные compose-проекты и не пересекаются.
+* **Фаза 2 — только стенды, последовательно**: по TD-52 рядом с e2e-стендом не
+  должно быть второго стека, поэтому dev-стек на время фазы останавливается и
+  восстанавливается после. http- и https-стенды идут **последовательно**:
+  замерено, что при одновременном прогоне двух Playwright-наборов loadavg растёт
+  втрое, а время — вдвое (общий CPU: SwiftShader-рендерер воркера + Chromium), и
+  воркер `processing` — единственный потребитель очереди.
+* **Playwright: 2 воркера.** Больше — хуже: с `E2E_WORKERS=4` прогон занял 12+
+  минут вместо 9.5 и дал падения по таймаутам (та же причина). Переопределить
+  можно `E2E_WORKERS=<n> make e2e` на выделенной машине.
+* **NuGet-кэш общий** для всех .NET-стендов (`models-test-nuget-cache`, том
+  external — `down -v` его больше не удаляет, TD-51), поэтому сборки в стендах
+  идут без сети и заметно быстрее.
+
+### Кэш по хешу дерева
+
+Успешный прогон `fast`/`full`/`changed` запоминает хеш проверенного содержимого
+(git tree, для грязного дерева — хеш `HEAD^{tree}` + `git status` + diff) в
+`.tmp/verify-cache/<mode>-<key>`. Повторный запуск на том же содержимом печатает
+`PASS verify-<mode> (cached, tree <key>)` и ничего не запускает.
+
+```bash
+make verify-full VERIFY_ARGS=--no-cache   # или VERIFY_NO_CACHE=1 — прогнать по-настоящему
+rm -rf .tmp/verify-cache                  # сбросить кэш целиком
+```
+
+Перед слиянием в main — прогон без кэша (кэш доказывает только «это содержимое
+уже проходило», а не «окружение прежнее»).
+
+### Флаги
+
+| Переменная | Смысл |
+|---|---|
+| `VERIFY_SKIP_DOTNET=1` | выбросить .NET-шаги (только локальная работа над фронтендом, TD-51); в отчётах такие прогоны помечаются явно |
+| `VERIFY_BUILD_NO_CACHE=1` | собрать образы стендов с `--no-cache` (холодный замер) |
+| `VERIFY_BASE=<ref>` | база для `verify-changed` (по умолчанию `origin/main`, иначе `main`) |
+| `E2E_WORKERS=<n>` | число воркеров Playwright (по умолчанию 2) |
+| `E2E_ARGS='<args>'` | доп. аргументы Playwright для отладки: `E2E_ARGS='e2e/upload.spec.ts -g "uploads a valid GLB"' make e2e` |
+
+### Параллельная работа на одном хосте (второй worktree)
+
+Все стенды параметризованы, поэтому второй checkout может проверяться рядом с
+первым: `COMPOSE_PROJECT` (dev-стек), `E2E_PROJECT`/`E2E_HTTPS_PROJECT`/
+`E2E_SHORT_PROJECT`, `AUTH_TEST_PROJECT`/`MODELS_TEST_PROJECT`, `E2E_SUBNET`/
+`E2E_HTTPS_SUBNET`/`E2E_SHORT_SUBNET` и все порты стендов (`E2E_*_PORT`),
+подсеть dev-стека — в `infra/.env` (`APP_NETWORK_SUBNET`). Дефолты не меняются:
+без переменных поведение прежнее.
 
 ### Бэкапы данных (шаг 4.3c.2b, ADR 0018 §17)
 

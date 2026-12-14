@@ -10,7 +10,7 @@ import { apiHeaders, baseUrl, registerViaUi, uniqueLogin, uploadModel } from './
 
 test.describe.configure({ timeout: 60_000 });
 
-test('models uploaded by the user are listed in the library', async ({ page }) => {
+test('models uploaded by the user are listed in the library @smoke', async ({ page }) => {
   const login = uniqueLogin('e2e_lib');
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);

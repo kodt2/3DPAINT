@@ -36,7 +36,7 @@ test.skip(
   'requires the https e2e stand (make e2e-https): E2E_S3_HTTPS_URL is not set',
 );
 
-test('a Draco cube opens in the viewer over https; decoders and S3 stay on https', async ({
+test('a Draco cube opens in the viewer over https; decoders and S3 stay on https @https', async ({
   page,
 }) => {
   const consoleErrors: string[] = [];
@@ -95,7 +95,7 @@ test('a Draco cube opens in the viewer over https; decoders and S3 stay on https
   expect(bad, `console errors: ${bad.join(' | ')}`).toEqual([]);
 });
 
-test('the root redirect preserves the https origin and non-standard port', async ({
+test('the root redirect preserves the https origin and non-standard port @https', async ({
   page,
 }) => {
   // A fresh context (no session): the gateway 302-redirects / to /spa/ (a

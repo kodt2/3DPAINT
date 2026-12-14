@@ -82,7 +82,9 @@ async function createPendingModels(page: Page, count: number) {
 }
 
 test.describe('SPA presigned upload panel (step 5.3)', () => {
-  test('uploads a valid GLB, the library shows it, and the viewer opens', async ({ page }) => {
+  test('uploads a valid GLB, the library shows it, and the viewer opens @https @smoke', async ({
+    page,
+  }) => {
     await registerViaUi(page, uniqueLogin('e2e_up_ok'));
     await expect(page).toHaveURL(/\/spa\/library/);
     // The queue row also shows the file name, and the 3c.7b-2 placeholder

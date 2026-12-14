@@ -79,16 +79,24 @@ services:
       - ..:/work
       - models-test-nuget:/root/.nuget/packages
     working_dir: /work/services/models
+    # The `[MAKE-TIME]` markers are aggregated by scripts/verify.sh into the
+    # stage table (.tmp/verify-timing.txt); the command itself is unchanged.
     command: >
       sh -c "
         set -e
+        t=$$(date +%s)
         # Build the test project (builds the Models service as a dependency too).
         dotnet build tests/ThreePaint.Models.Tests.csproj -c Release -v minimal --nologo
+        echo \"[MAKE-TIME] dotnet:test-models-build $$(( $$(date +%s) - t ))s\"
+        t=$$(date +%s)
         # Apply the EF migrations to the test database BEFORE the tests
         # (the in-process app under test never migrates).
         dotnet bin/Release/net10.0/ThreePaint.Models.dll migrate
+        echo \"[MAKE-TIME] dotnet:test-models-migrate $$(( $$(date +%s) - t ))s\"
+        t=$$(date +%s)
         # Run the suite.
         dotnet test tests/ThreePaint.Models.Tests.csproj -c Release --no-build --nologo
+        echo \"[MAKE-TIME] dotnet:test-models-run $$(( $$(date +%s) - t ))s\"
       "
     networks:
       - models-test-net
@@ -118,7 +126,12 @@ networks:
 
 volumes:
   # Explicit name (step 6.3): the NuGet cache is shared by every .NET build
-  # (Makefile `test`/`test-models`) and survives `down -v`, so builds do not
-  # depend on nuget.org being reachable on every run.
+  # (Makefile `test`/`test-models`/`test-auth`) and must survive `down -v`, so
+  # builds do not depend on nuget.org being reachable on every run.
+  # EXTERNAL since the verify-speed work: a plain declared volume with an
+  # explicit name is still deleted by `down --volumes` at the end of every run,
+  # which silently threw the cache away (TD-51 did not hold in practice).
+  # Entry points (`make test`, `make test-auth`, `make warm-nuget`) create it.
   models-test-nuget:
+    external: true
     name: models-test-nuget-cache

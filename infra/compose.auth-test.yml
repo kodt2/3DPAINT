@@ -48,20 +48,32 @@ services:
       DOTNET_NOLOGO: "1"
     volumes:
       - ..:/work
-      - auth-test-nuget:/root/.nuget/packages
+      # Shared with the Models stand (TD-51): one NuGet cache for every .NET
+      # stand, so a run never re-downloads packages. EXTERNAL on purpose: the
+      # stand is torn down with `down -v` and must not take the cache with it
+      # (the Makefile target creates the volume if it does not exist yet).
+      - models-test-nuget-cache:/root/.nuget/packages
     working_dir: /work/services/auth
+    # The `[MAKE-TIME]` markers are aggregated by scripts/verify.sh into the
+    # stage table (.tmp/verify-timing.txt); the command itself is unchanged.
     command: >
       sh -c "
         set -e
+        t=$$(date +%s)
         # Build the test project (builds the Auth service as a dependency too).
         dotnet build tests/Auth.Tests.csproj -c Release -v minimal --nologo
+        echo \"[MAKE-TIME] dotnet:test-auth-build $$(( $$(date +%s) - t ))s\"
+        t=$$(date +%s)
         # Apply the EF migrations + seed the role to the test database first.
         dotnet bin/Release/net10.0/Auth.dll migrate
         # Generate the current AND the previous RSA key so the suite can verify
         # the JWKS rotation window (both keys published, ADR 0018).
         dotnet bin/Release/net10.0/Auth.dll keygen
+        echo \"[MAKE-TIME] dotnet:test-auth-migrate $$(( $$(date +%s) - t ))s\"
+        t=$$(date +%s)
         # Run the suite (the app connects to the migrated test database).
         dotnet test tests/Auth.Tests.csproj -c Release --no-build --nologo
+        echo \"[MAKE-TIME] dotnet:test-auth-run $$(( $$(date +%s) - t ))s\"
       "
     networks:
       - auth-test-net
@@ -70,6 +82,6 @@ networks:
   auth-test-net:
 
 volumes:
-  # NuGet cache for the throwaway stand (restored on first run, then reused for
-  # subsequent runs until the stand is torn down with --volumes).
-  auth-test-nuget:
+  models-test-nuget-cache:
+    external: true
+    name: models-test-nuget-cache

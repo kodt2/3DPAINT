@@ -196,7 +196,7 @@ test.describe('paint slice 1', () => {
   //     purple (#8a2be2), so "red pixels" was 0 even though the paint was there.
   //     The colour is now set through the native setter below, exactly as a real
   //     user edit reaches React.
-  test('draw, save, rebuild: the preview contains the painted colour', async ({ page }) => {
+  test('draw, save, rebuild: the preview contains the painted colour @https', async ({ page }) => {
     const login = uniqueLogin('paint');
     await registerViaUi(page, login);
     await expect(page).toHaveURL(/\/spa\/library/);
@@ -270,7 +270,7 @@ test.describe('paint slice 1', () => {
     expect(afterPreview.redness - beforePreview.redness).toBeGreaterThan(20);
   });
 
-  test('versions: the latest view shows the paint, «Исходная» is clean, the download is the rebuilt GLB', async ({
+  test('versions: the latest view shows the paint, «Исходная» is clean, the download is the rebuilt GLB @https', async ({
     page,
   }) => {
     test.setTimeout(240_000);
