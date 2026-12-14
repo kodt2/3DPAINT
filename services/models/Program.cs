@@ -25,6 +25,14 @@ using System.Text.Json;
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+// Npgsql probes libgssapi_krb5 on connect and logs a warning in slim Linux
+// images without Kerberos. Our Postgres runs inside a closed docker network
+// with password auth, so disable GSS encryption when not configured.
+if (!string.IsNullOrWhiteSpace(connectionString)
+    && !connectionString.Contains("Gss Encryption Mode", StringComparison.OrdinalIgnoreCase))
+{
+    connectionString = connectionString.TrimEnd(';') + ";Gss Encryption Mode=Disable";
+}
 if (string.IsNullOrWhiteSpace(connectionString))
 {
     throw new InvalidOperationException("DefaultConnection is not configured.");
@@ -556,9 +564,30 @@ static bool HasApplicationJsonContentType(HttpRequest request)
 // ModelUploaded, so Processing re-reads the ORIGINAL object (no re-upload) and
 // reports its UV analysis back — that is how models uploaded before the step
 // get their uvTiled/uvOverlap flags without touching the user's files.
-if (builder.Configuration.GetValue<bool>("REANALYZE_MODELS_ON_START"))
+var rawReanalyze = builder.Configuration["REANALYZE_MODELS_ON_START"];
+var reanalyzeFlag = ThreePaint.Models.Services.ReanalyzeModelsPass.ParseBoolFlag(rawReanalyze);
+if (reanalyzeFlag is null)
 {
-    await ThreePaint.Models.Services.ReanalyzeModelsPass.RunAsync(app.Services);
+    Console.Error.WriteLine(
+        $"Invalid REANALYZE_MODELS_ON_START value '{rawReanalyze}' (expected 1/true/yes/on or 0/false/no/off).");
+    Environment.ExitCode = 2;
+    return;
+}
+if (reanalyzeFlag.Value)
+{
+    var mode = args.Contains("--full", StringComparer.OrdinalIgnoreCase)
+        ? ThreePaint.Models.Services.ReanalyzeModelsPass.ModeFull
+        : builder.Configuration["REANALYZE_MODELS_MODE"] ?? ThreePaint.Models.Services.ReanalyzeModelsPass.ModeAnalysis;
+    try
+    {
+        await ThreePaint.Models.Services.ReanalyzeModelsPass.RunAsync(app.Services, mode);
+        Environment.ExitCode = 0;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"reanalyze-models failed: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
     return;
 }
 

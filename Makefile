@@ -129,7 +129,7 @@ COMPOSE_E2E_HTTPS := \
     $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
 E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
-.PHONY: up up-dev down logs build migrate-models-full warm-nuget test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod queues audit-storage acceptance reanalyze-models
+.PHONY: up up-dev down logs build migrate-models-full warm-nuget test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod queues audit-storage acceptance reanalyze-models reanalyze-models-full
 
 up: ## Build (if needed) and start the full stack
 	$(COMPOSE) up -d --build
@@ -189,8 +189,11 @@ test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, A
 queues: ## Dev-only: queue + DLQ depth via the RabbitMQ management API (no ports in prod)
 	@bash tools/queues.sh
 
-reanalyze-models: ## Re-run UV analysis for Ready models (step 6.5c-3; no re-upload)
-	$(COMPOSE) run --rm -e REANALYZE_MODELS_ON_START=1 models
+reanalyze-models: ## Quiet UV-only re-analysis for Ready models (step 6.5c-3a; no S3 writes/status change)
+	$(COMPOSE) run --rm -e REANALYZE_MODELS_ON_START=true models
+
+reanalyze-models-full: ## Full re-processing for Ready models (painted ones rebuild from latest Applied version)
+	$(COMPOSE) run --rm -e REANALYZE_MODELS_ON_START=true -e REANALYZE_MODELS_MODE=full models
 
 audit-storage: ## Report-only S3 <-> DB audit (orphaned/missing objects, deletes nothing)
 	@cd $(CURDIR) && uv run --project services/processing --with boto3 python tools/audit_storage.py

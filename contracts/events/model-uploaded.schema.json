@@ -54,6 +54,18 @@
       "type": "string",
       "minLength": 1,
       "description": "MIME content type of the original file."
+    },
+    "reprocess": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "analysis",
+        "full",
+        null
+      ],
+      "description": "Optional re-run mode (step 6.5c-3a). 'analysis' = quiet UV-only analysis (no S3 writes, no status change, no preview rebuild); 'full' or omitted = normal full processing."
     }
   },
   "required": [

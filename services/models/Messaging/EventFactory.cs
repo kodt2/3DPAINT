@@ -16,7 +16,7 @@ public static class EventFactory
     /// (published in the same transaction as the status change, ADR 0023
     /// §Outbox).
     /// </summary>
-    public static ModelUploaded Uploaded(Model model, Guid correlationId) => new(
+    public static ModelUploaded Uploaded(Model model, Guid correlationId, string? reprocess = null) => new(
         EventId: Guid.NewGuid(),
         CorrelationId: correlationId,
         OccurredAt: DateTimeOffset.UtcNow,
@@ -26,7 +26,8 @@ public static class EventFactory
         ObjectKey: model.original_object_key,
         OriginalFileName: model.original_file_name,
         SizeBytes: model.size_bytes,
-        ContentType: model.content_type);
+        ContentType: model.content_type,
+        Reprocess: reprocess);
 
     /// <summary>
     /// The TextureUpdated event for a texture version that just became the

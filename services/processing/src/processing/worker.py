@@ -26,6 +26,7 @@ import structlog
 from .config import Settings
 from .events import (
     SCHEMA_VERSION,
+    BoundingBox,
     ModelProcessed,
     ModelProcessingFailed,
     ModelUploaded,
@@ -374,6 +375,62 @@ class ProcessingWorker:
             model_id = str(event.model_id)
             glb_key = processed_glb_key(owner_id, model_id)
 
+            # Step 6.5c-3a: quiet UV-only re-analysis. Downloads the original,
+            # computes UV metrics/levels and publishes ModelProcessed with
+            # reprocess="analysis". NEVER writes to S3 (processed/model.glb,
+            # processed/v{N}/* and previews stay untouched) and NEVER changes
+            # model status in Models.
+            if event.reprocess == "analysis":
+                try:
+                    uv = await asyncio.to_thread(
+                        analyse_glb,
+                        original,
+                        tiled_threshold=self._settings.uv_tiled_threshold,
+                        overlap_threshold=self._settings.uv_overlap_threshold,
+                        strong_overlap_threshold=self._settings.uv_overlap_strong_threshold,
+                        max_triangles=self._settings.uv_max_triangles,
+                    )
+                except Exception:  # analysis never fails a model
+                    uv = None
+
+                processed = ModelProcessed(
+                    event_id=uuid.uuid4(),
+                    correlation_id=event.correlation_id,
+                    occurred_at=datetime.now(UTC),
+                    schema_version=SCHEMA_VERSION,
+                    model_id=event.model_id,
+                    glb_key=glb_key,
+                    preview_key=preview_key(owner_id, model_id, ext="webp"),
+                    vertex_count=uv.vertex_count if uv else 0,
+                    face_count=uv.triangle_count if uv else 0,
+                    bounding_box=BoundingBox(min=[0.0, 0.0, 0.0], max=[0.0, 0.0, 0.0]),
+                    has_uv=bool(uv and uv.vertex_count > 0) if uv else None,
+                    uv_out_of_range=uv.out_of_range if uv else None,
+                    uv_overlap_ratio=uv.overlap_ratio if uv else None,
+                    uv_tiled=uv.tiled if uv else None,
+                    uv_overlap=uv.overlap if uv else None,
+                    uv_overlap_level=uv.level if uv else None,
+                    reprocess="analysis",
+                )
+                await self._publisher.publish(
+                    self._settings.model_processed_exchange, processed.to_json()
+                )
+                total_ms = (time.perf_counter() - t_start) * 1000.0
+                self._log.info(
+                    "model_uv_reanalyzed",
+                    correlation_id=str(event.correlation_id),
+                    model_id=model_id,
+                    uv_out_of_range=uv.out_of_range if uv else None,
+                    uv_overlap_ratio=uv.overlap_ratio if uv else None,
+                    uv_tiled=uv.tiled if uv else None,
+                    uv_overlap=uv.overlap if uv else None,
+                    uv_overlap_level=uv.level if uv else None,
+                    download_ms=round(download_ms, 1),
+                    total_ms=round(total_ms, 1),
+                    result="analysis",
+                )
+                return
+
             if self._settings.processing_fake:
                 result = await asyncio.wait_for(
                     asyncio.to_thread(fake_process, original, workdir / "out", event.content_type),
@@ -482,6 +539,7 @@ class ProcessingWorker:
                 uv_tiled=uv.tiled if uv else None,
                 uv_overlap=uv.overlap if uv else None,
                 uv_overlap_level=uv.level if uv else None,
+                reprocess=event.reprocess,
             )
             await self._publisher.publish(
                 self._settings.model_processed_exchange, processed.to_json()

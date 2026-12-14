@@ -73,6 +73,44 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
             return;
         }
 
+        // Step 6.5c-3a: quiet UV-only re-analysis updates ONLY UV fields and
+        // never changes model status, processed GLB, preview or geometry stats.
+        if (string.Equals(message.Reprocess, "analysis", StringComparison.OrdinalIgnoreCase))
+        {
+            if (message.HasUv.HasValue)
+            {
+                model.has_uv = message.HasUv.Value;
+            }
+            if (message.UvOutOfRange.HasValue)
+            {
+                model.uv_out_of_range = message.UvOutOfRange.Value;
+            }
+            if (message.UvOverlapRatio.HasValue)
+            {
+                model.uv_overlap_ratio = message.UvOverlapRatio.Value;
+            }
+            if (message.UvTiled.HasValue)
+            {
+                model.uv_tiled = message.UvTiled.Value;
+            }
+            if (message.UvOverlap.HasValue)
+            {
+                model.uv_overlap = message.UvOverlap.Value;
+            }
+            if (!string.IsNullOrWhiteSpace(message.UvOverlapLevel))
+            {
+                model.uv_overlap_level = message.UvOverlapLevel;
+            }
+
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            _logger.LogInformation(
+                ">>> [REANALYZE] Model {ModelId} UV updated quietly (status stays {Status}, tiled={Tiled}, overlap={Overlap}, level={Level})",
+                message.ModelId, model.status, model.uv_tiled, model.uv_overlap, model.uv_overlap_level);
+            return;
+        }
+
         if (model.status != ModelStatus.Processing)
         {
             // Stale attempt (the user retried, or the model was failed by a
@@ -86,8 +124,23 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
             return;
         }
 
-        model.glb_object_key = message.GlbKey;
-        model.preview_object_key = message.PreviewKey;
+        // Guard (step 6.5c-3a): a non-paint ModelProcessed (no Version) must not
+        // overwrite a model's active painted GLB/preview if an Applied texture
+        // version already exists with its own artifacts.
+        var isPaintRebuild = message.Version.HasValue;
+        var hasAppliedPaint = !isPaintRebuild && await _context.ModelTextures
+            .AnyAsync(t => t.model_id == message.ModelId && t.status == Entities.TextureStatus.Applied && t.glb_key != null, cancellationToken);
+        if (!hasAppliedPaint)
+        {
+            model.glb_object_key = message.GlbKey;
+            model.preview_object_key = message.PreviewKey;
+        }
+        else
+        {
+            _logger.LogWarning(
+                ">>> [PROCESSED] Model {ModelId} has Applied paint; keeping existing glb/preview keys instead of {GlbKey}",
+                message.ModelId, message.GlbKey);
+        }
         model.vertex_count = message.VertexCount;
         model.face_count = message.FaceCount;
         model.bounding_box = JsonSerializer.Serialize(message.BoundingBox);
