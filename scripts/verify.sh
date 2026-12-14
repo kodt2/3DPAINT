@@ -307,14 +307,6 @@ job_openapi() {
   return $rc
 }
 
-job_e2e_http() {
-  step "e2e:make-e2e" make e2e
-}
-
-job_e2e_https() {
-  step "e2e:make-e2e-https" make e2e-https
-}
-
 job_e2e_smoke() {
   step "e2e:make-e2e-smoke" make e2e E2E_ARGS="--grep @smoke"
 }
@@ -398,14 +390,16 @@ if [ "$mode" != "fast" ] && [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ]; then
     run "e2e:stop-dev-stack" make down
   fi
   if [ "$mode" = "full" ] && [ "$need_e2e_full" = 1 ]; then
-    # The https side is the small @https subset: it runs next to the full http
-    # suite (two independent stands, own projects/ports/subnets).
-    parallel_add e2e-http job_e2e_http
-    parallel_add e2e-https job_e2e_https
+    # SEQUENTIAL on purpose: the two stands were measured to run for ~2x the
+    # time (and to flake) when their Playwright suites overlap — the stands share
+    # the host with the SwiftShader renderer, and the load average triples. The
+    # whole https phase is the small @https subset now, so it costs ~3 min.
+    run "e2e:make-e2e" make e2e
+    run "e2e:make-e2e-https" make e2e-https
   else
     parallel_add e2e-http job_e2e_smoke
+    parallel_join
   fi
-  parallel_join
   if [ "$dev_stack_was_up" = 1 ]; then
     run "e2e:restore-dev-stack" make up
   fi
