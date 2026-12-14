@@ -123,6 +123,10 @@ fi
 run "processing:three-version-guard" node scripts/check-three-version.mjs
 run "processing:make-test-processing" make test-processing
 run "frontend:auth-asset-guard" bash -c 'cd frontend && node scripts/optimize-auth-object.mjs --check'
+# Every var(--x) must resolve: a missing token is silently dropped, and that is
+# exactly how the white-on-white dropdown got shipped (TD-62, step 6.5c-3).
+run "frontend:token-audit" bash -c 'cd frontend && npm run audit:tokens --silent'
+run "frontend:control-audit" bash -c 'cd frontend && npm run audit:controls --silent'
 if [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ]; then
   run "backend:make-test" make test
 else

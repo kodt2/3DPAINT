@@ -166,12 +166,12 @@
 }
 
 .auth-effects-option:hover {
-  color: var(--text-main);
+  color: var(--text);
 }
 
 .auth-effects-option-active {
   background: var(--glass-strong);
-  color: var(--text-main);
+  color: var(--text);
 }
 
 .auth-effects-option:focus-visible {

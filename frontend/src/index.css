@@ -581,7 +581,7 @@ summary:hover {
 .library-card-painted {
   margin: 0;
   font-size: 0.85rem;
-  color: var(--accent-2, #7cf4ca);
+  color: var(--success);
 }
 
 .library-versions {
