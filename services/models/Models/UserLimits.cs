@@ -27,6 +27,20 @@ public interface IUserLimits
     /// premium gating is a recorded future task, TECH_DEBT TD-61).
     /// </summary>
     bool CanDownloadProcessed { get; }
+
+    /// <summary>
+    /// How many materials one paint save may target (step 6.5c-3, ADR 0010
+    /// поправка 6.5c-3). Each target is a PNG and another image in the rebuilt
+    /// GLB, so an unbounded list would let one save blow up storage and the
+    /// worker. <c>MAX_PAINTED_MATERIALS</c>, default 8.
+    /// </summary>
+    int MaxPaintedMaterials { get; }
+
+    /// <summary>
+    /// Upper bound for the combined textures of one version (PNG bytes, worst
+    /// case 4 bytes/px). <c>MAX_PAINT_VERSION_BYTES</c>, default 64 MB.
+    /// </summary>
+    long MaxPaintVersionBytes { get; }
 }
 
 /// <summary>Single-tariff implementation backed by <see cref="TextureOptions"/>.</summary>
@@ -48,6 +62,12 @@ public sealed class DefaultUserLimits : IUserLimits
         // Default true; the env var exists so a deployment can turn premium
         // gating on without a code change (tariffs themselves are future work).
         CanDownloadProcessed = !bool.TryParse(configuration["USERS_CAN_DOWNLOAD_PROCESSED"], out var can) || can;
+        MaxPaintedMaterials = int.TryParse(configuration["MAX_PAINTED_MATERIALS"], out var painted) && painted > 0
+            ? painted
+            : 8;
+        MaxPaintVersionBytes = long.TryParse(configuration["MAX_PAINT_VERSION_BYTES"], out var paintBytes) && paintBytes > 0
+            ? paintBytes
+            : 64L * 1024 * 1024;
     }
 
     public long MaxUploadBytes { get; }
@@ -56,4 +76,6 @@ public sealed class DefaultUserLimits : IUserLimits
     public int MaxConcurrentJobs { get; }
     public TextureOptions Textures { get; }
     public bool CanDownloadProcessed { get; }
+    public int MaxPaintedMaterials { get; }
+    public long MaxPaintVersionBytes { get; }
 }

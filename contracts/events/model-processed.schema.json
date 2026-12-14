@@ -109,6 +109,37 @@
       ],
       "minLength": 1,
       "description": "Paint rebuild: immutable per-version preview key."
+    },
+    "uvOutOfRange": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Share of vertices whose UV lies outside [0,1] (step 6.5c-3). Tiling/mirroring is a property of the model, not a brush bug."
+    },
+    "uvOverlapRatio": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Sum of triangle UV areas divided by the rasterised coverage at 1024² (1.0 = no overlap, 2.0 = every texel used twice)."
+    },
+    "uvTiled": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "True when the share of out-of-range UVs crosses the threshold (UV_TILED_THRESHOLD)."
+    },
+    "uvOverlap": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "True when uvOverlapRatio crosses the threshold (UV_OVERLAP_THRESHOLD)."
     }
   },
   "required": [

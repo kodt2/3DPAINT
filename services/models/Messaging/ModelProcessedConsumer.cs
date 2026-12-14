@@ -101,9 +101,12 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
             && !string.IsNullOrWhiteSpace(message.VersionGlbKey)
             && !string.IsNullOrWhiteSpace(message.VersionPreviewKey))
         {
-            var texture = await _context.ModelTextures.FirstOrDefaultAsync(
-                t => t.model_id == message.ModelId && t.version == version, cancellationToken);
-            if (texture is not null)
+            // Every material row of the version points at the same rebuilt GLB
+            // and preview (they are per version, not per material).
+            var rows = await _context.ModelTextures
+                .Where(t => t.model_id == message.ModelId && t.version == version)
+                .ToListAsync(cancellationToken);
+            foreach (var texture in rows)
             {
                 texture.glb_key = message.VersionGlbKey;
                 texture.preview_key = message.VersionPreviewKey;

@@ -14,7 +14,9 @@ public sealed record TextureVersionDto(
     bool IsCurrent,
     string? PreviewUrl,
     string? ModelUrl,
-    string? TextureUrl);
+    string? TextureUrl,
+    /// <summary>How many materials this version paints (step 6.5c-3).</summary>
+    int MaterialCount);
 
 /// <summary>The untouched upload: always downloadable by its owner.</summary>
 public sealed record OriginalVersionDto(

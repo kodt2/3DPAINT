@@ -34,20 +34,25 @@ public static class EventFactory
     /// from the model's original GLB: the painted texture is a separate object,
     /// so repeated paints never stack edits on previous results.
     /// </summary>
-    public static TextureUpdated TextureUpdated(Model model, ModelTexture texture, Guid correlationId) => new(
-        EventId: Guid.NewGuid(),
-        CorrelationId: correlationId,
-        OccurredAt: DateTimeOffset.UtcNow,
-        SchemaVersion: MessagingOptions.SchemaVersion,
-        ModelId: model.id,
-        OwnerId: ParseOwner(model),
-        TextureKey: texture.object_key,
-        Version: texture.version,
-        Kind: texture.kind,
-        Width: texture.width,
-        Height: texture.height,
-        SizeBytes: texture.size_bytes,
-        SourceGlbKey: model.original_object_key);
+    public static TextureUpdated TextureUpdated(
+        Model model, IReadOnlyList<ModelTexture> textures, Guid correlationId)
+    {
+        var first = textures[0];
+        return new TextureUpdated(
+            EventId: Guid.NewGuid(),
+            CorrelationId: correlationId,
+            OccurredAt: DateTimeOffset.UtcNow,
+            SchemaVersion: MessagingOptions.SchemaVersion,
+            ModelId: model.id,
+            OwnerId: ParseOwner(model),
+            Targets: textures
+                .OrderBy(t => t.material_index)
+                .Select(t => new TextureTarget(t.material_index, t.object_key, t.width, t.height, t.size_bytes))
+                .ToList(),
+            Version: first.version,
+            Kind: first.kind,
+            SourceGlbKey: model.original_object_key);
+    }
 
     /// <summary>
     /// The owner id is a GUID for every model created by the presigned flow

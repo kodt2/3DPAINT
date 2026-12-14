@@ -291,6 +291,9 @@ namespace ThreePaint.Models.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<int>("material_index")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("model_id")
                         .HasColumnType("uuid");
 
@@ -337,7 +340,7 @@ namespace ThreePaint.Models.Migrations
                     b.HasIndex("model_id", "version")
                         .IsDescending(false, true);
 
-                    b.HasIndex("model_id", "kind", "version")
+                    b.HasIndex("model_id", "version", "material_index")
                         .IsUnique();
 
                     b.ToTable("ModelTextures");

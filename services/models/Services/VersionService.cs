@@ -60,9 +60,14 @@ public sealed class VersionService : IVersionService
             .ToListAsync(ct);
 
         var current = rows.FirstOrDefault(r => r.status == TextureStatus.Applied)?.version;
-        var versions = new List<TextureVersionDto>(rows.Count);
-        foreach (var row in rows)
+        // Step 6.5c-3: a version is a SET of material rows (one PNG per painted
+        // material), so the list groups them and reports how many materials the
+        // version paints; the URLs are per version (GLB/preview) or per the
+        // first material (the version's PNG archive).
+        var versions = new List<TextureVersionDto>();
+        foreach (var group in rows.GroupBy(r => r.version))
         {
+            var row = group.OrderBy(r => r.material_index).First();
             versions.Add(new TextureVersionDto(
                 row.version,
                 row.status.ToString(),
@@ -71,7 +76,8 @@ public sealed class VersionService : IVersionService
                 row.version == current,
                 await UrlAsync(row.preview_key, ct),
                 await UrlAsync(row.glb_key, ct),
-                await UrlAsync(row.object_key, ct)));
+                await UrlAsync(row.object_key, ct),
+                group.Count()));
         }
 
         var original = new OriginalVersionDto(
@@ -144,7 +150,9 @@ public sealed class VersionService : IVersionService
         {
             row = await _context.ModelTextures
                 .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.model_id == modelId && t.version == number, ct);
+                .Where(t => t.model_id == modelId && t.version == number)
+                .OrderBy(t => t.material_index)
+                .FirstOrDefaultAsync(ct);
             if (row is null)
             {
                 return ServiceResult<DownloadFile>.NotFound("Версия не найдена.");

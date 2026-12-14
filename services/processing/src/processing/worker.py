@@ -44,7 +44,8 @@ from .s3 import (
     processed_version_glb_key,
 )
 from .sandbox import find_chromium_binary, run_sandboxed_task
-from .texture import RebuildError, rebuild_with_texture
+from .texture import MaterialPaint, RebuildError, rebuild_with_texture
+from .uvanalysis import analyse_glb
 
 
 class EventPublisher(Protocol):
@@ -138,21 +139,40 @@ class ProcessingWorker:
         workdir = Path(tempfile.mkdtemp(prefix="3dpaint-paint-"))
 
         try:
-            texture_path = workdir / "paint.png"
-            try:
-                await asyncio.wait_for(
-                    asyncio.to_thread(
-                        self._download_with_limit,
-                        texture.texture_key,
-                        texture_path,
-                    ),
-                    timeout=self._settings.processing_timeout_seconds,
-                )
-            except ValueError as exc:
+            if len(texture.targets) > self._settings.max_paint_targets:
                 raise ProcessingError(
                     "texture_invalid",
-                    f"Текстура превышает лимит ({self._settings.max_processing_bytes} Б).",
-                ) from exc
+                    "За версию можно покрасить не больше "
+                    f"{self._settings.max_paint_targets} материалов.",
+                )
+
+            paints: list[MaterialPaint] = []
+            total_bytes = 0
+            for target in texture.targets:
+                texture_path = workdir / f"paint-m{target.material_index}.png"
+                try:
+                    await asyncio.wait_for(
+                        asyncio.to_thread(
+                            self._download_with_limit,
+                            target.texture_key,
+                            texture_path,
+                        ),
+                        timeout=self._settings.processing_timeout_seconds,
+                    )
+                except ValueError as exc:
+                    raise ProcessingError(
+                        "texture_invalid",
+                        f"Текстура превышает лимит ({self._settings.max_processing_bytes} Б).",
+                    ) from exc
+                total_bytes += texture_path.stat().st_size
+                if total_bytes > self._settings.max_texture_bytes:
+                    raise ProcessingError(
+                        "texture_invalid",
+                        "Суммарный размер текстур версии больше лимита.",
+                    )
+                paints.append(
+                    MaterialPaint(material_index=target.material_index, png_path=texture_path)
+                )
 
             source_key = texture.source_glb_key
             if not source_key:
@@ -174,10 +194,11 @@ class ProcessingWorker:
                 result = await asyncio.to_thread(
                     rebuild_with_texture,
                     source,
-                    texture_path,
+                    paints,
                     rebuilt,
                     image_name=f"paint-v{texture.version}",
                     max_texture_bytes=self._settings.max_texture_bytes,
+                    max_textures=self._settings.max_textures,
                 )
             except RebuildError as exc:
                 raise ProcessingError(exc.code, exc.message) from exc
@@ -267,8 +288,9 @@ class ProcessingWorker:
                 correlation_id=str(texture.correlation_id),
                 model_id=model_id,
                 version=texture.version,
-                texture_key=texture.texture_key,
                 materials=result.material_count,
+                split_images=result.split_images,
+                created_textures=result.created_textures,
                 glb_key=glb_key,
                 preview_key=preview,
                 total_ms=round(total_ms, 1),
@@ -423,6 +445,20 @@ class ProcessingWorker:
                 parse_ms = sandbox_res.parse_ms
                 render_ms = sandbox_res.render_ms
 
+            # Step 6.5c-3: UV analysis of the source model (tiling/overlap are
+            # properties of the model, the UI warns about them). Best effort:
+            # an unreadable-but-accepted file must not fail the pipeline.
+            try:
+                uv = await asyncio.to_thread(
+                    analyse_glb,
+                    original,
+                    tiled_threshold=self._settings.uv_tiled_threshold,
+                    overlap_threshold=self._settings.uv_overlap_threshold,
+                    max_triangles=self._settings.uv_max_triangles,
+                )
+            except Exception:  # analysis never fails a model
+                uv = None
+
             processed = ModelProcessed(
                 event_id=uuid.uuid4(),
                 correlation_id=event.correlation_id,
@@ -435,6 +471,10 @@ class ProcessingWorker:
                 face_count=face_count,
                 bounding_box=bounding_box,
                 has_uv=has_uv,
+                uv_out_of_range=uv.out_of_range if uv else None,
+                uv_overlap_ratio=uv.overlap_ratio if uv else None,
+                uv_tiled=uv.tiled if uv else None,
+                uv_overlap=uv.overlap if uv else None,
             )
             await self._publisher.publish(
                 self._settings.model_processed_exchange, processed.to_json()

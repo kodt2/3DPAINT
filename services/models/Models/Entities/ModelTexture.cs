@@ -21,8 +21,10 @@ public enum TextureStatus
 ///
 /// The original texture of the uploaded GLB is NEVER touched: every save is a
 /// new row with its own object under
-/// <c>{ownerId}/{modelId}/textures/v{Version}/baseColor.png</c>. The current
-/// paint of a model is the single row with <see cref="TextureStatus.Applied"/>.
+/// <c>{ownerId}/{modelId}/textures/v{Version}/m{MaterialIndex}.png</c>
+/// (step 6.5c-3: one row per painted material). The current paint of a model is
+/// the set of rows of the highest version with
+/// <see cref="TextureStatus.Applied"/>.
 ///
 /// Versions are immutable: "rollback" (ADR 0010 §10) creates a NEW version that
 /// restores an older object and records <see cref="restored_from_version"/>.
@@ -34,6 +36,13 @@ public class ModelTexture
 
     /// <summary>Monotonic per (model, kind); unique.</summary>
     public int version { get; set; }
+
+    /// <summary>
+    /// Index in the GLB's <c>materials</c> array (step 6.5c-3). One version may
+    /// paint several materials, so a row is (version, materialIndex) and the
+    /// unique key is the triple (model, version, material_index).
+    /// </summary>
+    public int material_index { get; set; }
 
     /// <summary>Layer kind; only <c>baseColor</c> exists in slice 1.</summary>
     public string kind { get; set; } = "baseColor";

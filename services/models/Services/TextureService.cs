@@ -56,6 +56,10 @@ public sealed record ServiceResult<T>(
     public static ServiceResult<T> Unprocessable(string code, string detail) => new(default, 422, code, detail);
     public static ServiceResult<T> TooMany(string detail) => new(default, 429, null, detail);
     public static ServiceResult<T> Forbidden(string code, string detail) => new(default, 403, code, detail);
+
+    /// <summary>Re-types the failure of another result, keeping status/code/detail.</summary>
+    public static ServiceResult<T> Failure<TFrom>(ServiceResult<TFrom> other) =>
+        new(default, other.Status, other.Code, other.Detail, other.Extensions);
 }
 
 public sealed class TextureService : ITextureService
@@ -142,19 +146,64 @@ public sealed class TextureService : ITextureService
                 "У модели нет UV-развёртки: рисование по поверхности невозможно.");
         }
 
-        if (request.Width <= 0 || request.Height <= 0)
+        var targets = request.Targets ?? [];
+        if (targets.Count == 0)
         {
             return ServiceResult<CreateTextureResponse>.BadRequest(
-                "texture_invalid", "Не указаны размеры текстуры.");
+                "texture_invalid", "Не указан ни один материал для покраски.");
         }
 
-        if (request.Width > _limits.MaxTextureDimension || request.Height > _limits.MaxTextureDimension)
+        if (targets.Count > _limits.MaxPaintedMaterials)
         {
-            // Slice 1: 4096 is refused on purpose (ADR 0010 §7) — it needs an
-            // explicit user confirmation and a memory warning, slice 2.
+            // A version paints a bounded set of materials (ADR 0010 поправка
+            // 6.5c-3): each one is a PNG upload and another image in the GLB.
             return ServiceResult<CreateTextureResponse>.Conflict(
-                "texture_dimension_exceeded",
-                $"Максимальный размер текстуры — {_limits.MaxTextureDimension}×{_limits.MaxTextureDimension}.");
+                "texture_too_many_materials",
+                $"За одно сохранение можно покрасить не больше {_limits.MaxPaintedMaterials} материалов.");
+        }
+
+        var indices = new HashSet<int>();
+        long totalBytes = 0;
+        foreach (var target in targets)
+        {
+            if (target.MaterialIndex < 0)
+            {
+                return ServiceResult<CreateTextureResponse>.BadRequest(
+                    "texture_invalid", "Индекс материала не может быть отрицательным.");
+            }
+
+            if (!indices.Add(target.MaterialIndex))
+            {
+                return ServiceResult<CreateTextureResponse>.BadRequest(
+                    "texture_invalid", $"Материал {target.MaterialIndex} указан дважды.");
+            }
+
+            if (target.Width <= 0 || target.Height <= 0)
+            {
+                return ServiceResult<CreateTextureResponse>.BadRequest(
+                    "texture_invalid", "Не указаны размеры текстуры.");
+            }
+
+            if (target.Width > _limits.MaxTextureDimension || target.Height > _limits.MaxTextureDimension)
+            {
+                // Slice 1: 4096 is refused on purpose (ADR 0010 §7) — it needs an
+                // explicit user confirmation and a memory warning, slice 2.
+                return ServiceResult<CreateTextureResponse>.Conflict(
+                    "texture_dimension_exceeded",
+                    $"Максимальный размер текстуры — {_limits.MaxTextureDimension}×{_limits.MaxTextureDimension}.");
+            }
+
+            // Worst case (an incompressible PNG is 4 bytes/px + header): the
+            // budget is checked before any upload starts, so a client cannot
+            // reserve an unbounded amount of storage with one save.
+            totalBytes += (long)target.Width * target.Height * 4 + 1024;
+        }
+
+        if (totalBytes > _limits.MaxPaintVersionBytes)
+        {
+            return ServiceResult<CreateTextureResponse>.Conflict(
+                "texture_too_large",
+                $"Суммарный размер текстур версии больше лимита ({_limits.MaxPaintVersionBytes / (1024 * 1024)} МБ).");
         }
 
         // Current state: the highest version (any status) is what the client
@@ -175,40 +224,50 @@ public sealed class TextureService : ITextureService
         }
 
         // Soft quota, exactly like the pending-model quota (ADR 0021 §7): two
-        // parallel creates may both pass, the object is swept if never completed.
+        // parallel creates may both pass, the objects are swept if never completed.
         var pending = await _context.ModelTextures
             .CountAsync(t => t.model_id == modelId && t.status == TextureStatus.Pending, ct);
-        if (pending >= _presigned.PendingQuota)
+        if (pending + targets.Count > _presigned.PendingQuota)
         {
             return ServiceResult<CreateTextureResponse>.TooMany(
                 "Слишком много незавершённых сохранений. Попробуйте ещё раз.");
         }
 
         var version = currentVersion + 1;
-        var objectKey = ObjectKey(ownerId, modelId, version);
-        var row = new ModelTexture
+        var rows = new List<ModelTexture>(targets.Count);
+        foreach (var target in targets)
         {
-            id = Guid.NewGuid(),
-            model_id = modelId,
-            version = version,
-            kind = "baseColor",
-            status = TextureStatus.Pending,
-            object_key = objectKey,
-            width = request.Width,
-            height = request.Height,
-            created_at = DateTime.UtcNow,
-            updated_at = DateTime.UtcNow,
-        };
-        _context.ModelTextures.Add(row);
+            rows.Add(new ModelTexture
+            {
+                id = Guid.NewGuid(),
+                model_id = modelId,
+                version = version,
+                material_index = target.MaterialIndex,
+                kind = "baseColor",
+                status = TextureStatus.Pending,
+                object_key = ObjectKey(ownerId, modelId, version, target.MaterialIndex),
+                width = target.Width,
+                height = target.Height,
+                created_at = DateTime.UtcNow,
+                updated_at = DateTime.UtcNow,
+            });
+        }
+
+        _context.ModelTextures.AddRange(rows);
         await _context.SaveChangesAsync(ct);
 
-        var upload = await _files.CreatePresignedUploadAsync(objectKey, "image/png", ct);
-        _logger.LogInformation(
-            ">>> [PAINT] Texture v{Version} of model {ModelId} created (Pending, key {Key})",
-            version, modelId, objectKey);
+        var uploads = new List<TextureUploadDto>(rows.Count);
+        foreach (var row in rows)
+        {
+            var upload = await _files.CreatePresignedUploadAsync(row.object_key, "image/png", ct);
+            uploads.Add(new TextureUploadDto(row.id, row.material_index, upload.Url, upload.ExpiresAt, upload.Headers));
+        }
 
-        return ServiceResult<CreateTextureResponse>.Ok(new CreateTextureResponse(
-            row.id, version, upload.Url, upload.ExpiresAt, upload.Headers));
+        _logger.LogInformation(
+            ">>> [PAINT] Texture v{Version} of model {ModelId} created (Pending, {Count} material(s))",
+            version, modelId, rows.Count);
+
+        return ServiceResult<CreateTextureResponse>.Ok(new CreateTextureResponse(version, uploads));
     }
 
     public async Task<ServiceResult<CompleteTextureResponse>> CompleteAsync(
@@ -220,9 +279,11 @@ public sealed class TextureService : ITextureService
             return ServiceResult<CompleteTextureResponse>.NotFound("Модель не найдена.");
         }
 
-        var row = await _context.ModelTextures
-            .FirstOrDefaultAsync(t => t.model_id == modelId && t.version == version, ct);
-        if (row is null)
+        var rows = await _context.ModelTextures
+            .Where(t => t.model_id == modelId && t.version == version)
+            .OrderBy(t => t.material_index)
+            .ToListAsync(ct);
+        if (rows.Count == 0)
         {
             return ServiceResult<CompleteTextureResponse>.NotFound("Версия текстуры не найдена.");
         }
@@ -230,13 +291,13 @@ public sealed class TextureService : ITextureService
         // Idempotent: a repeated complete of the CURRENT version answers with
         // its state instead of creating anything (the client may retry after a
         // network hiccup).
-        if (row.status == TextureStatus.Applied)
+        if (rows.All(r => r.status == TextureStatus.Applied))
         {
             return ServiceResult<CompleteTextureResponse>.Ok(
-                new CompleteTextureResponse(row.version, row.status.ToString(), model.status.ToString()));
+                new CompleteTextureResponse(version, TextureStatus.Applied.ToString(), model.status.ToString()));
         }
 
-        if (row.status != TextureStatus.Pending)
+        if (rows.Any(r => r.status != TextureStatus.Pending))
         {
             return ServiceResult<CompleteTextureResponse>.Conflict(
                 "texture_invalid", "Эта версия уже не может быть подтверждена.");
@@ -248,47 +309,21 @@ public sealed class TextureService : ITextureService
                 "model_not_ready", "Модель занята обработкой: дождитесь завершения.");
         }
 
-        var size = await _files.GetObjectSizeAsync(row.object_key, ct);
-        if (size is null)
+        // A version applies as a WHOLE (step 6.5c-3): every target is verified
+        // before anything is marked Applied, so a half-uploaded save can never
+        // become the current paint of the model.
+        foreach (var row in rows)
         {
-            return ServiceResult<CompleteTextureResponse>.Conflict(
-                "missing_object", "Файл ещё не загружен в хранилище.");
-        }
-
-        if (size > _limits.Textures.MaxUploadBytes)
-        {
-            return ServiceResult<CompleteTextureResponse>.Conflict(
-                "texture_too_large",
-                $"Файл больше допустимого ({_limits.Textures.MaxUploadBytes / (1024 * 1024)} МБ).");
-        }
-
-        // PNG magic + IHDR: the client is untrusted, so the real image type and
-        // the real dimensions are read from the bytes, never from the request
-        // (a PNG "bomb" is rejected here, before any decoding).
-        var header = await _files.ReadObjectHeadAsync(row.object_key, HeaderBytes, ct);
-        var png = ParsePngHeader(header);
-        if (png is null)
-        {
-            return ServiceResult<CompleteTextureResponse>.Unprocessable(
-                "texture_invalid", "Файл не является корректным PNG.");
-        }
-
-        if (png.Value.Width > _limits.MaxTextureDimension || png.Value.Height > _limits.MaxTextureDimension)
-        {
-            return ServiceResult<CompleteTextureResponse>.Conflict(
-                "texture_dimension_exceeded",
-                $"Максимальный размер текстуры — {_limits.MaxTextureDimension}×{_limits.MaxTextureDimension}.");
-        }
-
-        if (png.Value.Width != row.width || png.Value.Height != row.height)
-        {
-            return ServiceResult<CompleteTextureResponse>.Unprocessable(
-                "texture_invalid", "Размеры PNG не совпадают с заявленными.");
+            var verified = await VerifyUploadAsync(row, ct);
+            if (!verified.IsSuccess)
+            {
+                return ServiceResult<CompleteTextureResponse>.Failure(verified);
+            }
         }
 
         using var transaction = await _context.Database.BeginTransactionAsync(ct);
 
-        // Previous current version steps down (history is append-only, nothing
+        // Previous current versions step down (history is append-only, nothing
         // is deleted — ADR 0010 §11).
         await _context.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE ""ModelTextures""
@@ -297,36 +332,33 @@ WHERE model_id = {modelId} AND status = 'Applied' AND version <> {version}");
 
         var affected = await _context.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE ""ModelTextures""
-SET status = 'Applied', size_bytes = {size.Value}, width = {png.Value.Width},
-    height = {png.Value.Height}, updated_at = now()
+SET status = 'Applied', updated_at = now()
 WHERE model_id = {modelId} AND version = {version} AND status = 'Pending'");
-        if (affected == 0)
+        if (affected != rows.Count)
         {
             // Lost the race against a parallel complete of the same version:
             // re-read and answer with the current state.
             await transaction.RollbackAsync(ct);
             var again = await _context.ModelTextures
                 .AsNoTracking()
-                .FirstAsync(t => t.model_id == modelId && t.version == version, ct);
-            return again.status == TextureStatus.Applied
+                .Where(t => t.model_id == modelId && t.version == version)
+                .ToListAsync(ct);
+            return again.Count > 0 && again.All(r => r.status == TextureStatus.Applied)
                 ? ServiceResult<CompleteTextureResponse>.Ok(
-                    new CompleteTextureResponse(version, again.status.ToString(), model.status.ToString()))
+                    new CompleteTextureResponse(version, TextureStatus.Applied.ToString(), model.status.ToString()))
                 : ServiceResult<CompleteTextureResponse>.Conflict(
                     "model_not_ready", "Сохранение уже обрабатывается.");
         }
 
         // Rebuild request + status change in ONE transaction: the EF Outbox
         // stores TextureUpdated in the same database transaction (ADR 0023).
-        //
-        // The claimed values must be visible to the event builder: the raw
-        // UPDATE above bypassed the change tracker, and a stale row would
-        // publish sizeBytes = 0 (the worker's contract rejects that, and the
-        // model would sit in Processing forever — found by the first real run).
         _context.ChangeTracker.Clear();
         var tracked = await _context.Models.FirstAsync(m => m.id == modelId, ct);
-        var applied = await _context.ModelTextures.FirstAsync(
-            t => t.model_id == modelId && t.version == version, ct);
-        if (applied.status != TextureStatus.Applied || applied.size_bytes <= 0)
+        var applied = await _context.ModelTextures
+            .Where(t => t.model_id == modelId && t.version == version)
+            .OrderBy(t => t.material_index)
+            .ToListAsync(ct);
+        if (applied.Count == 0 || applied.Any(a => a.status != TextureStatus.Applied))
         {
             await transaction.RollbackAsync(ct);
             return ServiceResult<CompleteTextureResponse>.Conflict(
@@ -339,11 +371,61 @@ WHERE model_id = {modelId} AND version = {version} AND status = 'Pending'");
         await transaction.CommitAsync(ct);
 
         _logger.LogInformation(
-            ">>> [PAINT] Texture v{Version} of model {ModelId} applied; rebuild queued",
-            version, modelId);
+            ">>> [PAINT] Texture v{Version} of model {ModelId} applied ({Count} material(s)); rebuild queued",
+            version, modelId, applied.Count);
 
         return ServiceResult<CompleteTextureResponse>.Ok(
             new CompleteTextureResponse(version, TextureStatus.Applied.ToString(), tracked.status.ToString()));
+    }
+
+    /// <summary>
+    /// Validates one uploaded PNG of a version: size, PNG magic + IHDR, the
+    /// declared dimensions and the per-mode limit. Returns the failure to pass
+    /// through, or a success once the row carries the verified numbers.
+    /// </summary>
+    private async Task<ServiceResult<ModelTexture>> VerifyUploadAsync(
+        ModelTexture row, CancellationToken ct)
+    {
+        var size = await _files.GetObjectSizeAsync(row.object_key, ct);
+        if (size is null)
+        {
+            return ServiceResult<ModelTexture>.Conflict(
+                "missing_object", "Файл ещё не загружен в хранилище.");
+        }
+
+        if (size > _limits.Textures.MaxUploadBytes)
+        {
+            return ServiceResult<ModelTexture>.Conflict(
+                "texture_too_large",
+                $"Файл больше допустимого ({_limits.Textures.MaxUploadBytes / (1024 * 1024)} МБ).");
+        }
+
+        // PNG magic + IHDR: the client is untrusted, so the real image type and
+        // the real dimensions are read from the bytes, never from the request
+        // (a PNG "bomb" is rejected here, before any decoding).
+        var header = await _files.ReadObjectHeadAsync(row.object_key, HeaderBytes, ct);
+        var png = ParsePngHeader(header);
+        if (png is null)
+        {
+            return ServiceResult<ModelTexture>.Unprocessable(
+                "texture_invalid", "Файл не является корректным PNG.");
+        }
+
+        if (png.Value.Width > _limits.MaxTextureDimension || png.Value.Height > _limits.MaxTextureDimension)
+        {
+            return ServiceResult<ModelTexture>.Conflict(
+                "texture_dimension_exceeded",
+                $"Максимальный размер текстуры — {_limits.MaxTextureDimension}×{_limits.MaxTextureDimension}.");
+        }
+
+        if (png.Value.Width != row.width || png.Value.Height != row.height)
+        {
+            return ServiceResult<ModelTexture>.Unprocessable(
+                "texture_invalid", "Размеры PNG не совпадают с заявленными.");
+        }
+
+        row.size_bytes = size.Value;
+        return ServiceResult<ModelTexture>.Ok(row);
     }
 
     public async Task<ServiceResult<CompleteTextureResponse>> RestoreAsync(
@@ -361,10 +443,12 @@ WHERE model_id = {modelId} AND version = {version} AND status = 'Pending'");
                 "model_not_ready", "Модель занята обработкой: дождитесь завершения.");
         }
 
-        var source = await _context.ModelTextures
+        var sources = await _context.ModelTextures
             .AsNoTracking()
-            .FirstOrDefaultAsync(t => t.model_id == modelId && t.version == version, ct);
-        if (source is null || source.status == TextureStatus.Pending)
+            .Where(t => t.model_id == modelId && t.version == version)
+            .OrderBy(t => t.material_index)
+            .ToListAsync(ct);
+        if (sources.Count == 0 || sources.Any(t => t.status == TextureStatus.Pending))
         {
             return ServiceResult<CompleteTextureResponse>.NotFound("Версия не найдена.");
         }
@@ -381,27 +465,40 @@ UPDATE ""ModelTextures""
 SET status = 'Superseded', updated_at = now()
 WHERE model_id = {modelId} AND status = 'Applied'");
 
-        var row = new ModelTexture
+        // Versions are immutable: the rollback reuses the saved objects of every
+        // material of the source version and records where they came from.
+        foreach (var source in sources)
         {
-            id = Guid.NewGuid(),
-            model_id = modelId,
-            version = next,
-            kind = source.kind,
-            status = TextureStatus.Applied,
-            object_key = source.object_key,
-            size_bytes = source.size_bytes,
-            width = source.width,
-            height = source.height,
-            restored_from_version = source.version,
-            created_at = DateTime.UtcNow,
-            updated_at = DateTime.UtcNow,
-        };
-        _context.ModelTextures.Add(row);
+            _context.ModelTextures.Add(new ModelTexture
+            {
+                id = Guid.NewGuid(),
+                model_id = modelId,
+                version = next,
+                material_index = source.material_index,
+                kind = source.kind,
+                status = TextureStatus.Superseded,
+                object_key = source.object_key,
+                size_bytes = source.size_bytes,
+                width = source.width,
+                height = source.height,
+                restored_from_version = source.version,
+                created_at = DateTime.UtcNow,
+                updated_at = DateTime.UtcNow,
+            });
+        }
         await _context.SaveChangesAsync(ct);
+        // The new rows are inserted as Superseded and promoted to Applied only
+        // after they exist (one UPDATE, so the whole version is applied at once).
+        await _context.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE ""ModelTextures""
+SET status = 'Applied', updated_at = now()
+WHERE model_id = {modelId} AND version = {next}");
 
         var tracked = await _context.Models.FirstAsync(m => m.id == modelId, ct);
-        var applied = await _context.ModelTextures.FirstAsync(
-            t => t.model_id == modelId && t.version == next, ct);
+        var applied = await _context.ModelTextures
+            .Where(t => t.model_id == modelId && t.version == next)
+            .OrderBy(t => t.material_index)
+            .ToListAsync(ct);
         await _publisher.PublishTextureUpdatedAsync(tracked, applied, ct);
         tracked.MoveTo(Domain.ModelStatus.Processing);
         await _context.SaveChangesAsync(ct);
@@ -426,7 +523,9 @@ WHERE model_id = {modelId} AND status = 'Applied'");
 
         var row = await _context.ModelTextures
             .AsNoTracking()
-            .FirstOrDefaultAsync(t => t.model_id == modelId && t.version == version, ct);
+            .Where(t => t.model_id == modelId && t.version == version)
+            .OrderBy(t => t.material_index)
+            .FirstOrDefaultAsync(ct);
         if (row is null)
         {
             return ServiceResult<string>.NotFound("Версия текстуры не найдена.");
@@ -437,8 +536,8 @@ WHERE model_id = {modelId} AND status = 'Applied'");
     }
 
     /// <summary>Object key layout is part of the contract (ADR 0010 §10).</summary>
-    public static string ObjectKey(string ownerId, Guid modelId, int version) =>
-        $"{ownerId}/{modelId}/textures/v{version}/baseColor.png";
+    public static string ObjectKey(string ownerId, Guid modelId, int version, int materialIndex) =>
+        $"{ownerId}/{modelId}/textures/v{version}/m{materialIndex}.png";
 
     private Task<Model?> OwnedModelAsync(Guid modelId, string ownerId, CancellationToken ct) =>
         _context.Models.FirstOrDefaultAsync(m => m.id == modelId && m.owner_id == ownerId, ct);
@@ -479,6 +578,6 @@ WHERE model_id = {modelId} AND status = 'Applied'");
         (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
 
     private static TextureDto ToDto(ModelTexture row, string? url) => new(
-        row.id, row.version, row.kind, row.status.ToString(), row.width, row.height,
+        row.id, row.version, row.material_index, row.kind, row.status.ToString(), row.width, row.height,
         row.size_bytes, row.restored_from_version, row.pinned, row.created_at, url);
 }

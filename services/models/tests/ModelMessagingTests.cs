@@ -708,7 +708,7 @@ public sealed class RecordingPublisherProxy : IModelEventPublisher
 
     public async Task PublishTextureUpdatedAsync(
         Model model,
-        ModelTexture texture,
+        IReadOnlyList<ModelTexture> textures,
         CancellationToken cancellationToken = default)
     {
         if (_throwing.Armed)
@@ -717,7 +717,7 @@ public sealed class RecordingPublisherProxy : IModelEventPublisher
         }
 
         _recording.Record(model);
-        await _massTransit.PublishTextureUpdatedAsync(model, texture, cancellationToken);
+        await _massTransit.PublishTextureUpdatedAsync(model, textures, cancellationToken);
     }
 }
 

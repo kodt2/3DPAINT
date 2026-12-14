@@ -243,10 +243,10 @@ public sealed class FakeProcessorPublisher : IModelEventPublisher
     /// </summary>
     public Task PublishTextureUpdatedAsync(
         Model model,
-        ModelTexture texture,
+        IReadOnlyList<ModelTexture> textures,
         CancellationToken cancellationToken = default)
     {
-        _processor.EnqueueTexture(model.id, texture.version);
+        _processor.EnqueueTexture(model.id, textures[0].version);
         return Task.CompletedTask;
     }
 }

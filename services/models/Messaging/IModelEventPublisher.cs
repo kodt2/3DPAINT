@@ -25,6 +25,6 @@ public interface IModelEventPublisher
     /// </summary>
     Task PublishTextureUpdatedAsync(
         Model model,
-        ModelTexture texture,
+        IReadOnlyList<ModelTexture> textures,
         CancellationToken cancellationToken = default);
 }
