@@ -197,8 +197,10 @@ def test_two_painted_materials_of_the_same_shared_image_get_their_own_copy(tmp_p
     )
 
     doc, bin_chunk = _read(dest)
-    first = doc["textures"][doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
-    second = doc["textures"][doc["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+    first_index = doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    second_index = doc["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    first = doc["textures"][first_index]
+    second = doc["textures"][second_index]
     assert first["source"] != second["source"]
     assert _image_bytes(doc, bin_chunk, first["source"]) == _png(4, (255, 0, 0))
     assert _image_bytes(doc, bin_chunk, second["source"]) == _png(4, (0, 255, 0))
