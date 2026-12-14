@@ -44,15 +44,22 @@ async function shotWithoutPanel(page: Page): Promise<Buffer> {
   const panel = page.locator('.paint-panel');
   const canvas = page.locator('.viewer-canvas-wrap canvas');
   await canvas.waitFor({ state: 'visible', timeout: 120_000 });
-  await panel.evaluate((element) => {
-    (element as HTMLElement).style.visibility = 'hidden';
-  });
+  // The panel may already be unmounted (the version selector is only usable
+  // after leaving paint mode, 6.5c-2), so hiding it is best-effort.
+  const hasPanel = (await panel.count()) > 0;
+  if (hasPanel) {
+    await panel.evaluate((element) => {
+      (element as HTMLElement).style.visibility = 'hidden';
+    });
+  }
   try {
     return await canvas.screenshot();
   } finally {
-    await panel.evaluate((element) => {
-      (element as HTMLElement).style.visibility = '';
-    });
+    if (hasPanel) {
+      await panel.evaluate((element) => {
+        (element as HTMLElement).style.visibility = '';
+      });
+    }
   }
 }
 
@@ -301,6 +308,10 @@ test.describe('paint slice 1', () => {
     expect(await waitForTerminalStatus(page, model.id)).toBe('Ready');
     await waitForDrawn(page);
     await expect(page.getByLabel('Версия модели')).toHaveValue('latest');
+    // The version is pinned while painting (6.5c-2), so leave the mode before
+    // walking the versions: that is exactly what a user does.
+    await page.getByRole('button', { name: 'Закончить рисование' }).click();
+    await expect(page.getByLabel('Версия модели')).toBeEnabled();
 
     const painted = await cyanPixels(await shotWithoutPanel(page));
     expect(painted).toBeGreaterThan(200);

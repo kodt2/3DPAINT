@@ -17,12 +17,18 @@ import './paint.css';
 export function PaintPanel({
   session,
   modelId,
+  editedVersionLabel,
   onClose,
 }: {
   session: PaintSession;
   modelId: string;
+  /** «Редактируется: версия N (последняя)» — the version is fixed in paint mode. */
+  editedVersionLabel: string;
   onClose: () => void;
 }) {
+  // 6.5c-2 (TD-60): the panel is a column next to the scene on desktop and a
+  // bottom sheet on a phone; collapsed it keeps the essentials one tap away.
+  const [collapsed, setCollapsed] = useState(false);
   const [versions, setVersions] = useState<TextureVersion[]>([]);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
@@ -71,20 +77,68 @@ export function PaintPanel({
   const opacityLabel = `${Math.round(session.brush.opacity * 100)} %`;
 
   return (
-    <section className="paint-panel" aria-label="Панель рисования">
+    <section
+      className={'paint-panel' + (collapsed ? ' paint-panel-collapsed' : '')}
+      aria-label="Панель рисования"
+    >
       <header className="paint-panel-header">
-        <h2>Рисование</h2>
-        <button
-          type="button"
-          className="paint-close"
-          onClick={onClose}
-          aria-label="Закрыть режим рисования"
-        >
-          ✕
-        </button>
+        <h2>
+          Рисование
+          {session.dirty && !session.isSaving && (
+            <span className="paint-unsaved-dot" aria-hidden="true" />
+          )}
+        </h2>
+        <div className="paint-panel-header-actions">
+          <button
+            type="button"
+            className="paint-icon-button"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-expanded={!collapsed}
+            aria-controls="paint-panel-body"
+            aria-label={collapsed ? 'Развернуть настройки' : 'Свернуть настройки'}
+            title={collapsed ? 'Развернуть настройки' : 'Свернуть настройки'}
+          >
+            {collapsed ? '⟩' : '⟨'}
+          </button>
+          <button
+            type="button"
+            className="paint-close"
+            onClick={onClose}
+            aria-label="Закрыть режим рисования"
+          >
+            ✕
+          </button>
+        </div>
       </header>
 
-      <div className="paint-row">
+      <p className="paint-editing" title="Версия фиксируется на время рисования">
+        {editedVersionLabel}
+      </p>
+
+      <div className="paint-row paint-mode-row">
+        <div className="paint-mode" role="group" aria-label="Инструмент указателя">
+          <button
+            type="button"
+            className={'paint-tool' + (session.mode === 'draw' ? ' paint-tool-active' : '')}
+            aria-pressed={session.mode === 'draw'}
+            onClick={() => session.setMode('draw')}
+          >
+            Кисть
+          </button>
+          <button
+            type="button"
+            className={'paint-tool' + (session.mode === 'orbit' ? ' paint-tool-active' : '')}
+            aria-pressed={session.mode === 'orbit'}
+            onClick={() => session.setMode('orbit')}
+            title="Вращать и приближать модель, не рисуя"
+          >
+            Камера
+          </button>
+        </div>
+      </div>
+
+      <div id="paint-panel-body" className="paint-panel-body" hidden={collapsed}>
+        <div className="paint-row">
         <label className="paint-field paint-field-color">
           <span>Цвет</span>
           <input
@@ -160,6 +214,8 @@ export function PaintPanel({
         />
       </label>
 
+      </div>
+
       <div className="paint-row paint-row-tools">
         <button
           type="button"
@@ -169,6 +225,9 @@ export function PaintPanel({
         >
           Ластик
         </button>
+        <span className="paint-shortcut" aria-hidden="true">
+          Ctrl+Z / Ctrl+⇧Z
+        </span>
         <button type="button" className="paint-tool" onClick={session.undo} disabled={!session.canUndo}>
           Отменить
         </button>

@@ -152,9 +152,14 @@ button {
   color-scheme: dark;
 }
 
+/* `.auth-input` keeps its own box from auth.css (floating labels + date
+   picker); the generic padding would shrink its touch target, so it is not
+   restyled here — only `color-scheme` above applies to it. */
 select,
-input:not([type='checkbox']):not([type='radio']):not([type='range']),
-textarea {
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not(
+    .auth-input
+  ),
+textarea:not(.auth-input) {
   color: var(--field-text);
   background-color: var(--field-bg);
   border: 1px solid var(--field-border);
@@ -346,6 +351,15 @@ summary:hover {
   }
 
   .auth-input {
+    min-height: var(--touch-target);
+  }
+
+  /* The shared native-control layer (see "native form controls") is more
+     specific than `.auth-input`, so the touch size is restated here at the same
+     specificity and later in the file (WCAG 2.5.8, TD-62). */
+  select,
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea {
     min-height: var(--touch-target);
   }
 }
