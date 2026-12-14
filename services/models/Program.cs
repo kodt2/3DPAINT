@@ -551,6 +551,17 @@ static bool HasApplicationJsonContentType(HttpRequest request)
 }
 
 
+// Re-analysis pass (step 6.5c-3): `make reanalyze-models` starts this container
+// with REANALYZE_MODELS_ON_START=1. Every Ready model is re-published as
+// ModelUploaded, so Processing re-reads the ORIGINAL object (no re-upload) and
+// reports its UV analysis back — that is how models uploaded before the step
+// get their uvTiled/uvOverlap flags without touching the user's files.
+if (builder.Configuration.GetValue<bool>("REANALYZE_MODELS_ON_START"))
+{
+    await ThreePaint.Models.Services.ReanalyzeModelsPass.RunAsync(app.Services);
+    return;
+}
+
 app.UseAuthorization();
 
 // Attribute-routed API controllers ([ApiController] under /api/**). Step 3d.2

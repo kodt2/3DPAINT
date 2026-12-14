@@ -95,6 +95,24 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
         {
             model.has_uv = message.HasUv.Value;
         }
+        // UV analysis (step 6.5c-3): the UI warns about tiling/overlap instead
+        // of pretending the brush is broken.
+        if (message.UvOutOfRange.HasValue)
+        {
+            model.uv_out_of_range = message.UvOutOfRange.Value;
+        }
+        if (message.UvOverlapRatio.HasValue)
+        {
+            model.uv_overlap_ratio = message.UvOverlapRatio.Value;
+        }
+        if (message.UvTiled.HasValue)
+        {
+            model.uv_tiled = message.UvTiled.Value;
+        }
+        if (message.UvOverlap.HasValue)
+        {
+            model.uv_overlap = message.UvOverlap.Value;
+        }
         // Paint rebuild (step 6.5c): the per-version artifacts belong to the
         // texture row, while the model keeps pointing at the CURRENT objects.
         if (message.Version is int version

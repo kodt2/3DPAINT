@@ -367,7 +367,11 @@ namespace ThreePaint.Models.Controllers
                 ready ? await PresignAsync(model.preview_object_key, cancellationToken) : null,
                 ready ? await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken) : null,
                 await _context.ModelTextures.CountAsync(t => t.model_id == model.id, cancellationToken),
-                ready ? await PresignAsync(model.glb_object_key ?? model.original_object_key, cancellationToken) : null));
+                ready ? await PresignAsync(model.glb_object_key ?? model.original_object_key, cancellationToken) : null,
+                model.uv_out_of_range,
+                model.uv_overlap_ratio,
+                model.uv_tiled,
+                model.uv_overlap));
         }
 
         /// <summary>
@@ -454,7 +458,11 @@ namespace ThreePaint.Models.Controllers
                     model.status == ModelStatus.Ready
                         ? await PresignAsync(model.preview_object_key, cancellationToken)
                         : null,
-                    versionCounts.GetValueOrDefault(model.id)));
+                    versionCounts.GetValueOrDefault(model.id),
+                    model.uv_out_of_range,
+                    model.uv_overlap_ratio,
+                    model.uv_tiled,
+                    model.uv_overlap));
             }
 
             return result;

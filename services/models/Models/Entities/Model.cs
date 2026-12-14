@@ -55,6 +55,14 @@ public class Model
     public string? bounding_box { get; set; }
     public bool? has_uv { get; set; }
 
+    // UV analysis (step 6.5c-3, ADR 0010 поправка 6.5c-3): tiling and
+    // overlapping unwraps are properties of the model, so the UI warns that a
+    // stroke may appear in several places. Null until analysed.
+    public double? uv_out_of_range { get; set; }
+    public double? uv_overlap_ratio { get; set; }
+    public bool? uv_tiled { get; set; }
+    public bool? uv_overlap { get; set; }
+
     /// <summary>Set when <see cref="status"/> is Failed; cleared on retry.</summary>
     public string? failure_code { get; set; }
     public string? failure_reason { get; set; }

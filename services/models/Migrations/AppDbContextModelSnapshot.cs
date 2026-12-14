@@ -226,6 +226,18 @@ namespace ThreePaint.Models.Migrations
                     b.Property<bool?>("has_uv")
                         .HasColumnType("boolean");
 
+                    b.Property<double?>("uv_out_of_range")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("uv_overlap_ratio")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool?>("uv_tiled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool?>("uv_overlap")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("name")
                         .IsRequired()
                         .HasMaxLength(255)
