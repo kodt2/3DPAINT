@@ -9,7 +9,7 @@ import { mark, type PaintTimingSink } from './timing';
  * The types come straight from the generated OpenAPI schema, so a server change
  * breaks the build instead of the browser. Upload flow (presigned, ADR 0021):
  *
- *   create  -> { version, uploadUrl }   (PUT the PNG straight to storage)
+ *   create  -> { version, uploads[] }   (one presigned PUT per material)
  *   complete-> version becomes Applied, the model goes Processing
  *   poll    -> GET /api/models/{id} until Ready (the viewer already polls)
  */
@@ -138,6 +138,7 @@ export async function saveTexture({
   blob,
   width,
   height,
+  materialIndex = 0,
   baseVersion = 0,
   timings,
 }: {
@@ -145,6 +146,13 @@ export async function saveTexture({
   blob: Blob;
   width: number;
   height: number;
+  /**
+   * Which GLB material this PNG paints (step 6.5c-3). The slice-1 call site
+   * still paints a single material; the multi-material session passes one save
+   * per changed material until the whole flow moves into one version (NEXT of
+   * step 6.5c-3 — the server already accepts a list of targets).
+   */
+  materialIndex?: number;
   /** Version the session started from; the server refuses a stale one (409). */
   baseVersion?: number;
   /** TD-54 diagnostic hook (see ./timing): stage name -> elapsed ms. */
@@ -155,14 +163,18 @@ export async function saveTexture({
   // Each stage is measured separately: a 7 s "Сохранить" is useless until it
   // is known whether it was the server, the presigned PUT or the encoding.
   let started = mark();
-  const created = await createTextureVersion(modelId, { baseVersion, width, height });
+  const created = await createTextureVersion(modelId, {
+    baseVersion,
+    targets: [{ materialIndex, width, height }],
+  });
   tick('create', mark() - started, { version: created.version });
-  if (!created.uploadUrl || created.version === undefined) {
+  const upload = created.uploads?.[0];
+  if (!upload?.uploadUrl || created.version === undefined) {
     throw new TextureApiError({ status: 502, failureCode: 'internal' });
   }
 
   started = mark();
-  await uploadTexturePng(created.uploadUrl, blob, created.headers as Record<string, string> | null);
+  await uploadTexturePng(upload.uploadUrl, blob, upload.headers as Record<string, string> | null);
   tick('upload', mark() - started, { bytes: blob.size });
 
   started = mark();

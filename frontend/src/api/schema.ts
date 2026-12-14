@@ -1145,22 +1145,12 @@ export interface components {
         CreateTextureRequest: {
             /** Format: int32 */
             baseVersion?: number;
-            /** Format: int32 */
-            width?: number;
-            /** Format: int32 */
-            height?: number;
+            targets?: components["schemas"]["TextureTargetRequest"][] | null;
         };
         CreateTextureResponse: {
-            /** Format: uuid */
-            id?: string;
             /** Format: int32 */
             version?: number;
-            uploadUrl?: string | null;
-            /** Format: date-time */
-            expiresAt?: string;
-            headers?: {
-                [key: string]: string;
-            } | null;
+            uploads?: components["schemas"]["TextureUploadDto"][] | null;
         };
         ModelDetailDto: {
             /** Format: uuid */
@@ -1179,6 +1169,12 @@ export interface components {
             /** Format: int32 */
             textureVersions?: number;
             modelUrl?: string | null;
+            /** Format: double */
+            uvOutOfRange?: number | null;
+            /** Format: double */
+            uvOverlapRatio?: number | null;
+            uvTiled?: boolean | null;
+            uvOverlap?: boolean | null;
         };
         ModelDto: {
             /** Format: uuid */
@@ -1195,6 +1191,12 @@ export interface components {
             thumbnailUrl?: string | null;
             /** Format: int32 */
             textureVersions?: number;
+            /** Format: double */
+            uvOutOfRange?: number | null;
+            /** Format: double */
+            uvOverlapRatio?: number | null;
+            uvTiled?: boolean | null;
+            uvOverlap?: boolean | null;
         };
         ModelsPageDto: {
             items?: components["schemas"]["ModelDto"][] | null;
@@ -1230,6 +1232,8 @@ export interface components {
             id?: string;
             /** Format: int32 */
             version?: number;
+            /** Format: int32 */
+            materialIndex?: number;
             kind?: string | null;
             status?: string | null;
             /** Format: int32 */
@@ -1245,6 +1249,26 @@ export interface components {
             createdAt?: string;
             downloadUrl?: string | null;
         };
+        TextureTargetRequest: {
+            /** Format: int32 */
+            materialIndex?: number;
+            /** Format: int32 */
+            width?: number;
+            /** Format: int32 */
+            height?: number;
+        };
+        TextureUploadDto: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: int32 */
+            materialIndex?: number;
+            uploadUrl?: string | null;
+            /** Format: date-time */
+            expiresAt?: string;
+            headers?: {
+                [key: string]: string;
+            } | null;
+        };
         TextureVersionDto: {
             /** Format: int32 */
             version?: number;
@@ -1257,6 +1281,8 @@ export interface components {
             previewUrl?: string | null;
             modelUrl?: string | null;
             textureUrl?: string | null;
+            /** Format: int32 */
+            materialCount?: number;
         };
         VersionsResponse: {
             original?: components["schemas"]["OriginalVersionDto"];
