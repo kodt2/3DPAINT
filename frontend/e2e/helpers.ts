@@ -47,8 +47,30 @@ export function authFace(page: Page, side: 'login' | 'register') {
 }
 
 /**
- * Registers a new account through the SPA. Deliberately does NOT wait for
- * the result: callers assert the URL (success lands in /spa/library,
+ * Waits for the auth POST the SPA fires on submit, so the caller's own
+ * assertion (URL / message) starts AFTER the server answered. Password hashing
+ * in the Auth service is CPU-bound and the default expect timeout is 5 s: under
+ * a loaded host the click -> response -> router -> render chain occasionally
+ * exceeded it and the spec failed with "still on /spa/register" although the
+ * request was fine (one observation 2026-12-14, verify-speed run). This does NOT
+ * weaken anything: the callers still assert the resulting URL/state, and a slow
+ * or failing service still fails the spec — only the server-side latency moves
+ * out of the 5 s URL window. A missing response is not swallowed: the bounded
+ * wait falls through and the caller's assertion fails as before.
+ */
+async function awaitAuthPost(page: Page, path: '/api/auth/register' | '/api/auth/login') {
+  const response = page
+    .waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === path, {
+      timeout: 20_000,
+    })
+    .catch(() => undefined);
+  return response;
+}
+
+/**
+ * Registers a new account through the SPA. The UI flow is kept on purpose (it
+ * is part of what the suite exercises); only the response is awaited, see
+ * awaitAuthPost. Callers assert the URL (success lands in /spa/library,
  * failures stay on /spa/register with the ProblemDetails message).
  */
 export async function registerViaUi(page: Page, login: string) {
@@ -58,16 +80,20 @@ export async function registerViaUi(page: Page, login: string) {
   await face.getByLabel('Дата рождения').fill('1995-01-15');
   await face.getByLabel('Логин').fill(login);
   await face.getByLabel('Пароль').fill('e2e-secret-1');
+  const answered = awaitAuthPost(page, '/api/auth/register');
   await face.getByRole('button', { name: 'Зарегистрироваться' }).click();
+  await answered;
 }
 
-/** Logs in through the SPA (no waiting; callers assert the outcome). */
+/** Logs in through the SPA (same response-wait as registerViaUi). */
 export async function loginViaUi(page: Page, login: string, password = 'e2e-secret-1') {
   await page.goto('/spa/login');
   const face = authFace(page, 'login');
   await face.getByLabel('Логин').fill(login);
   await face.getByLabel('Пароль').fill(password);
+  const answered = awaitAuthPost(page, '/api/auth/login');
   await face.getByRole('button', { name: 'Войти' }).click();
+  await answered;
 }
 
 /**
