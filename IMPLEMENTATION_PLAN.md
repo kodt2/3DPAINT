@@ -369,6 +369,24 @@ e2e `paint.spec.ts` 4/4 дважды.
 `e2e/paint-ui.spec.ts` (5), `e2e/native-controls.spec.ts` (6), кадры `paint-*`
 на трёх размерах.
 
+**6.5c-3 — ЧАСТИЧНО (2026-12-14, ветка `step/6.5c3-multi-material`).** Готово и
+проверено: контракт `targets[]` (JSON Schema + пример + C#/pydantic + конформанс),
+`ModelTexture.material_index` + уникальность + миграции (пины в compose),
+атомарное применение версии, лимиты `MAX_PAINTED_MATERIALS`/`MAX_PAINT_VERSION_BYTES`,
+Processing: замена baseColor ровно указанных материалов, расщепление общего
+`image`, материал без текстуры из `baseColorFactor`, сохранение `texCoord` и
+`KHR_texture_transform`, детект `uvOutOfRange`/`uvOverlapRatio` + флаги в
+`ModelProcessed`/`ModelDto` + `make reanalyze-models`. Проверки: `make
+test-models` **124/124** (4 новых мульти-материальных), pytest **48** (7 новых),
+`make verify` PASS.
+**Осталось (TD-65) — фронтенд:** холст на материал, штрих в материал из raycast,
+сохранение целей только по изменённым материалам, список материалов с
+предупреждениями (общий атлас, `uvTiled`/`uvOverlap`), бюджет памяти Undo/Redo
+на все холсты, UV→тексел с `texCoord`/`KHR_texture_transform`; затем E2E на
+синтетической мульти-материальной модели, сценарий приёмки «мультиматериал»,
+ручной прогон Марио/Человека-паука, `make verify-full` и документы
+(CURRENT_STATE, README, history).
+
 **Дальше — только по команде человека:**
 1. **Paint 6.5c (продолжение после решений):** мульти-материальная покраска
    (TD-57), предупреждение о перекрывающихся UV (TD-58), версии/селектор/
