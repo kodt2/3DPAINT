@@ -76,6 +76,9 @@ cache_dir="$log_dir/verify-cache"
 mkdir -p "$log_dir" "$cache_dir"
 : >"$log"
 : >"$tsv"
+# Playwright JSON reports of the previous run: a mode that does not run a stand
+# must not have the timing report quote stale results.
+rm -f "$log_dir/pw-http.json" "$log_dir/pw-https.json"
 
 failed=0
 
