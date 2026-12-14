@@ -414,7 +414,13 @@ if [ "$mode" != "fast" ] && [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ] && [ "$need_e2
   fi
 fi
 
-if [ "${VERIFY_ALLOW_DIRTY:-0}" != "1" ]; then
+# The clean-tree gate protects `fast`/`full` (an uncommitted change must not ride
+# along with a green run). `changed` is meant to be used WHILE working, so a
+# dirty tree there is expected: it only reports what is uncommitted.
+if [ "$mode" = "changed" ]; then
+  dirty_count="$(git status --porcelain | grep -c . || true)"
+  printf '\n[INFO] verify-changed: %s uncommitted path(s) — the run covers them as they are on disk\n' "$dirty_count"
+elif [ "${VERIFY_ALLOW_DIRTY:-0}" != "1" ]; then
   dirty="$(git status --porcelain)"
   if [ -n "$dirty" ]; then
     failed=1
