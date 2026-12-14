@@ -1175,6 +1175,7 @@ export interface components {
             uvOverlapRatio?: number | null;
             uvTiled?: boolean | null;
             uvOverlap?: boolean | null;
+            uvOverlapLevel?: string | null;
         };
         ModelDto: {
             /** Format: uuid */
@@ -1197,6 +1198,7 @@ export interface components {
             uvOverlapRatio?: number | null;
             uvTiled?: boolean | null;
             uvOverlap?: boolean | null;
+            uvOverlapLevel?: string | null;
         };
         ModelsPageDto: {
             items?: components["schemas"]["ModelDto"][] | null;

@@ -379,16 +379,25 @@ function ViewerModel({ id }: { id: string }) {
    * >5 is "strong overlap" (thresholds are the server's, from ModelDto).
    */
   const uvWarning = useMemo(() => {
-    if (model?.uvOverlap && (model.uvOverlapRatio ?? 0) > 5) {
-      return 'У модели сильно перекрывающаяся развёртка: штрих может появиться в нескольких местах сразу. Это свойство развёртки модели, не ошибка кисти.';
-    }
-    if (model?.uvOverlap) {
-      return 'У модели перекрывающаяся или симметричная развёртка: штрих может появиться и в зеркальной части модели (текстура общая для частей модели).';
+    // The level is computed server-side (UV_OVERLAP_THRESHOLD=2,
+    // UV_OVERLAP_STRONG_THRESHOLD=5), so the numbers live in one place.
+    const messages: string[] = [];
+    if (model?.uvOverlapLevel === 'strong') {
+      messages.push(
+        'У модели сильно перекрывающаяся развёртка: штрих может появиться в нескольких местах сразу.',
+      );
+    } else if (model?.uvOverlapLevel === 'symmetric') {
+      messages.push(
+        'У модели перекрывающаяся (возможно, симметричная) развёртка: штрих может появиться и в зеркальной части модели.',
+      );
     }
     if (model?.uvTiled) {
-      return 'У модели повторяющаяся (тайлинг) развёртка: штрих может повториться несколько раз по поверхности.';
+      messages.push('Развёртка повторяется (тайлинг): штрих может повториться несколько раз по поверхности.');
     }
-    return null;
+    if (messages.length === 0) {
+      return null;
+    }
+    return `${messages.join(' ')} Это свойство развёртки модели, а не ошибка кисти.`;
   }, [model]);
 
   /** «Редактируется: версия N (последняя)» — what the brush writes over. */

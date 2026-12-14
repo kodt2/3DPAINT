@@ -447,3 +447,133 @@ function assembleGlb(json: object, bin: Uint8Array): ArrayBuffer {
   bytes.set(binChunk, offset);
   return out;
 }
+
+export interface MultiMaterialGlbOptions {
+  /**
+   * Both materials sample ONE image (the Mario/Spider-Man shape): the rebuild
+   * must split it instead of overwriting the neighbour's pixels.
+   */
+  sharedAtlas?: boolean;
+  /**
+   * Tiling UVs (0..3) on both quads: the model then reports uvTiled and the UI
+   * warns that a stroke may repeat.
+   */
+  tiledUv?: boolean;
+  /** Edge length of the embedded baseColor image (default 64). */
+  textureSize?: number;
+}
+
+/**
+ * Two side-by-side quads with DIFFERENT materials and different textures
+ * (step 6.5c-3). Left quad = material 0 (green), right = material 1 (blue);
+ * with `sharedAtlas` both point at texture 0.
+ *
+ * Asymmetric by construction (left/right, different colours), so an orientation
+ * or material-mixup mistake cannot pass unnoticed — the same reason the single
+ * material factory got a marker texture in 6.5c-1.
+ */
+export function buildMultiMaterialGlb(options: MultiMaterialGlbOptions = {}): ArrayBuffer {
+  const { sharedAtlas = false, tiledUv = false, textureSize = 64 } = options;
+
+  // One CUBE, two material groups over the same index buffer: the first three
+  // faces (+Z, -Z, +X) are material 0, the last three (-X, +Y, -Y) material 1.
+  // A solid shape guarantees the ray hits *something* from the default camera,
+  // which a pair of flat quads does not.
+  const uvMax = tiledUv ? 3 : 1;
+  const uvs = new Float32Array(CUBE_UVS.length);
+  for (let i = 0; i < uvs.length; i += 2) {
+    uvs[i] = CUBE_UVS[i] * uvMax;
+    uvs[i + 1] = CUBE_UVS[i + 1] * uvMax;
+  }
+
+  const green = encodeSolidPng(textureSize, textureSize, [40, 160, 60, 255]);
+  const blue = encodeSolidPng(textureSize, textureSize, [40, 70, 170, 255]);
+
+  const positionBytes = CUBE_POSITIONS.byteLength;
+  const normalBytes = CUBE_NORMALS.byteLength;
+  const uvBytes = uvs.byteLength;
+  const indexBytes = CUBE_INDICES.byteLength;
+  const greenOffset = positionBytes + normalBytes + uvBytes + indexBytes;
+  const blueOffset = greenOffset + green.byteLength;
+  const binLength = blueOffset + (sharedAtlas ? 0 : blue.byteLength);
+
+  const bufferViews: Record<string, unknown>[] = [
+    { buffer: 0, byteOffset: 0, byteLength: positionBytes, target: 34962 },
+    { buffer: 0, byteOffset: positionBytes, byteLength: normalBytes, target: 34962 },
+    { buffer: 0, byteOffset: positionBytes + normalBytes, byteLength: uvBytes, target: 34962 },
+    {
+      buffer: 0,
+      byteOffset: positionBytes + normalBytes + uvBytes,
+      byteLength: indexBytes,
+      target: 34963,
+    },
+    { buffer: 0, byteOffset: greenOffset, byteLength: green.byteLength },
+  ];
+  if (!sharedAtlas) {
+    bufferViews.push({ buffer: 0, byteOffset: blueOffset, byteLength: blue.byteLength });
+  }
+
+  const accessors: Record<string, unknown>[] = [
+    {
+      bufferView: 0,
+      componentType: 5126,
+      count: CUBE_VERTEX_COUNT,
+      type: 'VEC3',
+      min: [-0.5, -0.5, -0.5],
+      max: [0.5, 0.5, 0.5],
+    },
+    { bufferView: 1, componentType: 5126, count: CUBE_VERTEX_COUNT, type: 'VEC3' },
+    { bufferView: 2, componentType: 5126, count: CUBE_VERTEX_COUNT, type: 'VEC2' },
+    // Three faces (18 indices) per primitive over the same index buffer.
+    { bufferView: 3, byteOffset: 0, componentType: 5123, count: 18, type: 'SCALAR' },
+    { bufferView: 3, byteOffset: 36, componentType: 5123, count: 18, type: 'SCALAR' },
+  ];
+
+  const json: Record<string, unknown> = {
+    asset: { version: '2.0', generator: '3dpaint-test-glbfactory' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'two-material-cube' }],
+    meshes: [
+      {
+        primitives: [
+          { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 },
+          { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 4, material: 1 },
+        ],
+      },
+    ],
+    materials: [
+      {
+        name: 'front-green',
+        pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], baseColorTexture: { index: 0 } },
+      },
+      {
+        name: 'top-blue',
+        pbrMetallicRoughness: {
+          baseColorFactor: [1, 1, 1, 1],
+          baseColorTexture: { index: sharedAtlas ? 0 : 1 },
+        },
+      },
+    ],
+    images: sharedAtlas
+      ? [{ mimeType: 'image/png', bufferView: 4 }]
+      : [
+          { mimeType: 'image/png', bufferView: 4 },
+          { mimeType: 'image/png', bufferView: 5 },
+        ],
+    textures: sharedAtlas ? [{ source: 0 }] : [{ source: 0 }, { source: 1 }],
+    buffers: [{ byteLength: binLength }],
+    bufferViews,
+    accessors,
+  };
+
+  const bin = new Uint8Array(binLength);
+  bin.set(new Uint8Array(CUBE_POSITIONS.buffer, 0, positionBytes), 0);
+  bin.set(new Uint8Array(CUBE_NORMALS.buffer, 0, normalBytes), positionBytes);
+  bin.set(new Uint8Array(uvs.buffer, 0, uvBytes), positionBytes + normalBytes);
+  bin.set(new Uint8Array(CUBE_INDICES.buffer, 0, indexBytes), positionBytes + normalBytes + uvBytes);
+  bin.set(green, greenOffset);
+  if (!sharedAtlas) bin.set(blue, blueOffset);
+
+  return assembleGlb(json, bin);
+}

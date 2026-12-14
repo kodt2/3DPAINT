@@ -135,9 +135,11 @@ export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: Lib
         // before the user opens the paint mode and wonders about a stroke in
         // two places.
         <p className="library-card-uv" title="Особенность развёртки модели, а не ошибка кисти">
-          {model.uvOverlap
-            ? 'Развёртка с перекрытиями: штрих может появиться в нескольких местах'
-            : 'Повторяющаяся развёртка: штрих может повториться'}
+          {model.uvOverlapLevel === 'strong'
+            ? 'Сильное перекрытие развёртки: штрих повторится в нескольких местах'
+            : model.uvOverlapLevel === 'symmetric'
+              ? 'Симметричная развёртка: штрих может появиться в зеркальной части'
+              : 'Повторяющаяся развёртка: штрих может повториться'}
         </p>
       )}
       {(model.textureVersions ?? 0) > 0 && (
