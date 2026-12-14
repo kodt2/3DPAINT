@@ -103,6 +103,9 @@ E2E_BUILD_ARGS ?=
 # feeds the slowest-spec/test table of .tmp/verify-timing.txt; the human
 # output stays the `list` reporter.
 E2E_REPORTER ?= list
+# Extra Playwright arguments for the stand runs (e.g. a single spec while
+# debugging: E2E_ARGS='e2e/upload.spec.ts -g "uploads a valid GLB"').
+E2E_ARGS ?=
 E2E_JSON_REPORT ?= $(CURDIR)/.tmp/pw-http.json
 
 # Short-token e2e stand (step 4.3b): the same throwaway stack, but Auth
@@ -281,7 +284,13 @@ e2e: ## Run Playwright against a throwaway stack (own ports, raised rate limit)
 	-@$(E2E_DOWN) >/dev/null 2>&1
 	@mkdir -p .tmp
 	@echo "Starting the e2e stand (gateway http://localhost:$(E2E_PORT), S3 http://localhost:$(E2E_S3_PORT))..."
-	@__t=$$(date +%s); $(COMPOSE_E2E) up -d --build $(E2E_BUILD_ARGS); __rc=$$?; \
+	@# A cold-cache measurement needs `build --no-cache` first: `up --build` has no
+	@# such flag. With E2E_BUILD_ARGS empty this block is a no-op.
+	@if [ -n "$(E2E_BUILD_ARGS)" ]; then \
+		__t=$$(date +%s); $(COMPOSE_E2E) build $(E2E_BUILD_ARGS) || exit 1; \
+		echo "[MAKE-TIME] e2e:stand-build-cold $$(( $$(date +%s) - __t ))s"; \
+	fi
+	@__t=$$(date +%s); $(COMPOSE_E2E) up -d --build; __rc=$$?; \
 		echo "[MAKE-TIME] e2e:stand-build-up $$(( $$(date +%s) - __t ))s"; exit $$__rc
 	@echo "Waiting for the e2e stack to become ready..."
 	@__t=$$(date +%s); ready=0; \
@@ -296,7 +305,7 @@ e2e: ## Run Playwright against a throwaway stack (own ports, raised rate limit)
 	fi
 	@__t=$$(date +%s); status=0; \
 	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) \
-		PLAYWRIGHT_JSON_OUTPUT_FILE=$(E2E_JSON_REPORT) npx playwright test --reporter=$(E2E_REPORTER),json) || status=$$?; \
+		PLAYWRIGHT_JSON_OUTPUT_FILE=$(E2E_JSON_REPORT) npx playwright test $(E2E_ARGS) --reporter=$(E2E_REPORTER),json) || status=$$?; \
 	echo "[MAKE-TIME] e2e:playwright $$(( $$(date +%s) - __t ))s"; \
 	__t=$$(date +%s); $(E2E_DOWN); echo "[MAKE-TIME] e2e:stand-down $$(( $$(date +%s) - __t ))s"; \
 	exit $$status
@@ -346,7 +355,11 @@ e2e-short: ## Run the short-token spec against a throwaway stand (5s access toke
 e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, internal CA)
 	-@$(E2E_HTTPS_DOWN) >/dev/null 2>&1
 	@echo "Starting the https e2e stand (site https://localhost:$(E2E_HTTPS_PORT), S3 https://localhost:$(E2E_S3_HTTPS_PORT))..."
-	@__t=$$(date +%s); $(COMPOSE_E2E_HTTPS) up -d --build $(E2E_HTTPS_BUILD_ARGS); __rc=$$?; \
+	@if [ -n "$(E2E_HTTPS_BUILD_ARGS)" ]; then \
+		__t=$$(date +%s); $(COMPOSE_E2E_HTTPS) build $(E2E_HTTPS_BUILD_ARGS) || exit 1; \
+		echo "[MAKE-TIME] e2e-https:stand-build-cold $$(( $$(date +%s) - __t ))s"; \
+	fi
+	@__t=$$(date +%s); $(COMPOSE_E2E_HTTPS) up -d --build; __rc=$$?; \
 		echo "[MAKE-TIME] e2e-https:stand-build-up $$(( $$(date +%s) - __t ))s"; exit $$__rc
 	@echo "Waiting for the https e2e stack to become ready..."
 	@mkdir -p .tmp
@@ -386,7 +399,7 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 		E2E_CUSTOM_CA=$$ca/caddy-root.crt,$$ca/caddy-intermediate.crt \
 		E2E_EXPECT_TIMEOUT_MS=15000 \
 		PLAYWRIGHT_JSON_OUTPUT_FILE=$(PLAYWRIGHT_HTTPS_JSON_REPORT) \
-		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test --reporter=$(E2E_REPORTER),json) || status=$$?; \
+		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test $(E2E_ARGS) --reporter=$(E2E_REPORTER),json) || status=$$?; \
 	echo "[MAKE-TIME] e2e-https:playwright $$(( $$(date +%s) - __t ))s"; \
 	rm -rf $$ca; \
 	__t=$$(date +%s); $(E2E_HTTPS_DOWN); echo "[MAKE-TIME] e2e-https:stand-down $$(( $$(date +%s) - __t ))s"; \
