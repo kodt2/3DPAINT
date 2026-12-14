@@ -6,13 +6,25 @@
 #   bash scripts/verify.sh full   # fast + test-auth + e2e + e2e-https + check-prod
 #
 # Full output goes to .tmp/verify-<mode>.log; stdout shows only the failing
-# blocks (the last lines of that block) and the final PASS/FAIL line. The
-# clean-tree check can be skipped for development runs with VERIFY_ALLOW_DIRTY=1.
+# blocks (the last lines of that block), the PASS/FAIL line and the stage
+# timing table. The clean-tree check can be skipped for development runs with
+# VERIFY_ALLOW_DIRTY=1.
+#
+# Stage timings (added for the verify-speed work): every stage writes one row
+# into .tmp/verify-<mode>.tsv, sub-stages come from the "[MAKE-TIME] <label>
+# <seconds>s" lines the Makefile/compose stands emit, and the summary tables
+# land in .tmp/verify-timing.txt (.tmp/verify-timing-<mode>.txt) and at the end
+# of stdout. Host characteristics are captured once per run into
+# .tmp/verify-host.txt so a measurement can never be quoted without them.
 #
 # VERIFY_SKIP_DOTNET=1 drops the .NET steps (make test / test-auth / the part
 # of e2e that builds the services). It exists for frontend-only work while
 # nuget.org is unreachable (TD-51) — a merge into main always needs the FULL
 # run, and any report quoting a skipped run must say so explicitly.
+#
+# VERIFY_BUILD_NO_CACHE=1 builds every stand image with --no-cache (the cold
+# measurement); without it the shared BuildKit cache is reused (the normal,
+# warm run). E2E_BUILD_ARGS / E2E_HTTPS_BUILD_ARGS do the same for one stand.
 #
 # TD-52 (host resources): every step that needs a stack manages it itself.
 #   - `frontend:gen-api-check` needs the Models + Auth Swagger documents. If
@@ -34,16 +46,55 @@ case "$mode" in
     ;;
 esac
 
+root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root_dir" || exit 1
+
 log_dir=".tmp"
 log="$log_dir/verify-$mode.log"
+tsv="$log_dir/verify-$mode.tsv"
+host_file="$log_dir/verify-host.txt"
+timing_file="$log_dir/verify-timing-$mode.txt"
 mkdir -p "$log_dir"
 : >"$log"
+: >"$tsv"
 
 failed=0
 
+# Extra build flags for the stand images: the cold measurement passes
+# --no-cache, the normal run reuses the shared BuildKit cache.
+if [ "${VERIFY_BUILD_NO_CACHE:-0}" = "1" ]; then
+  export E2E_BUILD_ARGS="${E2E_BUILD_ARGS:---no-cache}"
+  export E2E_HTTPS_BUILD_ARGS="${E2E_HTTPS_BUILD_ARGS:---no-cache}"
+fi
+
+# ---- host characteristics (a timing without them is not a measurement) -----
+{
+  echo "# verify-$mode $(date -Is)"
+  echo "nproc: $(nproc 2>/dev/null || echo '?')"
+  echo "loadavg: $(cat /proc/loadavg)"
+  echo "mem:"; free -h | sed 's/^/  /'
+  echo "disk (repo):"; df -h . | sed 's/^/  /'
+  echo "docker:"; docker info --format '  storage-driver={{.Driver}} cpus={{.NCPU}} mem={{.MemTotal}}' 2>/dev/null
+  echo "compose-project: ${COMPOSE_PROJECT:-infra}"
+  echo "build-cache: ${VERIFY_BUILD_NO_CACHE:+no-cache}${VERIFY_BUILD_NO_CACHE:-warm}"
+} >"$host_file"
+printf '[HOST] nproc=%s loadavg=%s (%s)\n' "$(nproc 2>/dev/null || echo '?')" "$(cut -d' ' -f1-3 /proc/loadavg)" "$host_file"
+
+# Read a value from infra/.env (the file Compose uses for the dev stack).
+env_get() {
+  local key="$1"
+  sed -n "s/^${key}=//p" infra/.env 2>/dev/null | tail -n 1
+}
+
+# Dev-only OpenAPI loopback ports (compose.override.yml, gen:api).
+web_dev_port="${WEB_DEV_PORT:-$(env_get WEB_DEV_PORT)}"
+web_dev_port="${web_dev_port:-18097}"
+auth_dev_port="${AUTH_DEV_PORT:-$(env_get AUTH_DEV_PORT)}"
+auth_dev_port="${auth_dev_port:-18096}"
+
 # The dev stack (compose.yml + the dev override) — same files as `make up`.
 compose_dev() {
-  docker compose -f infra/compose.yml -f infra/compose.override.yml "$@"
+  docker compose -p "${COMPOSE_PROJECT:-infra}" -f infra/compose.yml -f infra/compose.override.yml "$@"
 }
 
 # True when at least one container of the dev-stack project is running.
@@ -66,8 +117,8 @@ dev_stack_has() {
 wait_for_openapi() {
   local i
   for i in $(seq 1 90); do
-    if curl -fsS http://127.0.0.1:18097/swagger/v1/swagger.json >/dev/null 2>&1 \
-      && curl -fsS http://127.0.0.1:18096/swagger/v1/swagger.json >/dev/null 2>&1; then
+    if curl -fsS "http://127.0.0.1:${web_dev_port}/swagger/v1/swagger.json" >/dev/null 2>&1 \
+      && curl -fsS "http://127.0.0.1:${auth_dev_port}/swagger/v1/swagger.json" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
@@ -77,7 +128,7 @@ wait_for_openapi() {
 }
 
 # run <name> <command...> — stream the whole output into the log, print only
-# the failing block's tail on stdout.
+# the failing block's tail on stdout, record the stage duration.
 run() {
   local name="$1"
   shift
@@ -88,6 +139,7 @@ run() {
   "$@" >>"$log" 2>&1
   rc=$?
   elapsed=$((SECONDS - started))
+  printf '%s\t%d\t%d\n' "$name" "$elapsed" "$rc" >>"$tsv"
   printf '[TIME] %-35s %4ds\n' "$name" "$elapsed" | tee -a "$log"
   if [ "$rc" -ne 0 ]; then
     failed=1
@@ -97,6 +149,16 @@ run() {
   fi
 }
 
+# npm ci only when the installed tree does not match package-lock.json (a fresh
+# worktree, a changed lock file); otherwise it is a no-op and costs nothing.
+run "frontend:npm-ci" bash -c '
+  cd frontend || exit 1
+  if [ -f node_modules/.package-lock.json ] && cmp -s package-lock.json node_modules/.package-lock.json; then
+    echo "node_modules already matches package-lock.json — skipping npm ci"
+    exit 0
+  fi
+  npm ci --no-audit --no-fund
+'
 run "frontend:lint" bash -c 'cd frontend && npm run lint'
 # 'tsc -b' (not 'tsc --noEmit': this project uses build mode / project
 # references, so --noEmit silently checks nothing).
@@ -156,6 +218,27 @@ if [ "${VERIFY_ALLOW_DIRTY:-0}" != "1" ]; then
     failed=1
     printf '\n--- FAIL: git status is not clean ---\n%s\n' "$(printf '%s\n' "$dirty" | head -n 20)"
   fi
+fi
+
+# ---- stage timing report (table -> .tmp/verify-timing.txt + stdout) --------
+report=()
+if command -v node >/dev/null 2>&1; then
+  node scripts/verify-timing.mjs \
+    --mode "$mode" --log "$log" --tsv "$tsv" --out "$timing_file" \
+    --pw "$log_dir/pw-http.json,$log_dir/pw-https.json" >>"$log" 2>&1
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "warning: the stage timing report failed (see $log)" >&2
+  else
+    report=("$timing_file")
+  fi
+else
+  echo "warning: node not found — no stage timing report" >&2
+fi
+
+if [ "${#report[@]}" -gt 0 ]; then
+  printf '\n'
+  cat "${report[0]}"
 fi
 
 if [ "$failed" -ne 0 ]; then

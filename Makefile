@@ -1,4 +1,16 @@
-COMPOSE := docker compose -f infra/compose.yml -f infra/compose.override.yml
+# Compose project name of the dev stack. "infra" is what Docker derives from
+# the compose-file directory anyway; making it explicit lets a second checkout
+# (e.g. a git worktree used to verify in parallel) run its own stack with
+# COMPOSE_PROJECT=3dpaint-verify without touching the developer's stack,
+# its volumes or its ports (ports/subnet stay in infra/.env).
+COMPOSE_PROJECT ?= infra
+COMPOSE_FILES := -f infra/compose.yml -f infra/compose.override.yml
+COMPOSE := docker compose -p $(COMPOSE_PROJECT) $(COMPOSE_FILES)
+
+# Emit machine-readable stage timings: `[MAKE-TIME] <label> <seconds>s`.
+# scripts/verify.sh aggregates them into .tmp/verify-timing.txt (§ step 0 of
+# the verify-speed work). Plain command output is unchanged.
+timeit = @__t=$$(date +%s); $(1); __rc=$$?; echo "[MAKE-TIME] $(2) $$(( $$(date +%s) - __t ))s"; exit $$__rc
 # Dev profile adds infra/compose.dev.yml: the Gateway also allows the Vite
 # origin http://localhost:5173 (the browser hits Vite directly, /api is
 # proxied to the Gateway). Never used outside development.
@@ -13,14 +25,16 @@ COMPOSE_HTTPS := $(COMPOSE) -f infra/compose.https.yml --profile https
 # WebApplicationFactory) on a private network. The stand is removed after the
 # run (volumes included), even when a test fails — no leftover containers,
 # networks or volumes. Never part of the main/dev/prod stacks.
-COMPOSE_AUTH_TEST := docker compose -p 3dpaint-auth-test -f infra/compose.auth-test.yml
+AUTH_TEST_PROJECT ?= 3dpaint-auth-test
+COMPOSE_AUTH_TEST := docker compose -p $(AUTH_TEST_PROJECT) -f infra/compose.auth-test.yml
 AUTH_TEST_DOWN := $(COMPOSE_AUTH_TEST) down --volumes --remove-orphans
 # Models integration test stand (step 4.3a, ADR 0018): a throwaway
 # dedicated Postgres + SeaweedFS + the .NET test suite (xUnit +
 # WebApplicationFactory) on a private network. The JWKS endpoint is served
 # in-process by the suite itself, so the Auth service is not in the stand.
 # Removed after the run (volumes included), even when a test fails.
-COMPOSE_MODELS_TEST := docker compose -p 3dpaint-models-test -f infra/compose.models-test.yml
+MODELS_TEST_PROJECT ?= 3dpaint-models-test
+COMPOSE_MODELS_TEST := docker compose -p $(MODELS_TEST_PROJECT) -f infra/compose.models-test.yml
 MODELS_TEST_DOWN := $(COMPOSE_MODELS_TEST) down --volumes --remove-orphans
 MODELS_CSPROJ := services/models/ThreePaint.Models.csproj
 # All .NET services target .NET 10 (LTS) — step 5.0 moved the Models service
@@ -32,9 +46,20 @@ DOTNET_SDK_IMG := mcr.microsoft.com/dotnet/sdk:10.0
 # its own ports, with a raised auth rate limit (100/min). The main stack and
 # the production defaults are never touched; the stand (volumes included) is
 # removed after the run, even when the tests fail.
+E2E_PROJECT ?= 3dpaint-e2e
 E2E_PORT ?= 18090
 E2E_S3_PORT ?= 19000
 E2E_FILER_PORT ?= 18888
+# The /16 the stand's app-network lives in (APP_NETWORK_SUBNET/IP_RANGE,
+# APP_NETWORK_CADDY_IP for the https profile). Kept as one number so a second
+# checkout can pick 172.32/172.33/172.35 next to the main stack (172.28) and
+# the developer's stands (172.29-172.31).
+E2E_SUBNET ?= 172.29
+# Dev-only loopback ports of the Models/Auth OpenAPI documents in the stand
+# (compose.override.yml; npm run gen:api is pointed at the dev stack, not the
+# stand, so these only have to be free).
+E2E_WEB_DEV_PORT ?= 18098
+E2E_AUTH_DEV_PORT ?= 18099
 # The Models service is exposed directly on this port (compose.e2e.yml) so the
 # upload-limit test can verify it enforces MAX_UPLOAD_BYTES without the
 # Gateway. The stand runs with a small upload limit (32 MiB) so the
@@ -65,11 +90,20 @@ COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
     RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
     MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
-    APP_NETWORK_SUBNET=172.29.0.0/16 APP_NETWORK_IP_RANGE=172.29.0.0/25 \
-    WEB_DEV_PORT=18098 AUTH_DEV_PORT=18099 \
+    APP_NETWORK_SUBNET=$(E2E_SUBNET).0.0/16 APP_NETWORK_IP_RANGE=$(E2E_SUBNET).0.0/25 \
+    APP_NETWORK_CADDY_IP=$(E2E_SUBNET).0.250 \
+    WEB_DEV_PORT=$(E2E_WEB_DEV_PORT) AUTH_DEV_PORT=$(E2E_AUTH_DEV_PORT) \
     RABBITMQ_MGMT_PORT=$(E2E_RABBITMQ_MGMT_PORT) \
-    $(COMPOSE) -p 3dpaint-e2e -f infra/compose.e2e.yml
-E2E_DOWN := $(COMPOSE) -p 3dpaint-e2e down --volumes --remove-orphans
+    docker compose -p $(E2E_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml
+E2E_DOWN := docker compose -p $(E2E_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml down --volumes --remove-orphans
+# Extra flags for the stand's image build (`up -d --build $(E2E_BUILD_ARGS)`).
+# Used by the cold-cache timing run of scripts/verify.sh (--no-cache).
+E2E_BUILD_ARGS ?=
+# Playwright reporters of the stand runs. The JSON report lands in .tmp/ and
+# feeds the slowest-spec/test table of .tmp/verify-timing.txt; the human
+# output stays the `list` reporter.
+E2E_REPORTER ?= list
+E2E_JSON_REPORT ?= $(CURDIR)/.tmp/pw-http.json
 
 # Short-token e2e stand (step 4.3b): the same throwaway stack, but Auth
 # issues 5-second access tokens (AUTH_JWT_EXPIRY_SECONDS=5) and the Models
@@ -81,16 +115,19 @@ E2E_SHORT_PORT ?= 18092
 E2E_SHORT_S3_PORT ?= 19002
 E2E_SHORT_FILER_PORT ?= 18890
 E2E_SHORT_MODELS_PORT ?= 18084
+E2E_SHORT_PROJECT ?= 3dpaint-e2e-short
+E2E_SHORT_SUBNET ?= 172.31
 COMPOSE_E2E_SHORT := WEB_PORT=$(E2E_SHORT_PORT) S3_PUBLIC_PORT=$(E2E_SHORT_S3_PORT) \
     S3_FILER_PORT=$(E2E_SHORT_FILER_PORT) \
     RATE_LIMIT_REQUESTS_PER_MINUTE=100 MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
-    APP_NETWORK_SUBNET=172.31.0.0/16 APP_NETWORK_IP_RANGE=172.31.0.0/25 \
+    APP_NETWORK_SUBNET=$(E2E_SHORT_SUBNET).0.0/16 APP_NETWORK_IP_RANGE=$(E2E_SHORT_SUBNET).0.0/25 \
+    APP_NETWORK_CADDY_IP=$(E2E_SHORT_SUBNET).0.250 \
     WEB_DEV_PORT=18102 AUTH_DEV_PORT=18103 \
     AUTH_JWT_EXPIRY_SECONDS=5 JWT_CLOCK_SKEW_SECONDS=0 MODELS_PENDING_QUOTA=3 \
     RABBITMQ_MGMT_PORT=$(E2E_SHORT_RABBITMQ_MGMT_PORT) \
     E2E_MODELS_PORT=$(E2E_SHORT_MODELS_PORT) \
-    $(COMPOSE) -p 3dpaint-e2e-short -f infra/compose.e2e.yml
-E2E_SHORT_DOWN := $(COMPOSE) -p 3dpaint-e2e-short down --volumes --remove-orphans
+    docker compose -p $(E2E_SHORT_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml
+E2E_SHORT_DOWN := docker compose -p $(E2E_SHORT_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml down --volumes --remove-orphans
 
 # HTTPS E2E stand (step H): the same full suite, but the browser talks to
 # Caddy (internal CA) over https: the site on E2E_HTTPS_PORT and the S3
@@ -99,9 +136,22 @@ E2E_SHORT_DOWN := $(COMPOSE) -p 3dpaint-e2e-short down --volumes --remove-orphan
 # root CA via --ignore-certificate-errors-spki-list (the SHA-256 of its
 # SPKI, extracted from the caddy container after the first TLS handshake —
 # see E2E_CUSTOM_CA in frontend/playwright.config.ts).
+E2E_HTTPS_PROJECT ?= 3dpaint-e2e-https
+E2E_HTTPS_SUBNET ?= 172.30
 E2E_HTTPS_PORT ?= 18443
 E2E_S3_HTTPS_PORT ?= 19443
 E2E_HTTPS_MODELS_PORT ?= 18083
+# Published ports of the stand behind Caddy (the gateway/S3 ones are loopback
+# only in this profile, see compose.https.yml).
+E2E_HTTPS_HTTP_PORT ?= 18082
+E2E_HTTPS_WEB_PORT ?= 18091
+E2E_HTTPS_S3_PUBLIC_PORT ?= 19001
+E2E_HTTPS_FILER_PORT ?= 18899
+# Dev-only OpenAPI loopback ports (compose.override.yml, unused by the run).
+E2E_HTTPS_WEB_DEV_PORT ?= 18100
+E2E_HTTPS_AUTH_DEV_PORT ?= 18101
+E2E_HTTPS_BUILD_ARGS ?=
+PLAYWRIGHT_HTTPS_JSON_REPORT ?= $(CURDIR)/.tmp/pw-https.json
 # Origins are localhost only (no 127.0.0.1): in lan mode Caddy's internal
 # cert covers the SNI host MAIN_HOST, so a browser on 127.0.0.1 would fail
 # the TLS handshake.
@@ -113,21 +163,22 @@ E2E_HTTPS_MODELS_PORT ?= 18083
 # swallow the continuation and truncate the variable.)
 COMPOSE_E2E_HTTPS := \
     BIND_ADDR=127.0.0.1 \
-    HTTP_PORT=18082 HTTPS_PORT=$(E2E_HTTPS_PORT) S3_HTTPS_PORT=$(E2E_S3_HTTPS_PORT) \
+    HTTP_PORT=$(E2E_HTTPS_HTTP_PORT) HTTPS_PORT=$(E2E_HTTPS_PORT) S3_HTTPS_PORT=$(E2E_S3_HTTPS_PORT) \
     MAIN_HOST=localhost S3_HOST=localhost TLS_MODE=lan \
     PUBLIC_ORIGIN=https://localhost:$(E2E_HTTPS_PORT) \
     PUBLIC_S3_ENDPOINT=https://localhost:$(E2E_S3_HTTPS_PORT) \
     S3_CORS_ORIGINS=https://localhost:$(E2E_HTTPS_PORT) \
-    WEB_PORT=18091 S3_PUBLIC_PORT=19001 S3_FILER_PORT=18899 \
-    WEB_DEV_PORT=18100 AUTH_DEV_PORT=18101 \
+    WEB_PORT=$(E2E_HTTPS_WEB_PORT) S3_PUBLIC_PORT=$(E2E_HTTPS_S3_PUBLIC_PORT) \
+    S3_FILER_PORT=$(E2E_HTTPS_FILER_PORT) \
+    WEB_DEV_PORT=$(E2E_HTTPS_WEB_DEV_PORT) AUTH_DEV_PORT=$(E2E_HTTPS_AUTH_DEV_PORT) \
     E2E_MODELS_PORT=$(E2E_HTTPS_MODELS_PORT) \
     RATE_LIMIT_REQUESTS_PER_MINUTE=1000 RATE_LIMIT_REFRESH_REQUESTS_PER_MINUTE=1000 \
     MAX_UPLOAD_BYTES=$(E2E_MAX_UPLOAD_BYTES) \
     MODELS_PENDING_QUOTA=3 \
-    APP_NETWORK_SUBNET=172.30.0.0/16 APP_NETWORK_IP_RANGE=172.30.0.0/25 APP_NETWORK_CADDY_IP=172.30.0.250 \
+    APP_NETWORK_SUBNET=$(E2E_HTTPS_SUBNET).0.0/16 APP_NETWORK_IP_RANGE=$(E2E_HTTPS_SUBNET).0.0/25 APP_NETWORK_CADDY_IP=$(E2E_HTTPS_SUBNET).0.250 \
     RABBITMQ_MGMT_PORT=$(E2E_HTTPS_RABBITMQ_MGMT_PORT) \
-    $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
-E2E_HTTPS_DOWN := $(COMPOSE) -p 3dpaint-e2e-https -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
+    docker compose -p $(E2E_HTTPS_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
+E2E_HTTPS_DOWN := docker compose -p $(E2E_HTTPS_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
 
 .PHONY: up up-dev down logs build migrate-models-full warm-nuget test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod queues audit-storage acceptance reanalyze-models
 
@@ -174,9 +225,9 @@ warm-nuget: ## Pre-fill the shared NuGet cache for every .NET project (needs net
 	@echo "NuGet cache warmed: models-test-nuget-cache"
 
 test: ## Build the Models service, run Models + gateway tests (in containers; host SDK not required)
-	docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/models $(DOTNET_SDK_IMG) dotnet build
-	$(MAKE) test-models
-	docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/gateway/tests $(DOTNET_SDK_IMG) dotnet test
+	$(call timeit,docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/models $(DOTNET_SDK_IMG) dotnet build,dotnet:models-build-duplicate)
+	$(call timeit,$(MAKE) test-models,dotnet:test-models)
+	$(call timeit,docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/gateway/tests $(DOTNET_SDK_IMG) dotnet test,dotnet:test-gateway)
 
 test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, ADR 0018)
 	-@$(MODELS_TEST_DOWN) >/dev/null 2>&1
@@ -228,21 +279,26 @@ check-prod: ## Validate the production compose profile (ports + origins)
 
 e2e: ## Run Playwright against a throwaway stack (own ports, raised rate limit)
 	-@$(E2E_DOWN) >/dev/null 2>&1
+	@mkdir -p .tmp
 	@echo "Starting the e2e stand (gateway http://localhost:$(E2E_PORT), S3 http://localhost:$(E2E_S3_PORT))..."
-	@$(COMPOSE_E2E) up -d --build
+	@__t=$$(date +%s); $(COMPOSE_E2E) up -d --build $(E2E_BUILD_ARGS); __rc=$$?; \
+		echo "[MAKE-TIME] e2e:stand-build-up $$(( $$(date +%s) - __t ))s"; exit $$__rc
 	@echo "Waiting for the e2e stack to become ready..."
-	@ready=0; \
+	@__t=$$(date +%s); ready=0; \
 	for i in $$(seq 1 120); do \
 		if curl -fsS http://127.0.0.1:$(E2E_PORT)/health/ready >/dev/null 2>&1; then ready=1; break; fi; \
 		sleep 2; \
 	done; \
+	echo "[MAKE-TIME] e2e:stand-ready $$(( $$(date +%s) - __t ))s"; \
 	if [ "$$ready" != "1" ]; then \
 		echo "error: e2e stand did not become ready in time" >&2; \
 		exit 1; \
 	fi
-	@status=0; \
-	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) npx playwright test) || status=$$?; \
-	$(E2E_DOWN); \
+	@__t=$$(date +%s); status=0; \
+	(cd frontend && E2E_BASE_URL=http://localhost:$(E2E_PORT) S3_FILER_PORT=$(E2E_S3_PORT) E2E_MODELS_URL=http://127.0.0.1:$(E2E_MODELS_PORT) \
+		PLAYWRIGHT_JSON_OUTPUT_FILE=$(E2E_JSON_REPORT) npx playwright test --reporter=$(E2E_REPORTER),json) || status=$$?; \
+	echo "[MAKE-TIME] e2e:playwright $$(( $$(date +%s) - __t ))s"; \
+	__t=$$(date +%s); $(E2E_DOWN); echo "[MAKE-TIME] e2e:stand-down $$(( $$(date +%s) - __t ))s"; \
 	exit $$status
 
 # Regenerates the canonical design screenshots in docs/screenshots/ (the only
@@ -270,7 +326,8 @@ screenshots: ## Regenerate the canonical docs/screenshots/*.png (explicit comman
 e2e-short: ## Run the short-token spec against a throwaway stand (5s access tokens, zero clock skew)
 	-@$(E2E_SHORT_DOWN) >/dev/null 2>&1
 	@echo "Starting the short-token e2e stand (gateway http://localhost:$(E2E_SHORT_PORT))..."
-	@$(COMPOSE_E2E_SHORT) up -d --build
+	@__t=$$(date +%s); $(COMPOSE_E2E_SHORT) up -d --build $(E2E_BUILD_ARGS); __rc=$$?; \
+		echo "[MAKE-TIME] e2e-short:stand-build-up $$(( $$(date +%s) - __t ))s"; exit $$__rc
 	@echo "Waiting for the short-token e2e stand to become ready..."
 	@ready=0; \
 	for i in $$(seq 1 120); do \
@@ -289,15 +346,18 @@ e2e-short: ## Run the short-token spec against a throwaway stand (5s access toke
 e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, internal CA)
 	-@$(E2E_HTTPS_DOWN) >/dev/null 2>&1
 	@echo "Starting the https e2e stand (site https://localhost:$(E2E_HTTPS_PORT), S3 https://localhost:$(E2E_S3_HTTPS_PORT))..."
-	@$(COMPOSE_E2E_HTTPS) up -d --build
+	@__t=$$(date +%s); $(COMPOSE_E2E_HTTPS) up -d --build $(E2E_HTTPS_BUILD_ARGS); __rc=$$?; \
+		echo "[MAKE-TIME] e2e-https:stand-build-up $$(( $$(date +%s) - __t ))s"; exit $$__rc
 	@echo "Waiting for the https e2e stack to become ready..."
+	@mkdir -p .tmp
 	# SNI must be the cert hostname (localhost): in lan mode the internal cert
 	# covers only MAIN_HOST, so https://127.0.0.1 fails the TLS handshake.
-	@ready=0; \
+	@__t=$$(date +%s); ready=0; \
 	for i in $$(seq 1 120); do \
 		if curl -fsSk https://localhost:$(E2E_HTTPS_PORT)/health/ready >/dev/null 2>&1; then ready=1; break; fi; \
 		sleep 2; \
 	done; \
+	echo "[MAKE-TIME] e2e-https:stand-ready $$(( $$(date +%s) - __t ))s"; \
 	if [ "$$ready" != "1" ]; then \
 		echo "error: https e2e stand did not become ready in time" >&2; \
 		$(E2E_HTTPS_DOWN); \
@@ -316,7 +376,7 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 	# TD-38: the redirect chains behind Caddy/TLS can exceed the default
 	# 5 s expect timeout under host load; the https stand passes
 	# E2E_EXPECT_TIMEOUT_MS=15000 (playwright.config.ts reads it).
-	@ca=$$(mktemp -d); \
+	@__t=$$(date +%s); ca=$$(mktemp -d); \
 	$(COMPOSE_E2E_HTTPS) cp caddy:/data/caddy/pki/authorities/local/root.crt $$ca/caddy-root.crt; \
 	$(COMPOSE_E2E_HTTPS) cp caddy:/data/caddy/pki/authorities/local/intermediate.crt $$ca/caddy-intermediate.crt; \
 	status=0; \
@@ -325,9 +385,11 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 		E2E_S3_HTTPS_URL=https://localhost:$(E2E_S3_HTTPS_PORT) \
 		E2E_CUSTOM_CA=$$ca/caddy-root.crt,$$ca/caddy-intermediate.crt \
 		E2E_EXPECT_TIMEOUT_MS=15000 \
-		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test) || status=$$?; \
+		PLAYWRIGHT_JSON_OUTPUT_FILE=$(PLAYWRIGHT_HTTPS_JSON_REPORT) \
+		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test --reporter=$(E2E_REPORTER),json) || status=$$?; \
+	echo "[MAKE-TIME] e2e-https:playwright $$(( $$(date +%s) - __t ))s"; \
 	rm -rf $$ca; \
-	$(E2E_HTTPS_DOWN); \
+	__t=$$(date +%s); $(E2E_HTTPS_DOWN); echo "[MAKE-TIME] e2e-https:stand-down $$(( $$(date +%s) - __t ))s"; \
 	exit $$status
 
 verify: ## Fast verification (frontend lint/tsc/vitest/build/gen:api + make test + clean tree); compact output, log in .tmp/

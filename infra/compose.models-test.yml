@@ -79,16 +79,24 @@ services:
       - ..:/work
       - models-test-nuget:/root/.nuget/packages
     working_dir: /work/services/models
+    # The `[MAKE-TIME]` markers are aggregated by scripts/verify.sh into the
+    # stage table (.tmp/verify-timing.txt); the command itself is unchanged.
     command: >
       sh -c "
         set -e
+        t=$$(date +%s)
         # Build the test project (builds the Models service as a dependency too).
         dotnet build tests/ThreePaint.Models.Tests.csproj -c Release -v minimal --nologo
+        echo \"[MAKE-TIME] dotnet:test-models-build $$(( $$(date +%s) - t ))s\"
+        t=$$(date +%s)
         # Apply the EF migrations to the test database BEFORE the tests
         # (the in-process app under test never migrates).
         dotnet bin/Release/net10.0/ThreePaint.Models.dll migrate
+        echo \"[MAKE-TIME] dotnet:test-models-migrate $$(( $$(date +%s) - t ))s\"
+        t=$$(date +%s)
         # Run the suite.
         dotnet test tests/ThreePaint.Models.Tests.csproj -c Release --no-build --nologo
+        echo \"[MAKE-TIME] dotnet:test-models-run $$(( $$(date +%s) - t ))s\"
       "
     networks:
       - models-test-net
