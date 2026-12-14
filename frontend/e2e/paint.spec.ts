@@ -366,14 +366,15 @@ test.describe('paint slice 1', () => {
     // enough for the baseVersion arbitration to see a non-zero current version.
     const created = await page.request.post(`${BASE_URL}/api/models/${model.id}/textures`, {
       headers,
-      data: { baseVersion: 0, width: 32, height: 32 },
+      // Step 6.5c-3: a save names material targets, not a single size.
+      data: { baseVersion: 0, targets: [{ materialIndex: 0, width: 32, height: 32 }] },
     });
     expect(created.status()).toBe(201);
 
     // A second tab still believes it starts from 0.
     const stale = await page.request.post(`${BASE_URL}/api/models/${model.id}/textures`, {
       headers,
-      data: { baseVersion: 0, width: 32, height: 32 },
+      data: { baseVersion: 0, targets: [{ materialIndex: 0, width: 32, height: 32 }] },
     });
     expect(stale.status()).toBe(409);
     const problem = await stale.json();
