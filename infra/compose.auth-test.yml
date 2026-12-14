@@ -48,7 +48,11 @@ services:
       DOTNET_NOLOGO: "1"
     volumes:
       - ..:/work
-      - auth-test-nuget:/root/.nuget/packages
+      # Shared with the Models stand (TD-51): one NuGet cache for every .NET
+      # stand, so a run never re-downloads packages. EXTERNAL on purpose: the
+      # stand is torn down with `down -v` and must not take the cache with it
+      # (the Makefile target creates the volume if it does not exist yet).
+      - models-test-nuget-cache:/root/.nuget/packages
     working_dir: /work/services/auth
     # The `[MAKE-TIME]` markers are aggregated by scripts/verify.sh into the
     # stage table (.tmp/verify-timing.txt); the command itself is unchanged.
@@ -78,6 +82,6 @@ networks:
   auth-test-net:
 
 volumes:
-  # NuGet cache for the throwaway stand (restored on first run, then reused for
-  # subsequent runs until the stand is torn down with --volumes).
-  auth-test-nuget:
+  models-test-nuget-cache:
+    external: true
+    name: models-test-nuget-cache

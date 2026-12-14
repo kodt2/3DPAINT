@@ -95,7 +95,8 @@ COMPOSE_E2E := WEB_PORT=$(E2E_PORT) S3_PUBLIC_PORT=$(E2E_S3_PORT) \
     WEB_DEV_PORT=$(E2E_WEB_DEV_PORT) AUTH_DEV_PORT=$(E2E_AUTH_DEV_PORT) \
     RABBITMQ_MGMT_PORT=$(E2E_RABBITMQ_MGMT_PORT) \
     docker compose -p $(E2E_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml
-E2E_DOWN := docker compose -p $(E2E_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml down --volumes --remove-orphans
+E2E_DOWN_TIMEOUT ?= 5
+E2E_DOWN := docker compose -p $(E2E_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml down --volumes --remove-orphans --timeout $(E2E_DOWN_TIMEOUT)
 # Extra flags for the stand's image build (`up -d --build $(E2E_BUILD_ARGS)`).
 # Used by the cold-cache timing run of scripts/verify.sh (--no-cache).
 E2E_BUILD_ARGS ?=
@@ -130,7 +131,7 @@ COMPOSE_E2E_SHORT := WEB_PORT=$(E2E_SHORT_PORT) S3_PUBLIC_PORT=$(E2E_SHORT_S3_PO
     RABBITMQ_MGMT_PORT=$(E2E_SHORT_RABBITMQ_MGMT_PORT) \
     E2E_MODELS_PORT=$(E2E_SHORT_MODELS_PORT) \
     docker compose -p $(E2E_SHORT_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml
-E2E_SHORT_DOWN := docker compose -p $(E2E_SHORT_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml down --volumes --remove-orphans
+E2E_SHORT_DOWN := docker compose -p $(E2E_SHORT_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml down --volumes --remove-orphans --timeout $(E2E_DOWN_TIMEOUT)
 
 # HTTPS E2E stand (step H): the same full suite, but the browser talks to
 # Caddy (internal CA) over https: the site on E2E_HTTPS_PORT and the S3
@@ -154,6 +155,15 @@ E2E_HTTPS_FILER_PORT ?= 18899
 E2E_HTTPS_WEB_DEV_PORT ?= 18100
 E2E_HTTPS_AUTH_DEV_PORT ?= 18101
 E2E_HTTPS_BUILD_ARGS ?=
+# The https stand runs the TLS-specific subset only (@https in the test titles):
+# everything else in the suite is protocol-independent and runs in full on the
+# plain http stand. What @https covers (see README, «Проверки»): the auth cycle
+# through the edge (cookies/refresh), the presigned browser PUT to the https S3
+# endpoint (CORS/Origin), the viewer over TLS (draco decoders from the site
+# origin, no mixed content), paint + save + download of the rebuilt GLB, the
+# root redirect with the non-standard port, and the absence of HSTS in lan mode.
+# Empty E2E_HTTPS_GREP runs the whole suite on https again (paranoid mode).
+E2E_HTTPS_GREP ?= @https
 PLAYWRIGHT_HTTPS_JSON_REPORT ?= $(CURDIR)/.tmp/pw-https.json
 # Origins are localhost only (no 127.0.0.1): in lan mode Caddy's internal
 # cert covers the SNI host MAIN_HOST, so a browser on 127.0.0.1 would fail
@@ -181,7 +191,7 @@ COMPOSE_E2E_HTTPS := \
     APP_NETWORK_SUBNET=$(E2E_HTTPS_SUBNET).0.0/16 APP_NETWORK_IP_RANGE=$(E2E_HTTPS_SUBNET).0.0/25 APP_NETWORK_CADDY_IP=$(E2E_HTTPS_SUBNET).0.250 \
     RABBITMQ_MGMT_PORT=$(E2E_HTTPS_RABBITMQ_MGMT_PORT) \
     docker compose -p $(E2E_HTTPS_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https
-E2E_HTTPS_DOWN := docker compose -p $(E2E_HTTPS_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans
+E2E_HTTPS_DOWN := docker compose -p $(E2E_HTTPS_PROJECT) $(COMPOSE_FILES) -f infra/compose.e2e.yml -f infra/compose.https.yml --profile https down --volumes --remove-orphans --timeout $(E2E_DOWN_TIMEOUT)
 
 .PHONY: up up-dev down logs build migrate-models-full warm-nuget test test-auth test-models test-processing e2e e2e-short e2e-https screenshots up-https down-https check-prod queues audit-storage acceptance reanalyze-models
 
@@ -227,13 +237,19 @@ warm-nuget: ## Pre-fill the shared NuGet cache for every .NET project (needs net
 	done
 	@echo "NuGet cache warmed: models-test-nuget-cache"
 
-test: ## Build the Models service, run Models + gateway tests (in containers; host SDK not required)
-	$(call timeit,docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/models $(DOTNET_SDK_IMG) dotnet build,dotnet:models-build-duplicate)
+# The standalone `dotnet build` of services/models that used to run first is
+# gone: the Models test stand (`test-models`) builds the very same project graph
+# in Release, which subsumes the Debug build (~18 s per run). The gateway test
+# project is built by `dotnet test` itself.
+test: ## Run the Models + gateway test suites (in containers; host SDK not required)
 	$(call timeit,$(MAKE) test-models,dotnet:test-models)
 	$(call timeit,docker run --rm -v "$(CURDIR):/work" -v models-test-nuget-cache:/root/.nuget/packages -w /work/services/gateway/tests $(DOTNET_SDK_IMG) dotnet test,dotnet:test-gateway)
 
 test-models: ## Run the Models integration tests (throwaway Postgres+S3 stand, ADR 0018)
 	-@$(MODELS_TEST_DOWN) >/dev/null 2>&1
+	@# Shared NuGet cache, external to the throwaway stand (TD-51): created here
+	@# so a fresh checkout works and `down -v` cannot delete it.
+	@docker volume create models-test-nuget-cache >/dev/null
 	@echo "Running the Models integration tests (Postgres+S3 stand)..."
 	@status=0; \
 	$(COMPOSE_MODELS_TEST) up --abort-on-container-exit --exit-code-from models-test || status=$$?; \
@@ -258,6 +274,10 @@ test-processing: ## Run the Python Processing service lint + pytest suite (syncs
 
 test-auth: ## Run the Auth service integration tests (throwaway Postgres stand, ADR 0018)
 	-@$(AUTH_TEST_DOWN) >/dev/null 2>&1
+	@# The stand mounts the SHARED NuGet volume (TD-51): the auth stand used to
+	@# own a throwaway one that was deleted with the stand on every run, so every
+	@# run re-downloaded its packages. External => `down -v` never deletes it.
+	@docker volume create models-test-nuget-cache >/dev/null
 	@echo "Running the Auth integration tests (Postgres stand)..."
 	@status=0; \
 	$(COMPOSE_AUTH_TEST) up --abort-on-container-exit --exit-code-from auth-test || status=$$?; \
@@ -401,16 +421,22 @@ e2e-https: ## Run the full Playwright suite against the HTTPS stand (Caddy, inte
 		E2E_CUSTOM_CA=$$ca/caddy-root.crt,$$ca/caddy-intermediate.crt \
 		E2E_EXPECT_TIMEOUT_MS=15000 \
 		PLAYWRIGHT_JSON_OUTPUT_FILE=$(PLAYWRIGHT_HTTPS_JSON_REPORT) \
-		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test $(E2E_ARGS) --reporter=$(E2E_REPORTER),json) || status=$$?; \
+		NODE_EXTRA_CA_CERTS=$$ca/caddy-root.crt npx playwright test $(E2E_ARGS) $(if $(E2E_HTTPS_GREP),--grep '$(E2E_HTTPS_GREP)') --reporter=$(E2E_REPORTER),json) || status=$$?; \
 	echo "[MAKE-TIME] e2e-https:playwright $$(( $$(date +%s) - __t ))s"; \
 	rm -rf $$ca; \
 	__t=$$(date +%s); $(E2E_HTTPS_DOWN); echo "[MAKE-TIME] e2e-https:stand-down $$(( $$(date +%s) - __t ))s"; \
 	exit $$status
 
-verify: ## Fast verification (frontend lint/tsc/vitest/build/gen:api + make test + clean tree); compact output, log in .tmp/
-	@bash scripts/verify.sh fast
+# Verification targets (AGENTS.md §11, README «Проверки»). All of them print a
+# compact PASS/FAIL summary plus a per-stage timing table (.tmp/verify-timing.txt);
+# VERIFY_ARGS=--no-cache forces a real run instead of the tree-hash short-circuit.
+verify: ## Fast verification (frontend + processing + .NET tests + clean tree); compact output, log in .tmp/
+	@bash scripts/verify.sh fast $(VERIFY_ARGS)
 
-verify-full: ## verify + make test-auth + make e2e + make e2e-https + make check-prod; compact output, log in .tmp/
-	@bash scripts/verify.sh full
+verify-changed: ## Verification of the changed paths only (+ e2e smoke); INTERMEDIATE check, not a merge gate
+	@bash scripts/verify.sh changed $(VERIFY_ARGS)
 
-.PHONY: verify verify-full
+verify-full: ## verify + Auth tests + e2e (http) + e2e-https (@https subset) + check-prod; the merge gate
+	@bash scripts/verify.sh full $(VERIFY_ARGS)
+
+.PHONY: verify verify-changed verify-full

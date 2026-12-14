@@ -12,7 +12,9 @@ test('anonymous visitor on /spa/library is redirected to the login screen', asyn
   await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible();
 });
 
-test('register, browse the library, logout, login again, logout', async ({ page }) => {
+test('register, browse the library, logout, login again, logout @https @smoke', async ({
+  page,
+}) => {
   const login = uniqueLogin();
 
   // Register lands directly in the library (the session cookie is set by

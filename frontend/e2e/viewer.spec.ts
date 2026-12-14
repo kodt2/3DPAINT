@@ -33,7 +33,7 @@ async function waitForDrawn(page: Page) {
     .toBe('true');
 }
 
-test('the viewer renders a GLB and the info panel reports the real geometry', async ({ page }) => {
+test('the viewer renders a GLB and the info panel reports the real geometry @smoke', async ({ page }) => {
   const login = uniqueLogin('e2e_view');
   await registerViaUi(page, login);
   await expect(page).toHaveURL(/\/spa\/library/);

@@ -25,7 +25,7 @@ import {
  * browser enforces.
  */
 test.describe('presigned upload API (step 5.2, ADR 0021)', () => {
-  test('create -> browser PUT -> complete -> Ready model in the library', async ({
+  test('create -> browser PUT -> complete -> Ready model in the library @https', async ({
     page,
   }) => {
     await registerViaUi(page, uniqueLogin('e2e_presign_ok'));

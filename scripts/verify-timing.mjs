@@ -54,13 +54,20 @@ const pad = (s, n) => String(s).padEnd(n);
 const padl = (s, n) => String(s).padStart(n);
 
 // ---- top-level stages ------------------------------------------------------
-const stages = read(tsvPath)
+// Rows prefixed with "∥ " are groups that ran CONCURRENTLY inside a phase: their
+// times overlap, so they are reported as sub-stages and never added to the
+// total (the phase rows carry the wall clock).
+const rows = read(tsvPath)
   .split('\n')
   .filter(Boolean)
   .map((line) => {
     const [name, seconds, rc] = line.split('\t');
     return { name, seconds: Number(seconds), rc: Number(rc) };
   });
+const stages = rows.filter((r) => !r.name.startsWith('∥ '));
+const parallelStages = rows
+  .filter((r) => r.name.startsWith('∥ '))
+  .map((r) => ({ ...r, name: `∥ ${r.name.slice(2)}` }));
 
 // ---- sub-stages from the [MAKE-TIME] markers -------------------------------
 const subStages = [];
@@ -172,6 +179,14 @@ for (const s of sorted) {
   lines.push(`${pad(s.name, 42)} ${padl(s.seconds, 8)}  ${padl(`${pct}%`, 5)}${s.rc ? '  FAILED' : ''}`);
 }
 lines.push(`${pad('TOTAL', 42)} ${padl(total, 8)}  ${padl('100%', 5)}   (${dur(total)})`);
+
+if (parallelStages.length > 0) {
+  lines.push('');
+  lines.push('--- groups that ran concurrently inside a phase (times overlap) ---');
+  for (const s of [...parallelStages].sort((a, b) => b.seconds - a.seconds)) {
+    lines.push(`${pad(s.name, 42)} ${padl(s.seconds, 8)}${s.rc ? '  FAILED' : ''}`);
+  }
+}
 
 if (subStages.length > 0) {
   lines.push('');

@@ -126,7 +126,12 @@ networks:
 
 volumes:
   # Explicit name (step 6.3): the NuGet cache is shared by every .NET build
-  # (Makefile `test`/`test-models`) and survives `down -v`, so builds do not
-  # depend on nuget.org being reachable on every run.
+  # (Makefile `test`/`test-models`/`test-auth`) and must survive `down -v`, so
+  # builds do not depend on nuget.org being reachable on every run.
+  # EXTERNAL since the verify-speed work: a plain declared volume with an
+  # explicit name is still deleted by `down --volumes` at the end of every run,
+  # which silently threw the cache away (TD-51 did not hold in practice).
+  # Entry points (`make test`, `make test-auth`, `make warm-nuget`) create it.
   models-test-nuget:
+    external: true
     name: models-test-nuget-cache
