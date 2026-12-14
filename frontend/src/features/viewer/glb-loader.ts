@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { readGlbJson } from './glb-json';
 import { GlbLoadError, type GlbErrorKind } from './glb-errors';
 import { isDecoderAssetUrl } from './decoder-assets';
 import {
@@ -7,7 +8,6 @@ import {
   hasDecoderRequirements,
   unsupportedRequiredExtension,
 } from './decoder-requirements';
-import { readGlbJson } from './glb-json';
 import { DECODE_TIMEOUT_MS } from './viewer-config';
 
 export { GlbLoadError, type GlbErrorKind } from './glb-errors';
@@ -48,6 +48,18 @@ export interface GlbProgress {
  */
 export interface ParsedGlb {
   scene: THREE.Group;
+  /**
+   * The loader's association map: `Map<THREE.Object3D | THREE.Material |
+   * THREE.Texture, {materials?: number, meshes?: number, primitives?: number}>`
+   * (three r187 `GLTFLoader.parser.associations`, cloned into duplicates).
+   * Step 6.5c-3: this is the ONLY reliable way to learn the glTF
+   * `materials[i]` index of a `THREE.Material`, which is what the paint save
+   * and the rebuild must name. Typed loosely on purpose — it is three's
+   * internal bookkeeping, not a public API.
+   */
+  associations?: Map<object, { materials?: number; meshes?: number; primitives?: number }>;
+  /** The glTF JSON chunk (materials/texCoord/extensions), when it parsed. */
+  json?: Record<string, unknown>;
 }
 
 export function createTrustedLoadingManager(): THREE.LoadingManager {
@@ -131,12 +143,16 @@ export async function loadGlb(url: string, options: LoadGlbOptions): Promise<Par
   }
 
   try {
-    return await parseWithGuards(
+    const parsed = await parseWithGuards(
       loader,
       buffer,
       options.signal,
       options.decodeTimeoutMs ?? DECODE_TIMEOUT_MS,
     );
+    // The paint session needs the glTF JSON (texCoord/KHR_texture_transform of
+    // each material) next to the scene; it was already read for the decoder
+    // check, so it costs nothing here.
+    return { ...parsed, json: gltfJson };
   } finally {
     // Success, error, timeout or abort: the decoder workers are done.
     // (Meshopt's pool cannot be terminated in three r187 — TD-29.)
@@ -216,7 +232,15 @@ function parseWithGuards(
       loader.parse(
         buffer,
         '',
-        (gltf) => settle(() => resolve(gltf as ParsedGlb)),
+        (gltf) =>
+          settle(() =>
+            resolve({
+              scene: gltf.scene,
+              associations: (gltf as { parser?: { associations?: ParsedGlb['associations'] } })
+                .parser?.associations,
+              json: readGlbJson(buffer),
+            }),
+          ),
         (error) => settle(() => reject(toGlbError(error, 'parse'))),
       );
     } catch (error) {

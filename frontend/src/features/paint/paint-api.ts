@@ -133,49 +133,63 @@ export class TextureApiError extends Error {
  * Returns the version that became current; the caller then reloads the model
  * once Processing reports Ready (the viewer already polls that).
  */
-export async function saveTexture({
+export interface SaveTextureItem {
+  materialIndex: number;
+  width: number;
+  height: number;
+  blob: Blob;
+}
+
+/**
+ * The whole save flow in one call (ADR 0010 §10, multi-material since 6.5c-3):
+ * ONE version with one target per changed material -> PUT every PNG -> complete
+ * the version once (the server applies all targets atomically).
+ */
+export async function saveTextures({
   modelId,
-  blob,
-  width,
-  height,
-  materialIndex = 0,
+  items,
   baseVersion = 0,
   timings,
 }: {
   modelId: string;
-  blob: Blob;
-  width: number;
-  height: number;
-  /**
-   * Which GLB material this PNG paints (step 6.5c-3). The slice-1 call site
-   * still paints a single material; the multi-material session passes one save
-   * per changed material until the whole flow moves into one version (NEXT of
-   * step 6.5c-3 — the server already accepts a list of targets).
-   */
-  materialIndex?: number;
+  items: SaveTextureItem[];
   /** Version the session started from; the server refuses a stale one (409). */
   baseVersion?: number;
   /** TD-54 diagnostic hook (see ./timing): stage name -> elapsed ms. */
   timings?: PaintTimingSink;
 }): Promise<number> {
   const tick = timings ?? (() => undefined);
+  if (items.length === 0) {
+    throw new TextureApiError({ status: 400, failureCode: 'texture_invalid' });
+  }
 
-  // Each stage is measured separately: a 7 s "Сохранить" is useless until it
-  // is known whether it was the server, the presigned PUT or the encoding.
   let started = mark();
   const created = await createTextureVersion(modelId, {
     baseVersion,
-    targets: [{ materialIndex, width, height }],
+    targets: items.map((item) => ({
+      materialIndex: item.materialIndex,
+      width: item.width,
+      height: item.height,
+    })),
   });
-  tick('create', mark() - started, { version: created.version });
-  const upload = created.uploads?.[0];
-  if (!upload?.uploadUrl || created.version === undefined) {
+  tick('create', mark() - started, { version: created.version, materials: items.length });
+  if (!created.uploads || created.uploads.length !== items.length || created.version === undefined) {
     throw new TextureApiError({ status: 502, failureCode: 'internal' });
   }
 
+  // The server answers one upload per target, in the order it stored the
+  // targets; match by materialIndex (never by array position).
   started = mark();
-  await uploadTexturePng(upload.uploadUrl, blob, upload.headers as Record<string, string> | null);
-  tick('upload', mark() - started, { bytes: blob.size });
+  for (const item of items) {
+    const upload = created.uploads.find((candidate) => candidate.materialIndex === item.materialIndex);
+    if (!upload?.uploadUrl) {
+      throw new TextureApiError({ status: 502, failureCode: 'internal' });
+    }
+    await uploadTexturePng(upload.uploadUrl, item.blob, upload.headers as Record<string, string> | null);
+  }
+  tick('upload', mark() - started, {
+    bytes: items.reduce((sum, item) => sum + item.blob.size, 0),
+  });
 
   started = mark();
   const completed = await completeTextureVersion(modelId, created.version);

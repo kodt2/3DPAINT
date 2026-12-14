@@ -6,18 +6,18 @@
  * re-created it and the previous `dispose()` cleared the shared canvas, so the
  * export could hand a blank image to the API. These tests drive the hook the
  * way the viewer does — start, draw, flip `canPaint`, swap the GLB — and assert
- * that the bytes handed to `saveTexture` still contain the stroke.
+ * that the bytes handed to `saveTextures` still contain the stroke.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import * as THREE from 'three';
 import sharp from 'sharp';
 
-const saveTexture = vi.fn(async (..._args: unknown[]) => 1);
+const saveTextures = vi.fn(async (..._args: unknown[]) => 1);
 const listTextureVersions = vi.fn(async (..._args: unknown[]) => [] as { version: number }[]);
 
 vi.mock('./paint-api', () => ({
-  saveTexture: (...args: unknown[]) => saveTexture(...args),
+  saveTextures: (...args: unknown[]) => saveTextures(...args),
   listTextureVersions: (...args: unknown[]) => listTextureVersions(...args),
   TextureApiError: class TextureApiError extends Error {
     failureCode?: string;
@@ -54,8 +54,8 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  saveTexture.mockClear();
-  saveTexture.mockResolvedValue(1);
+  saveTextures.mockClear();
+  saveTextures.mockResolvedValue(1);
   listTextureVersions.mockClear();
   listTextureVersions.mockResolvedValue([]);
 });
@@ -75,12 +75,12 @@ describe('paint session export (TD-53)', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const surface = result.current.surface.current;
+    const surface = result.current.surfaces.current?.byIndex.get(0);
     expect(surface).not.toBeNull();
 
     act(() => result.current.setBrush({ ...RED }));
     act(() => {
-      result.current.beginStroke();
+      result.current.beginStroke(0);
       result.current.strokeTo({ x: 150, y: 300 }, { x: 800, y: 300 });
       result.current.endStroke();
     });
@@ -89,17 +89,20 @@ describe('paint session export (TD-53)', () => {
     // recomputes canPaint several times. None of that may touch the surface.
     rerender({ ...props, canPaint: false });
     rerender({ ...props, canPaint: true });
-    expect(result.current.surface.current).toBe(surface);
+    expect(result.current.surfaces.current?.byIndex.get(0)).toBe(surface);
 
     await act(async () => {
       await result.current.save();
     });
 
-    expect(saveTexture).toHaveBeenCalledTimes(1);
-    const [request] = saveTexture.mock.calls[0] as [{ blob: Blob; width: number; height: number }];
-    expect(request.width).toBe(1024);
-    expect(request.height).toBe(1024);
-    expect(await redPixels(request.blob)).toBeGreaterThan(1000);
+    expect(saveTextures).toHaveBeenCalledTimes(1);
+    const [request] = saveTextures.mock.calls[0] as [
+      { items: { blob: Blob; width: number; height: number; materialIndex: number }[] },
+    ];
+    expect(request.items[0].materialIndex).toBe(0);
+    expect(request.items[0].width).toBe(1024);
+    expect(request.items[0].height).toBe(1024);
+    expect(await redPixels(request.items[0].blob)).toBeGreaterThan(1000);
     expect(onSaved).toHaveBeenCalledWith(1);
     expect(result.current.dirty).toBe(false);
   });
@@ -122,7 +125,7 @@ describe('paint session export (TD-53)', () => {
     });
     act(() => result.current.setBrush({ ...RED }));
     act(() => {
-      result.current.beginStroke();
+      result.current.beginStroke(0);
       result.current.strokeTo({ x: 100, y: 100 }, { x: 400, y: 100 });
       result.current.endStroke();
     });
@@ -130,12 +133,12 @@ describe('paint session export (TD-53)', () => {
     // A reload after a save replaces the scene graph: the session continues on
     // the new object with a fresh (clean) base version.
     rerender({ ...props, object: paintableMesh() });
-    const moved = result.current.surface.current;
+    const moved = result.current.surfaces.current?.byIndex.get(0);
     expect(moved).not.toBeNull();
     expect(result.current.dirty).toBe(false);
 
     act(() => {
-      result.current.beginStroke();
+      result.current.beginStroke(0);
       result.current.strokeTo({ x: 200, y: 600 }, { x: 900, y: 600 });
       result.current.endStroke();
     });
@@ -144,8 +147,8 @@ describe('paint session export (TD-53)', () => {
       await result.current.save();
     });
 
-    const [request] = saveTexture.mock.calls[0] as [{ blob: Blob }];
-    expect(await redPixels(request.blob)).toBeGreaterThan(1000);
+    const [request] = saveTextures.mock.calls[0] as [{ items: { blob: Blob }[] }];
+    expect(await redPixels(request.items[0].blob)).toBeGreaterThan(1000);
   });
 
   it('chains the baseVersion so a session can save repeatedly', async () => {
@@ -169,9 +172,9 @@ describe('paint session export (TD-53)', () => {
       await Promise.resolve();
     });
 
-    saveTexture.mockResolvedValueOnce(4);
+    saveTextures.mockResolvedValueOnce(4);
     act(() => {
-      result.current.beginStroke();
+      result.current.beginStroke(0);
       result.current.strokeTo({ x: 100, y: 100 }, { x: 200, y: 100 });
       result.current.endStroke();
     });
@@ -179,9 +182,9 @@ describe('paint session export (TD-53)', () => {
       await result.current.save();
     });
 
-    saveTexture.mockResolvedValueOnce(5);
+    saveTextures.mockResolvedValueOnce(5);
     act(() => {
-      result.current.beginStroke();
+      result.current.beginStroke(0);
       result.current.strokeTo({ x: 300, y: 300 }, { x: 400, y: 300 });
       result.current.endStroke();
     });
@@ -189,7 +192,7 @@ describe('paint session export (TD-53)', () => {
       await result.current.save();
     });
 
-    expect(saveTexture.mock.calls.map((call) => (call[0] as { baseVersion?: number }).baseVersion)).toEqual([3, 4]);
+    expect(saveTextures.mock.calls.map((call) => (call[0] as { baseVersion?: number }).baseVersion)).toEqual([3, 4]);
   });
 
   it('blocks saving until the current version is known (no 409 race)', async () => {
@@ -218,14 +221,14 @@ describe('paint session export (TD-53)', () => {
     expect(result.current.saveButtonState).toBe('version-pending');
 
     act(() => {
-      result.current.beginStroke();
+      result.current.beginStroke(0);
       result.current.strokeTo({ x: 100, y: 100 }, { x: 300, y: 100 });
       result.current.endStroke();
     });
     await act(async () => {
       await result.current.save();
     });
-    expect(saveTexture).not.toHaveBeenCalled();
+    expect(saveTextures).not.toHaveBeenCalled();
 
     // The probe answers: the button is usable and names version 3.
     await act(async () => {
@@ -238,8 +241,8 @@ describe('paint session export (TD-53)', () => {
     await act(async () => {
       await result.current.save();
     });
-    expect(saveTexture).toHaveBeenCalledTimes(1);
-    expect((saveTexture.mock.calls[0][0] as { baseVersion?: number }).baseVersion).toBe(3);
+    expect(saveTextures).toHaveBeenCalledTimes(1);
+    expect((saveTextures.mock.calls[0][0] as { baseVersion?: number }).baseVersion).toBe(3);
   });
 
   it('does not upload anything after the mode was closed', async () => {
@@ -255,17 +258,18 @@ describe('paint session export (TD-53)', () => {
 
     act(() => result.current.start());
     act(() => {
-      result.current.beginStroke();
+      result.current.beginStroke(0);
       result.current.strokeTo({ x: 10, y: 10 }, { x: 100, y: 100 });
       result.current.endStroke();
     });
     act(() => result.current.stop());
 
-    expect(result.current.surface.current).toBeNull();
+    // No session at all (stopped / never started): nothing can be painted.
+    expect(result.current.surfaces.current ?? null).toBeNull();
     await act(async () => {
       await result.current.save();
     });
-    expect(saveTexture).not.toHaveBeenCalled();
+    expect(saveTextures).not.toHaveBeenCalled();
   });
 
   it('refuses to paint when the model cannot be painted', () => {
@@ -281,6 +285,7 @@ describe('paint session export (TD-53)', () => {
 
     act(() => result.current.start());
     expect(result.current.enabled).toBe(false);
-    expect(result.current.surface.current).toBeNull();
+    // No session at all (stopped / never started): nothing can be painted.
+    expect(result.current.surfaces.current ?? null).toBeNull();
   });
 });

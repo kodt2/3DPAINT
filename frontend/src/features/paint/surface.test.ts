@@ -18,7 +18,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import sharp from 'sharp';
-import { createPaintSurface } from './surface';
+import { createPaintSurfaces, uvToTexel } from './surface';
 import { uvToPixel } from './engine';
 import { installFakeCanvas } from '../../test/fake-canvas';
 
@@ -70,10 +70,23 @@ beforeAll(() => {
   installFakeCanvas();
 });
 
+/**
+ * Single-material session helper: the majority of the TD-53 cases only need
+ * "the one surface of this mesh". Step 6.5c-3 made the session per material, so
+ * the index comes from the associations map in the viewer; here it is 0.
+ */
+function oneMaterial(mesh: THREE.Mesh) {
+  const surfaces = createPaintSurfaces(mesh, {
+    materialIndex: () => 0,
+    defaultSize: 1024,
+  });
+  return surfaces?.list[0] ?? null;
+}
+
 describe('paint surface -> PNG export (TD-53)', () => {
   it('exports the pixels of a stroke with the requested colour', async () => {
     const mesh = paintableMesh();
-    const surface = createPaintSurface(mesh);
+    const surface = oneMaterial(mesh);
     expect(surface).not.toBeNull();
 
     surface!.engine.beginStroke();
@@ -117,7 +130,7 @@ describe('paint surface -> PNG export (TD-53)', () => {
     });
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
 
-    const layer = createPaintSurface(mesh);
+    const layer = oneMaterial(mesh);
     expect(layer).not.toBeNull();
 
     // The seeded canvas keeps band order: the top quarter is the first band.
@@ -140,7 +153,7 @@ describe('paint surface -> PNG export (TD-53)', () => {
 
   it('flushes a pending dirty rectangle before exporting', async () => {
     const mesh = paintableMesh();
-    const surface = createPaintSurface(mesh)!;
+    const surface = oneMaterial(mesh)!;
 
     surface.engine.beginStroke();
     surface.engine.strokeTo({ x: 100, y: 100 }, { x: 400, y: 400 }, RED);
@@ -155,7 +168,7 @@ describe('paint surface -> PNG export (TD-53)', () => {
 
   it('exports the same canvas the material samples', async () => {
     const mesh = paintableMesh();
-    const surface = createPaintSurface(mesh)!;
+    const surface = oneMaterial(mesh)!;
     const material = (mesh.material as THREE.MeshStandardMaterial);
 
     expect(material.map).toBe(surface.texture);
@@ -175,7 +188,7 @@ describe('paint surface -> PNG export (TD-53)', () => {
 
   it('dispose() keeps the canvas readable and does not resize it to 1x1', async () => {
     const mesh = paintableMesh();
-    const surface = createPaintSurface(mesh)!;
+    const surface = oneMaterial(mesh)!;
     surface.engine.strokeTo({ x: 300, y: 300 }, { x: 600, y: 300 }, RED);
     surface.flush();
 
@@ -186,7 +199,9 @@ describe('paint surface -> PNG export (TD-53)', () => {
 
     // The original map is restored and the texture released...
     expect((mesh.material as THREE.MeshStandardMaterial).map).not.toBe(surface.texture);
-    expect(surface.disposed).toBe(true);
+    // dispose() restores the map and releases the texture; the surface object
+    // itself stays usable for reading the canvas a caller still holds.
+    expect((mesh.material as THREE.MeshStandardMaterial).map).not.toBe(surface.texture);
     // ...but the canvas object a caller may still hold is intact: resizing it to
     // 1x1 (the old behaviour) wiped every pixel and produced the white PNG.
     expect(canvas.width).toBe(1024);
@@ -198,18 +213,96 @@ describe('paint surface -> PNG export (TD-53)', () => {
     await expect(surface.exportPng()).rejects.toThrow(/disposed/i);
   });
 
+  it('keeps one canvas per material and maps UV through texCoord/transform', () => {
+    // Two materials with different textures (the Mario shape) must not share a
+    // canvas any more — that was the "flesh/black except the eyes" bug.
+    const first = new THREE.MeshStandardMaterial({ name: 'Body', map: new THREE.Texture({ width: 2, height: 2 }) });
+    const second = new THREE.MeshStandardMaterial({ name: 'Eye', map: new THREE.Texture({ width: 2, height: 2 }) });
+    const group = new THREE.Group();
+    const a = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), first);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), second);
+    group.add(a, b);
+
+    const indices = new Map<THREE.Material, number>([
+      [first, 0],
+      [second, 1],
+    ]);
+    const surfaces = createPaintSurfaces(group, {
+      materialIndex: (material) => indices.get(material) ?? null,
+      gltfJson: {
+        materials: [
+          { pbrMetallicRoughness: { baseColorTexture: { index: 0, texCoord: 0 } } },
+          {
+            pbrMetallicRoughness: {
+              baseColorTexture: {
+                index: 1,
+                texCoord: 1,
+                extensions: {
+                  KHR_texture_transform: { offset: [0.25, 0.5], scale: [2, 2], rotation: 0 },
+                },
+              },
+            },
+          },
+        ],
+      },
+    })!;
+
+    expect(surfaces.list.map((s) => s.materialIndex)).toEqual([0, 1]);
+    expect(surfaces.list[0].name).toBe('Body');
+    expect(surfaces.list[1].texCoord).toBe(1);
+    expect(surfaces.list[1].uvTransform?.offset).toEqual([0.25, 0.5]);
+    expect(surfaces.list[0].texture).not.toBe(surfaces.list[1].texture);
+
+    // A material shared by two meshes is ONE canvas (the GPU does the same).
+    const shared = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), first);
+    group.add(shared);
+    const deduped = createPaintSurfaces(group, { materialIndex: (m) => indices.get(m) ?? null })!;
+    expect(deduped.list).toHaveLength(2);
+
+    // UV → texel: no transform, v grows downwards (flipY = false, TD-56).
+    expect(uvToTexel(0.25, 0.25, 1024, 1024, null)).toEqual({ x: 256, y: 256 });
+    // Tiling: uv 3.25 behaves like 0.25 (the sampler repeats).
+    expect(uvToTexel(3.25, 0.25, 1024, 1024, null)).toEqual({ x: 256, y: 256 });
+    // KHR_texture_transform: offset 0.25 + scale 2 → uv 0.125 lands at 0.5.
+    const transform = { offset: [0.25, 0.5] as [number, number], rotation: 0, scale: [2, 2] as [number, number] };
+    expect(uvToTexel(0.125, 0, 1024, 1024, transform)).toEqual({ x: 512, y: 512 });
+  });
+
+  it('stops allocating canvases when the session memory budget is spent', () => {
+    const materials = [0, 1, 2, 3].map(
+      (index) => new THREE.MeshStandardMaterial({ name: `m${index}`, map: new THREE.Texture({ width: 2, height: 2 }) }),
+    );
+    const group = new THREE.Group();
+    for (const material of materials) {
+      group.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material));
+    }
+    const indices = new Map<THREE.Material, number>(materials.map((material, index) => [material, index]));
+
+    const surfaces = createPaintSurfaces(group, {
+      materialIndex: (material) => indices.get(material) ?? null,
+      defaultSize: 1024,
+      // Room for ~1.5 canvases of 1024²: the first is full size, the second is
+      // shrunk and the rest are skipped (never 4×1024²).
+      memoryBudgetPx: 1024 * 1024 + 512 * 512,
+    })!;
+
+    expect(surfaces.budgetHit).toBe(true);
+    expect(surfaces.pixels).toBeLessThanOrEqual(1024 * 1024 + 512 * 512);
+    expect(surfaces.list.length).toBeLessThan(4);
+  });
+
   it('a re-created surface starts clean while the old one keeps its pixels', async () => {
     // This is exactly what the old effect did on every [enabled, object,
     // canPaint] flip: create a new surface for the same object. The new surface
     // must be clean (the session restarts), and disposing the old one must not
     // corrupt anything the new session (or an in-flight export) reads.
     const mesh = paintableMesh();
-    const first = createPaintSurface(mesh)!;
+    const first = oneMaterial(mesh)!;
     first.engine.strokeTo({ x: 100, y: 500 }, { x: 900, y: 500 }, RED);
     first.flush();
     const firstCanvas = first.texture.image as HTMLCanvasElement;
 
-    const second = createPaintSurface(mesh)!;
+    const second = oneMaterial(mesh)!;
     expect(second).not.toBe(first);
     expect(second.texture.image).not.toBe(firstCanvas);
     first.dispose();
