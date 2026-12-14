@@ -315,7 +315,7 @@ job_e2e_smoke() {
 need_frontend=1
 need_processing=1
 need_dotnet=1
-need_e2e_full=1
+need_e2e=1
 changed_note=""
 
 if [ "$mode" = "changed" ]; then
@@ -332,7 +332,7 @@ if [ "$mode" = "changed" ]; then
   need_frontend=0
   need_processing=0
   need_dotnet=0
-  need_e2e_full=0
+  need_e2e=0
   docs_only=1
   while IFS= read -r p; do
     [ -n "$p" ] || continue
@@ -351,6 +351,10 @@ if [ "$mode" = "changed" ]; then
     need_frontend=0
     need_processing=0
     need_dotnet=0
+  fi
+  # Any code change gets the e2e smoke; a docs-only diff does not need a stand.
+  if [ "$need_frontend$need_processing$need_dotnet" != "000" ]; then
+    need_e2e=1
   fi
   changed_paths_count="$(printf '%s\n' "$changed_paths" | grep -c . || true)"
   changed_note="changed vs $base: ${changed_paths_count} path(s)"
@@ -382,14 +386,14 @@ if [ "${#job_names[@]}" -gt 0 ]; then
 fi
 
 # ---- phase 2: the e2e stands (exclusive: TD-52) ----------------------------
-if [ "$mode" != "fast" ] && [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ]; then
+if [ "$mode" != "fast" ] && [ "${VERIFY_SKIP_DOTNET:-0}" != "1" ] && [ "$need_e2e" = 1 ]; then
   phase_started=$SECONDS
   dev_stack_was_up=0
   if dev_stack_running; then
     dev_stack_was_up=1
     run "e2e:stop-dev-stack" make down
   fi
-  if [ "$mode" = "full" ] && [ "$need_e2e_full" = 1 ]; then
+  if [ "$mode" = "full" ]; then
     # SEQUENTIAL on purpose: the two stands were measured to run for ~2x the
     # time (and to flake) when their Playwright suites overlap — the stands share
     # the host with the SwiftShader renderer, and the load average triples. The
