@@ -367,7 +367,12 @@ namespace ThreePaint.Models.Controllers
                 ready ? await PresignAsync(model.preview_object_key, cancellationToken) : null,
                 ready ? await _fileStorage.GetFileUrlAsync(model.original_object_key, cancellationToken) : null,
                 await _context.ModelTextures.CountAsync(t => t.model_id == model.id, cancellationToken),
-                ready ? await PresignAsync(model.glb_object_key ?? model.original_object_key, cancellationToken) : null));
+                ready ? await PresignAsync(model.glb_object_key ?? model.original_object_key, cancellationToken) : null,
+                model.uv_out_of_range,
+                model.uv_overlap_ratio,
+                model.uv_tiled,
+                model.uv_overlap,
+                model.uv_overlap_level));
         }
 
         /// <summary>
@@ -421,6 +426,19 @@ namespace ThreePaint.Models.Controllers
                     detail: "Не удалось удалить файлы в хранилище, попробуйте ещё раз.");
             }
 
+            // Texture versions have no FK relationship configured (the entity
+            // carries only model_id), so a cascade cannot be relied on: without
+            // this the rows stayed behind after their objects were deleted and
+            // `make audit-storage` reported them as "missing in S3" (found by
+            // the 6.5c-3 acceptance run).
+            var textures = await _context.ModelTextures
+                .Where(t => t.model_id == model.id)
+                .ToListAsync(cancellationToken);
+            if (textures.Count > 0)
+            {
+                _context.ModelTextures.RemoveRange(textures);
+            }
+
             _context.Models.Remove(model);
             await _context.SaveChangesAsync(cancellationToken);
             return NoContent();
@@ -454,7 +472,12 @@ namespace ThreePaint.Models.Controllers
                     model.status == ModelStatus.Ready
                         ? await PresignAsync(model.preview_object_key, cancellationToken)
                         : null,
-                    versionCounts.GetValueOrDefault(model.id)));
+                    versionCounts.GetValueOrDefault(model.id),
+                    model.uv_out_of_range,
+                    model.uv_overlap_ratio,
+                    model.uv_tiled,
+                    model.uv_overlap,
+                    model.uv_overlap_level));
             }
 
             return result;

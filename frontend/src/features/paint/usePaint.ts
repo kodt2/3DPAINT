@@ -7,11 +7,12 @@
  */
 /* eslint-disable react-hooks/refs */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type * as THREE from 'three';
 import type { Mesh, Object3D } from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import { DEFAULT_BRUSH, type BrushSettings } from './engine';
-import { TextureApiError, listTextureVersions, saveTexture } from './paint-api';
-import { createPaintSurface, type PaintSurface } from './surface';
+import { TextureApiError, listTextureVersions, saveTextures } from './paint-api';
+import { createPaintSurfaces, uvToTexel, type MaterialSurface, type PaintSurfaces } from './surface';
 import { mark, paintTimingSink } from './timing';
 
 /**
@@ -35,13 +36,28 @@ export interface PaintSessionOptions {
   modelId: string;
   object: Object3D | null;
   canPaint: boolean;
+  /**
+   * THREE.Material → glTF `materials[i]` index (step 6.5c-3). Comes from the
+   * loader associations (`parser.associations`, see glb-loader.ts); null when
+   * the association is missing, in which case the material is not paintable.
+   */
+  materialIndex?: (material: THREE.Material) => number | null;
+  /** The glTF JSON of the loaded file (texCoord / KHR_texture_transform). */
+  gltfJson?: Record<string, unknown>;
   /** Called after a save is confirmed (the viewer reloads the GLB/status). */
   onSaved: (version: number) => void;
 }
 
 export type PaintStatus = 'idle' | 'saving' | 'saved' | 'error';
 
-export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSessionOptions) {
+export function usePaintSession({
+  modelId,
+  object,
+  canPaint,
+  materialIndex,
+  gltfJson,
+  onSaved,
+}: PaintSessionOptions) {
   const [enabled, setEnabled] = useState(false);
   // 6.5c-2 (TD-60): one finger / one left button cannot both draw and rotate.
   // «Кисть» paints, «Камера» gives the pointer back to OrbitControls — the
@@ -59,7 +75,16 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
   // stale `baseVersion` (409), so «Сохранить» waits for the probe instead of
   // racing it (a session started a moment ago can still be mid-probe).
   const [versionPending, setVersionPending] = useState(false);
-  const surfaceRef = useRef<PaintSurface | null>(null);
+  const surfacesRef = useRef<PaintSurfaces | null>(null);
+  /** Material currently under the pointer (the push of the undo stack). */
+  const activeRef = useRef<MaterialSurface | null>(null);
+  /** Session-wide history: material indices in stroke order (step 6.5c-3). */
+  const undoOrder = useRef<MaterialSurface[]>([]);
+  const redoOrder = useRef<MaterialSurface[]>([]);
+  // Per-material "changed" counter, so the panel and the Save button follow a
+  // multi-material session without re-reading every canvas.
+  const [changedCount, setChangedCount] = useState(0);
+  const [budgetHit, setBudgetHit] = useState(false);
   // Version the session started from (ADR 0010 §10): the server refuses a
   // stale baseVersion, so saving twice from one session needs the version the
   // previous save produced. 0 means "the model had no paint yet".
@@ -96,20 +121,34 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
    * re-created the surface on every dependency flip and the previous
    * `dispose()` cleared the shared canvas.
    */
-  const attachSurface = useCallback((target: Object3D) => {
-    surfaceRef.current?.dispose();
-    const surface = createPaintSurface(target);
-    surfaceRef.current = surface;
-    surfaceObjectRef.current = target;
-    setRevision((value) => value + 1);
-    setCanUndo(false);
-    setCanRedo(false);
-    setDirty(false);
-    setError(
-      surface ? null : 'У модели нет текстуры baseColor — рисовать некуда.',
-    );
-    return surface;
-  }, []);
+  const attachSurface = useCallback(
+    (target: Object3D) => {
+      surfacesRef.current?.dispose();
+      // Without a resolver (unit tests, or a caller that has no associations)
+      // materials are numbered in traversal order — the order the loader
+      // creates them in, which matches the glTF array for a freshly parsed
+      // file. The viewer always passes the association lookup.
+      let nextIndex = 0;
+      const surfaces = createPaintSurfaces(target, {
+        materialIndex: materialIndex ?? (() => nextIndex++),
+        gltfJson,
+      });
+      surfacesRef.current = surfaces;
+      surfaceObjectRef.current = target;
+      activeRef.current = null;
+      undoOrder.current = [];
+      redoOrder.current = [];
+      setChangedCount(0);
+      setBudgetHit(surfaces?.budgetHit ?? false);
+      setRevision((value) => value + 1);
+      setCanUndo(false);
+      setCanRedo(false);
+      setDirty(false);
+      setError(surfaces ? null : 'У модели нет материалов с baseColor — рисовать некуда.');
+      return surfaces;
+    },
+    [gltfJson, materialIndex],
+  );
 
   const start = useCallback(() => {
     if (!canPaint || !object) {
@@ -128,9 +167,13 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
   const stop = useCallback(() => {
     // Leaving the mode drops unsaved pixels on purpose (the original map is
     // restored by dispose); the UI asks for confirmation first.
-    surfaceRef.current?.dispose();
-    surfaceRef.current = null;
+    surfacesRef.current?.dispose();
+    surfacesRef.current = null;
     surfaceObjectRef.current = null;
+    activeRef.current = null;
+    undoOrder.current = [];
+    redoOrder.current = [];
+    setChangedCount(0);
     setEnabled(false);
     setMode('draw');
     setErase(false);
@@ -152,42 +195,73 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
 
   useEffect(
     () => () => {
-      surfaceRef.current?.dispose();
-      surfaceRef.current = null;
+      surfacesRef.current?.dispose();
+      surfacesRef.current = null;
       surfaceObjectRef.current = null;
     },
     [],
   );
 
+  /**
+   * The session is a stack of per-material engines (step 6.5c-3): the panel and
+   * the Save button follow "how many materials changed", and undo/redo walk ONE
+   * session-wide order instead of a per-canvas history — a user expects Ctrl+Z
+   * to undo their last stroke, whichever material it hit.
+   */
   const syncHistory = useCallback(() => {
-    const engine = surfaceRef.current?.engine;
-    if (!engine) return;
-    setCanUndo(engine.canUndo);
-    setCanRedo(engine.canRedo);
-    setDirty(engine.isDirty);
+    const surfaces = surfacesRef.current;
+    if (!surfaces) return;
+    const changed = surfaces.changed().length;
+    setChangedCount(changed);
+    setCanUndo(undoOrder.current.length > 0);
+    setCanRedo(redoOrder.current.length > 0);
+    setDirty(changed > 0);
   }, []);
 
   const undo = useCallback(() => {
-    if (surfaceRef.current?.engine.undo()) {
-      surfaceRef.current.flush();
-      syncHistory();
+    while (undoOrder.current.length > 0) {
+      const surface = undoOrder.current.pop()!;
+      if (surface.engine.undo()) {
+        surface.flush();
+        redoOrder.current.push(surface);
+        syncHistory();
+        return;
+      }
     }
+    syncHistory();
   }, [syncHistory]);
 
   const redo = useCallback(() => {
-    if (surfaceRef.current?.engine.redo()) {
-      surfaceRef.current.flush();
-      syncHistory();
+    while (redoOrder.current.length > 0) {
+      const surface = redoOrder.current.pop()!;
+      if (surface.engine.redo()) {
+        surface.flush();
+        undoOrder.current.push(surface);
+        syncHistory();
+        return;
+      }
     }
+    syncHistory();
   }, [syncHistory]);
 
-  const beginStroke = useCallback(() => {
-    surfaceRef.current?.engine.beginStroke();
-  }, []);
+  /** Starts a stroke on the material the pointer hit. */
+  const beginStroke = useCallback(
+    (index: number) => {
+      const surface = surfacesRef.current?.byIndex.get(index) ?? null;
+      activeRef.current = surface;
+      if (!surface) return;
+      undoOrder.current.push(surface);
+      redoOrder.current = [];
+      surface.engine.beginStroke();
+      surface.markChanged();
+      syncHistory();
+    },
+    [syncHistory],
+  );
 
   const strokeTo = useCallback(
     (from: { x: number; y: number }, to: { x: number; y: number }) => {
-      const surface = surfaceRef.current;
+      const surface = activeRef.current;
       if (!surface) return;
       surface.engine.strokeTo(from, to, { ...brush, radius: brush.radius }, erase);
       surface.flush();
@@ -197,7 +271,7 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
   );
 
   const endStroke = useCallback(() => {
-    surfaceRef.current?.engine.endStroke();
+    activeRef.current?.engine.endStroke();
     syncHistory();
   }, [syncHistory]);
 
@@ -221,11 +295,18 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
   }, [enabled, dirty]);
 
   const save = useCallback(async () => {
-    const surface = surfaceRef.current;
+    const surfaces = surfacesRef.current;
     // `versionPending`: the probe has not answered yet, so a save now could
     // name a stale baseVersion and lose the race against another tab. The
     // button is disabled in the UI; this guard covers programmatic callers.
-    if (!surface || status === 'saving' || versionPending) {
+    if (!surfaces || status === 'saving' || versionPending) {
+      return;
+    }
+
+    const changed = surfaces.changed();
+    if (changed.length === 0) {
+      // Nothing to save: the button is disabled in this state, this covers
+      // programmatic callers.
       return;
     }
 
@@ -234,15 +315,26 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
     const tick = paintTimingSink();
     try {
       // exportPng() flushes the engine's pending dirty rectangle first, so the
-      // blob always reflects the last stroke (TD-53).
+      // blob always reflects the last stroke (TD-53). One PNG per changed
+      // material; untouched materials are not part of the version at all
+      // (step 6.5c-3: a version paints exactly its targets).
       const started = mark();
-      const blob = await surface.exportPng();
-      tick('png-encode', mark() - started, { bytes: blob.size });
-      const version = await saveTexture({
+      const items = [];
+      for (const surface of changed) {
+        items.push({
+          materialIndex: surface.materialIndex,
+          width: surface.width,
+          height: surface.height,
+          blob: await surface.exportPng(),
+        });
+      }
+      tick('png-encode', mark() - started, {
+        bytes: items.reduce((sum, item) => sum + item.blob.size, 0),
+        materials: items.length,
+      });
+      const version = await saveTextures({
         modelId,
-        blob,
-        width: surface.width,
-        height: surface.height,
+        items,
         baseVersion: baseVersionRef.current,
         timings: tick,
       });
@@ -307,7 +399,12 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
       beginStroke,
       strokeTo,
       endStroke,
-      surface: surfaceRef,
+      /** All per-material canvases of the session (null before `start()`). */
+      surfaces: surfacesRef,
+      /** How many materials the current version would paint. */
+      changedCount,
+      /** True when the session hit the canvas memory budget. */
+      budgetHit,
       revision,
     }),
     [
@@ -331,6 +428,8 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
       beginStroke,
       strokeTo,
       endStroke,
+      changedCount,
+      budgetHit,
       revision,
     ],
   );
@@ -346,28 +445,55 @@ export function usePaintSession({ modelId, object, canPaint, onSaved }: PaintSes
  */
 export function usePaintPointer({
   active,
-  surface,
+  surfaces,
   onBegin,
   onStroke,
   onEnd,
 }: {
   active: boolean;
-  surface: { current: PaintSurface | null };
-  onBegin: () => void;
+  surfaces: { current: PaintSurfaces | null };
+  /** Starts a stroke on the glTF material index the pointer hit. */
+  onBegin: (materialIndex: number) => void;
   onStroke: (from: { x: number; y: number }, to: { x: number; y: number }) => void;
   onEnd: () => void;
 }) {
   const last = useRef<{ x: number; y: number } | null>(null);
   const painting = useRef(false);
+  const activeIndex = useRef<number | null>(null);
 
+  /**
+   * Which material did the ray hit, and where in ITS canvas?
+   *
+   * The material comes from the mesh + `face.materialIndex` (a mesh with several
+   * material groups paints the group it hit), mapped to the glTF index through
+   * the loader associations — the same index the save and the rebuild use
+   * (step 6.5c-3). The texel goes through the material's `texCoord` and
+   * `KHR_texture_transform`, so a transformed UV paints where the GPU samples.
+   */
   const toTexel = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
-      const paintSurface = surface.current;
-      if (!paintSurface || !event.uv) {
+      const session = surfaces.current;
+      if (!session || !event.uv) {
         return null;
       }
 
-      const { width, height } = paintSurface;
+      const mesh = event.object as Mesh | undefined;
+      const materials = mesh?.material
+        ? Array.isArray(mesh.material)
+          ? mesh.material
+          : [mesh.material]
+        : [];
+      const hitMaterial =
+        materials[(event.face?.materialIndex ?? 0) as number] ?? materials[0] ?? null;
+      const materialIndex = session.indexOf(hitMaterial);
+      if (materialIndex === null) {
+        return null;
+      }
+      const surface = session.byIndex.get(materialIndex);
+      if (!surface) {
+        return null;
+      }
+
       // r3f types `uv` as a Vector2, but a raw array shows up in practice
       // (three's Intersection can carry [u, v]); accept both and reject NaN.
       const raw = event.uv as unknown as { x?: number; y?: number } | [number, number];
@@ -377,14 +503,10 @@ export function usePaintPointer({
         return null;
       }
 
-      const uu = (u as number) - Math.floor(u as number);
-      const vv = (v as number) - Math.floor(v as number);
-      return {
-        x: Math.min(width - 1, Math.max(0, Math.floor(uu * width))),
-        y: Math.min(height - 1, Math.max(0, Math.floor((1 - vv) * height))),
-      };
+      const point = uvToTexel(u as number, v as number, surface.width, surface.height, surface.uvTransform);
+      return point ? { materialIndex, point } : null;
     },
-    [surface],
+    [surfaces],
   );
 
   const onPointerDown = useCallback(
@@ -393,13 +515,14 @@ export function usePaintPointer({
       // Camera gestures: Alt+left, right or middle button.
       if (event.altKey || event.button === 1 || event.button === 2) return;
       event.stopPropagation();
-      const point = toTexel(event);
-      if (!point) return;
+      const hit = toTexel(event);
+      if (!hit) return;
 
       painting.current = true;
-      last.current = point;
-      onBegin();
-      onStroke(point, point);
+      activeIndex.current = hit.materialIndex;
+      last.current = hit.point;
+      onBegin(hit.materialIndex);
+      onStroke(hit.point, hit.point);
       document.body.classList.add('paint-cursor');
     },
     [active, onBegin, onStroke, toTexel],
@@ -408,7 +531,16 @@ export function usePaintPointer({
   const onPointerMove = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
       if (!active || !painting.current) return;
-      const point = toTexel(event);
+      // A stroke stays on the material it started on: dragging across a seam
+      // must not silently paint a neighbour from one canvas.
+      const session = surfaces.current;
+      const surface = activeIndex.current === null ? null : session?.byIndex.get(activeIndex.current);
+      if (!surface) return;
+      const raw = event.uv as unknown as { x?: number; y?: number } | [number, number] | undefined;
+      const u = Array.isArray(raw) ? raw?.[0] : raw?.x;
+      const v = Array.isArray(raw) ? raw?.[1] : raw?.y;
+      if (!Number.isFinite(u) || !Number.isFinite(v)) return;
+      const point = uvToTexel(u as number, v as number, surface.width, surface.height, surface.uvTransform);
       if (!point) return;
       const from = last.current ?? point;
       if (from.x === point.x && from.y === point.y) {
@@ -418,7 +550,7 @@ export function usePaintPointer({
       onStroke(from, point);
       last.current = point;
     },
-    [active, onStroke, toTexel],
+    [active, onStroke, surfaces],
   );
 
   const finish = useCallback(() => {

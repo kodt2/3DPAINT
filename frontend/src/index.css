@@ -581,7 +581,7 @@ summary:hover {
 .library-card-painted {
   margin: 0;
   font-size: 0.85rem;
-  color: var(--accent-2, #7cf4ca);
+  color: var(--success);
 }
 
 .library-versions {
@@ -726,4 +726,12 @@ summary:hover {
 .viewer-back:hover {
   background: var(--accent-soft);
   border-color: var(--glass-border-strong);
+}
+
+/* Step 6.5c-3: a model whose UV unwrap tiles/overlaps says so on the card. */
+.library-card-uv {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  color: var(--text-muted);
 }

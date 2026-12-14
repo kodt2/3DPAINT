@@ -2,242 +2,327 @@ import * as THREE from 'three';
 import { PaintEngine, createBuffer, parseColor } from './engine';
 
 /**
- * The bridge between the paint engine and the live three.js material
- * (step 6.5a, ADR 0010 §8/§10).
+ * One paint canvas per MATERIAL (step 6.5c-3, ADR 0010 поправка 6.5c-3).
  *
- * Responsibilities:
- * - find the baseColor texture of the loaded GLB (slice 1 paints ONE texture,
- *   the first material that has one — the same material Processing repaints);
- * - keep a working canvas at the texture's own resolution (1024 by default,
- *   2048 when the original is that big; 4096 is out of slice 1);
- * - put the engine's pixels into that canvas only for the dirty rectangle and
- *   flag the CanvasTexture once per flush (one GPU upload per frame at most);
- * - restore the original maps on dispose, so leaving the paint mode cannot
- *   leave the viewer showing unsaved edits.
+ * Slice 1 kept a single canvas for the whole model and assigned it to every
+ * material — the reason a painted Mario looked "flesh/black except the eyes"
+ * and why Processing could only replace `images[0]`. Now:
  *
- * Lifecycle invariant (TD-53): one surface per paint session, created by the
- * session (`start()`), not by an effect with dependencies. `flush()` and
- * `exportPng()` both act on the canvas this closure owns — the very canvas the
- * CanvasTexture wraps — and `exportPng()` flushes the engine's pending dirty
- * rectangle first. `dispose()` releases the texture but never resizes the
- * canvas (resizing clears every pixel a caller may still be reading).
+ * - every material that can be painted gets its OWN canvas at its own
+ *   texture's resolution (or 1024² when the material has no texture and is
+ *   painted from its `baseColorFactor`);
+ * - the canvas is seeded from that material's own pixels, so erasing returns to
+ *   what the model had, not to a neighbour's texture;
+ * - the glTF material index comes from the loader associations
+ *   (`parser.associations`, see glb-loader.ts) — that is the index the rebuild
+ *   and the save use, and it works for shared materials and for a mesh with
+ *   several material groups;
+ * - `texCoord` and `KHR_texture_transform` of the material's baseColorTexture
+ *   are recorded, so UV→texel maps the same texels the GPU samples.
  *
- * Nothing here runs in unit tests (jsdom has no canvas); the maths lives in
- * engine.ts, which is fully covered there.
+ * Memory is bounded for the WHOLE session: `memoryBudgetPx` caps the sum of
+ * canvas pixels (1280×1280 ≈ 6.5 MB of RGBA). Once the budget is spent, the
+ * remaining materials are created at the default size or skipped, and the panel
+ * says so — a 10-material Spider-Man must not allocate 10×2048² canvases.
  */
 
-export interface PaintSurfaceOptions {
-  /** Hard cap for the working texture (slice 1: 2048, ADR 0010 §7). */
-  maxSize?: number;
-  /** Fallback size when the material has no readable texture. */
-  defaultSize?: number;
+export interface UvTransform {
+  offset: [number, number];
+  rotation: number;
+  scale: [number, number];
 }
 
-export interface PaintSurface {
+export interface MaterialSurface {
+  /** Index in the glTF `materials` array. */
+  readonly materialIndex: number;
+  /** Display name for the panel (glTF name, else «Материал N»). */
+  readonly name: string;
+  readonly material: THREE.MeshStandardMaterial;
   readonly engine: PaintEngine;
   readonly texture: THREE.CanvasTexture;
   readonly width: number;
   readonly height: number;
-  /** Materials the paint is applied to (for logging/status). */
-  readonly materialCount: number;
-  /** Uploads the dirty rectangle into the canvas + flags the texture. */
+  /** texCoord set the material samples (TEXCOORD_0 by default). */
+  readonly texCoord: number;
+  /** KHR_texture_transform of the material, when present. */
+  readonly uvTransform: UvTransform | null;
+  /** True once a stroke touched this canvas (only changed ones are saved). */
+  readonly changed: boolean;
   flush(): void;
-  /**
-   * Flushes whatever is still pending and exports the working canvas as a PNG
-   * (the upload payload). Always reads the SAME canvas the engine flushes into.
-   */
   exportPng(): Promise<Blob>;
-  /** Restores the original maps and releases the canvas texture. */
+  markChanged(): void;
   dispose(): void;
-  /** True after `dispose()`: the surface no longer accepts paint or export. */
-  readonly disposed: boolean;
 }
 
-interface Target {
-  material: THREE.MeshStandardMaterial;
-  originalMap: THREE.Texture | null;
+export interface PaintSurfaces {
+  readonly list: MaterialSurface[];
+  readonly byIndex: Map<number, MaterialSurface>;
+  /** THREE.Material instance → glTF material index (raycast → canvas). */
+  indexOf(material: THREE.Material | THREE.Material[] | null | undefined): number | null;
+  /** Materials a save must upload. */
+  changed(): MaterialSurface[];
+  /** Total canvas pixels allocated by this session. */
+  readonly pixels: number;
+  /** True when the budget forced a smaller canvas (the panel shows a note). */
+  readonly budgetHit: boolean;
+  dispose(): void;
 }
 
-/**
- * Creates the paint surface for a loaded object, or null when the model has no
- * baseColor texture to paint (the caller explains it to the user).
- */
-export function createPaintSurface(
-  object: THREE.Object3D,
-  options: PaintSurfaceOptions = {},
-): PaintSurface | null {
-  const maxSize = options.maxSize ?? 2048;
-  const defaultSize = options.defaultSize ?? 1024;
+export interface PaintSurfacesOptions {
+  /** glTF material index per THREE.Material (from parser.associations). */
+  materialIndex: (material: THREE.Material) => number | null;
+  /** glTF JSON (materials[].pbrMetallicRoughness.baseColorTexture). */
+  gltfJson?: Record<string, unknown>;
+  maxSize?: number;
+  defaultSize?: number;
+  /** Pixels for the whole session (RGBA = 4 bytes/px). */
+  memoryBudgetPx?: number;
+}
 
-  const targets: Target[] = [];
-  let sourceImage: CanvasImageSource | null = null;
-  let sourceWidth = 0;
-  let sourceHeight = 0;
+const DEFAULT_MEMORY_BUDGET_PX = 16 * 1024 * 1024; // 16 M px ≈ 64 MB RGBA
 
-  object.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh) {
-      return;
-    }
+interface MaterialDef {
+  texCoord?: number;
+  extensions?: { KHR_texture_transform?: Partial<UvTransform> };
+}
 
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const material of materials) {
-      const standard = material as THREE.MeshStandardMaterial;
-      if (!standard || !('map' in standard)) {
-        continue;
-      }
-
-      const map = standard.map as THREE.Texture | null;
-      if (!map) {
-        continue;
-      }
-
-      targets.push({ material: standard, originalMap: map });
-      if (!sourceImage) {
-        const image = map.image as { width?: number; height?: number } | undefined;
-        if (image && typeof image.width === 'number' && typeof image.height === 'number' && image.width > 0) {
-          sourceImage = map.image as CanvasImageSource;
-          sourceWidth = image.width;
-          sourceHeight = image.height;
-        }
-      }
-    }
-  });
-
-  if (targets.length === 0) {
-    return null;
-  }
-
-  // The working resolution follows the original when it is a real texture
-  // (>= 512), otherwise the default: upscaling a 2x2 test image to 1024 is far
-  // more useful than painting on two texels (ADR 0010 §7).
-  const useSource = sourceWidth >= 512 && sourceHeight >= 512;
-  const width = useSource ? Math.min(maxSize, sourceWidth) : defaultSize;
-  const height = useSource ? Math.min(maxSize, sourceHeight) : defaultSize;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (!context) {
-    return null;
-  }
-  // Bound once: the closures below must paint into exactly this context.
-  const ctx = context;
-
-  // Seed the working canvas with the model's own texture (the eraser and the
-  // "unsaved changes" comparison both start from these pixels).
-  if (sourceImage) {
-    ctx.drawImage(sourceImage, 0, 0, width, height);
-  } else {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  const imageData = ctx.getImageData(0, 0, width, height);
-  const engine = new PaintEngine(createBuffer(width, height, imageData.data));
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  // glTF textures are sampled with the graphics convention (no flip): the
-  // CanvasTexture must match the image the material expects.
-  texture.flipY = false;
-  texture.needsUpdate = true;
-
-  for (const target of targets) {
-    target.material.map = texture;
-    target.material.needsUpdate = true;
-  }
-
-  let disposed = false;
-
-  function flush(): void {
-    if (disposed) {
-      return;
-    }
-
-    const dirty = engine.dirtyRect;
-    if (!dirty) {
-      return;
-    }
-
-    const w = dirty.x1 - dirty.x0 + 1;
-    const h = dirty.y1 - dirty.y0 + 1;
-    const slice = new Uint8ClampedArray(w * h * 4);
-    for (let row = 0; row < h; row += 1) {
-      const from = ((dirty.y0 + row) * width + dirty.x0) * 4;
-      slice.set(engine.pixels.subarray(from, from + w * 4), row * w * 4);
-    }
-
-    ctx.putImageData(new ImageData(slice, w, h), dirty.x0, dirty.y0);
-    engine.clearDirty();
-    texture.needsUpdate = true;
-  }
-
+/** Reads texCoord + KHR_texture_transform of one glTF material. */
+function readMaterialDef(
+  json: Record<string, unknown> | undefined,
+  index: number,
+): MaterialDef | null {
+  const materials = json?.materials;
+  if (!Array.isArray(materials)) return null;
+  const material = materials[index] as Record<string, unknown> | undefined;
+  const pbr = material?.pbrMetallicRoughness as Record<string, unknown> | undefined;
+  const info = pbr?.baseColorTexture as Record<string, unknown> | undefined;
+  if (!info) return null;
   return {
-    engine,
-    texture,
-    width,
-    height,
-    materialCount: targets.length,
-    get disposed() {
-      return disposed;
-    },
-    flush,
-    async exportPng() {
-      if (disposed) {
-        throw new Error('Paint surface is disposed');
-      }
+    texCoord: typeof info.texCoord === 'number' ? info.texCoord : undefined,
+    extensions: info.extensions as MaterialDef['extensions'],
+  };
+}
 
-      // A pointer stroke is flushed on every move, but the last move (or an
-      // undo/redo right before "Сохранить") may still sit in the engine's
-      // dirty rectangle. Export goes through this method only, so the canvas
-      // can never lag behind the engine buffer (TD-53).
-      flush();
-      return toPng(canvas);
-    },
-    dispose() {
-      if (disposed) {
-        return;
-      }
-
-      disposed = true;
-      for (const target of targets) {
-        target.material.map = target.originalMap;
-        target.material.needsUpdate = true;
-      }
-      texture.dispose();
-      // The canvas is deliberately NOT resized to 1x1 here: a disposed surface
-      // may still be referenced (an in-flight export, a log/inspection or the
-      // undo history of the session), and writing width/height clears every
-      // pixel. Releasing the texture is enough for the GPU/GC.
-    },
+function normaliseTransform(raw: Partial<UvTransform> | undefined): UvTransform | null {
+  if (!raw) return null;
+  const offset = Array.isArray(raw.offset) && raw.offset.length === 2 ? raw.offset : [0, 0];
+  const scale = Array.isArray(raw.scale) && raw.scale.length === 2 ? raw.scale : [1, 1];
+  return {
+    offset: [offset[0], offset[1]],
+    rotation: typeof raw.rotation === 'number' ? raw.rotation : 0,
+    scale: [scale[0], scale[1]],
   };
 }
 
 /**
- * Canvas -> PNG blob.
+ * Creates the per-material paint surfaces of a loaded object.
  *
- * **Synchronous encode on purpose (TD-54).** Measured in the headless e2e
- * stand (SwiftShader, same host as the stands): `canvas.toBlob()` costs a
- * *fixed* ~1 s per call for ANY size (even 16x16) and spikes to ~7 s when the
- * encoder task is delayed — the async blob task, not the encoding, is the
- * bottleneck there. `toDataURL('image/png')` on the same 1024x1024 canvas
- * takes ~9 ms, and a worker-hosted OffscreenCanvas ~29 ms. Encoding
- * synchronously on the click is therefore both the cheapest and the most
- * predictable option: no background task to be starved, no worker to keep
- * alive. Real browsers pay 20-100 ms of main-thread time on an explicit
- * "Сохранить" click for that.
- *
- * The PNG is wrapped into a Blob by hand (base64 -> bytes); a canvas that
- * cannot be exported (`data:,`) throws instead of uploading an empty file.
+ * Returns null when there is nothing to paint (no materials at all). Materials
+ * that share ONE THREE.Material instance (several meshes, same glTF material)
+ * share a single canvas — painting either mesh paints the material, exactly
+ * like the GPU does.
+ */
+export function createPaintSurfaces(
+  object: THREE.Object3D,
+  options: PaintSurfacesOptions,
+): PaintSurfaces | null {
+  const maxSize = options.maxSize ?? 2048;
+  const defaultSize = options.defaultSize ?? 1024;
+  const budget = options.memoryBudgetPx ?? DEFAULT_MEMORY_BUDGET_PX;
+
+  const list: MaterialSurface[] = [];
+  const byIndex = new Map<number, MaterialSurface>();
+  const byMaterial = new Map<THREE.Material, MaterialSurface>();
+  let pixels = 0;
+  let budgetHit = false;
+
+  object.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      const standard = material as THREE.MeshStandardMaterial;
+      if (!standard || !('map' in standard) || byMaterial.has(standard)) {
+        continue;
+      }
+
+      const materialIndex = options.materialIndex(standard);
+      if (materialIndex === null || materialIndex < 0 || byIndex.has(materialIndex)) {
+        continue;
+      }
+
+      const map = (standard.map as THREE.Texture | null) ?? null;
+      const image = map?.image as { width?: number; height?: number } | undefined;
+      const sourceWidth = typeof image?.width === 'number' ? image.width : 0;
+      const sourceHeight = typeof image?.height === 'number' ? image.height : 0;
+      const useSource = sourceWidth >= 512 && sourceHeight >= 512;
+
+      let width = useSource ? Math.min(maxSize, sourceWidth) : defaultSize;
+      let height = useSource ? Math.min(maxSize, sourceHeight) : defaultSize;
+
+      // Whole-session cap: a 10-material model must not exhaust the tab.
+      if (pixels + width * height > budget) {
+        budgetHit = true;
+        const remaining = budget - pixels;
+        if (remaining < 256 * 256) {
+          continue; // too little left to paint on this material at all
+        }
+        const side = Math.floor(Math.sqrt(remaining));
+        width = Math.min(width, side);
+        height = Math.min(height, side);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      if (map && (sourceWidth > 0 || map.image)) {
+        try {
+          ctx.drawImage(map.image as CanvasImageSource, 0, 0, width, height);
+        } catch {
+          // A texture that cannot be read (compressed/GPU-only) starts from
+          // the material's factor colour instead of failing the whole mode.
+          fillFromFactor(ctx, standard, width, height);
+        }
+      } else {
+        // Step 6.5c-3: a material with no baseColorTexture is painted from its
+        // baseColorFactor — Processing turns the factor white, so the colour is
+        // not applied twice.
+        fillFromFactor(ctx, standard, width, height);
+      }
+
+      const imageData = ctx.getImageData(0, 0, width, height);
+      const engine = new PaintEngine(createBuffer(width, height, imageData.data));
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.flipY = false;
+      texture.needsUpdate = true;
+
+      // Keep the sampler of the original map (wrap/repeat): a tiling model
+      // must keep tiling after the first stroke.
+      if (map) {
+        texture.wrapS = map.wrapS;
+        texture.wrapT = map.wrapT;
+        texture.magFilter = map.magFilter;
+        texture.minFilter = map.minFilter;
+        texture.anisotropy = map.anisotropy;
+      }
+
+      standard.map = texture;
+      standard.needsUpdate = true;
+
+      const def = readMaterialDef(options.gltfJson, materialIndex);
+      let changed = false;
+      let disposed = false;
+
+      const surface: MaterialSurface = {
+        materialIndex,
+        name: standard.name || `Материал ${materialIndex}`,
+        material: standard,
+        engine,
+        texture,
+        width,
+        height,
+        texCoord: def?.texCoord ?? 0,
+        uvTransform: normaliseTransform(def?.extensions?.KHR_texture_transform),
+        get changed() {
+          return changed;
+        },
+        flush() {
+          if (disposed) return;
+          const dirty = engine.dirtyRect;
+          if (!dirty) return;
+          const w = dirty.x1 - dirty.x0 + 1;
+          const h = dirty.y1 - dirty.y0 + 1;
+          const slice = new Uint8ClampedArray(w * h * 4);
+          for (let row = 0; row < h; row += 1) {
+            const from = ((dirty.y0 + row) * width + dirty.x0) * 4;
+            slice.set(engine.pixels.subarray(from, from + w * 4), row * w * 4);
+          }
+          ctx.putImageData(new ImageData(slice, w, h), dirty.x0, dirty.y0);
+          engine.clearDirty();
+          texture.needsUpdate = true;
+        },
+        async exportPng() {
+          if (disposed) throw new Error('Paint surface is disposed');
+          surface.flush();
+          return toPng(canvas);
+        },
+        markChanged() {
+          changed = true;
+        },
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          standard.map = map;
+          standard.needsUpdate = true;
+          texture.dispose();
+        },
+      };
+
+      list.push(surface);
+      byIndex.set(materialIndex, surface);
+      byMaterial.set(standard, surface);
+      pixels += width * height;
+    }
+  });
+
+  if (list.length === 0) return null;
+
+  return {
+    list: list.sort((a, b) => a.materialIndex - b.materialIndex),
+    byIndex,
+    indexOf(material) {
+      const materials = Array.isArray(material) ? material : material ? [material] : [];
+      for (const candidate of materials) {
+        const surface = byMaterial.get(candidate);
+        if (surface) return surface.materialIndex;
+      }
+      return null;
+    },
+    changed: () => list.filter((surface) => surface.changed),
+    get pixels() {
+      return pixels;
+    },
+    get budgetHit() {
+      return budgetHit;
+    },
+    dispose() {
+      for (const surface of [...list]) surface.dispose();
+      list.length = 0;
+      byIndex.clear();
+      byMaterial.clear();
+    },
+  };
+}
+
+/** Seeds a canvas with the material's own baseColorFactor (default white). */
+function fillFromFactor(
+  ctx: CanvasRenderingContext2D,
+  material: THREE.MeshStandardMaterial,
+  width: number,
+  height: number,
+): void {
+  const color = material.color ?? new THREE.Color(1, 1, 1);
+  // glTF is linear; the canvas is sRGB, and three stores the factor in linear
+  // space, so convert back before painting the seed colour.
+  const srgb = color.clone().convertLinearToSRGB();
+  ctx.fillStyle = `#${srgb.getHexString()}`;
+  ctx.fillRect(0, 0, width, height);
+}
+
+/**
+ * Canvas → PNG blob (synchronous encode, TD-54: `toBlob` costs a fixed ~1 s in
+ * the headless stand, `toDataURL` ~9 ms).
  */
 function toPng(canvas: HTMLCanvasElement): Promise<Blob> {
   let dataUrl: string;
   try {
     dataUrl = canvas.toDataURL('image/png');
   } catch (error) {
-    // A tainted canvas (cross-origin pixels) lands here.
     return Promise.reject(error instanceof Error ? error : new Error('PNG export failed'));
   }
 
@@ -265,4 +350,43 @@ export const BRUSH_PRESETS = ['#8a2be2', '#00f0ff', '#ff7b9f', '#fbbf24', '#7cf4
 /** Parses a preset the same way the engine does (single source of truth). */
 export function presetRgb(color: string): [number, number, number] {
   return parseColor(color);
+}
+
+/**
+ * Maps a glTF UV (u, v) to a texel of a material canvas, honouring
+ * `KHR_texture_transform` and tiling (UV outside [0,1] repeats, exactly like
+ * the GPU with the sampler's wrap mode).
+ *
+ * The math mirrors the frontend surface: glTF textures are sampled with
+ * `flipY = false`, so v grows downwards in the image and `row = v * height`
+ * (TD-56).
+ */
+export function uvToTexel(
+  u: number,
+  v: number,
+  width: number,
+  height: number,
+  transform: UvTransform | null,
+): { x: number; y: number } | null {
+  if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
+
+  let tu = u;
+  let tv = v;
+  if (transform) {
+    // KHR_texture_transform: uv' = offset + rotation(scale * uv)
+    const su = u * transform.scale[0];
+    const sv = v * transform.scale[1];
+    const cos = Math.cos(transform.rotation);
+    const sin = Math.sin(transform.rotation);
+    tu = cos * su + sin * sv + transform.offset[0];
+    tv = -sin * su + cos * sv + transform.offset[1];
+  }
+
+  // Repeat (tiling) — the same thing the sampler does with REPEAT.
+  const uu = tu - Math.floor(tu);
+  const vv = tv - Math.floor(tv);
+  return {
+    x: Math.min(width - 1, Math.max(0, Math.floor(uu * width))),
+    y: Math.min(height - 1, Math.max(0, Math.floor(vv * height))),
+  };
 }

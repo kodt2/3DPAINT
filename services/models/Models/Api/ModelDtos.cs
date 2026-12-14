@@ -25,7 +25,18 @@ public sealed record ModelDto(
     /// How many paint versions the model has (step 6.5c-1). The library shows
     /// a "изменена" badge and the count without an extra request per card.
     /// </summary>
-    int TextureVersions);
+    int TextureVersions,
+    /// <summary>
+    /// UV unwrap analysis (step 6.5c-3): share of UVs outside [0,1], the overlap
+    /// ratio and the two flags the UI turns into the "штрих может появиться в
+    /// нескольких местах" warning. Null for models processed before the step.
+    /// </summary>
+    double? UvOutOfRange,
+    double? UvOverlapRatio,
+    bool? UvTiled,
+    bool? UvOverlap,
+    /// <summary>"none" | "symmetric" | "strong" — the UI word is chosen from this.</summary>
+    string? UvOverlapLevel);
 
 /// <summary>
 /// Single-model read (GET /api/models/{id}): the card fields plus a
@@ -54,7 +65,14 @@ public sealed record ModelDetailDto(
     /// baked in). The viewer shows THIS by default; `downloadUrl` stays the
     /// untouched upload (step 6.5c-1, TD-59). Null while the model is not Ready.
     /// </summary>
-    string? ModelUrl);
+    string? ModelUrl,
+    /// <summary>UV analysis (step 6.5c-3), same meaning as in <see cref="ModelDto"/>.</summary>
+    double? UvOutOfRange,
+    double? UvOverlapRatio,
+    bool? UvTiled,
+    bool? UvOverlap,
+    /// <summary>"none" | "symmetric" | "strong" — the UI word is chosen from this.</summary>
+    string? UvOverlapLevel);
 
 /// <summary>
 /// Paginated page of the current user's models (?page=&pageSize=,

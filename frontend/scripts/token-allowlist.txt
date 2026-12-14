@@ -1,0 +1,8 @@
+# Custom properties that cannot be resolved statically, one per line.
+#
+# Format: `--name` # why (the comment is ignored by the audit).
+# Keep this file short and reviewed: a missing token is silently dropped by the
+# browser, which is how the "white dropdown on a white popup" bug shipped
+# (TD-62). Prefer defining the token in src/styles/tokens.css.
+#
+# (empty — nothing is allow-listed today)

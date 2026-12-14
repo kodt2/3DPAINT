@@ -98,24 +98,49 @@ class ModelProcessed(EventBase):
     version: int | None = Field(default=None, alias="version", ge=1)
     version_glb_key: str | None = Field(default=None, alias="versionGlbKey", min_length=1)
     version_preview_key: str | None = Field(default=None, alias="versionPreviewKey", min_length=1)
+    # Step 6.5c-3: UV analysis of the source model. Tiling and overlapping
+    # unwraps are properties of the model (a stroke legitimately appears in
+    # several places), so the UI warns instead of pretending the brush is broken.
+    uv_out_of_range: float | None = Field(default=None, alias="uvOutOfRange", ge=0, le=1)
+    uv_overlap_ratio: float | None = Field(default=None, alias="uvOverlapRatio", ge=0)
+    uv_tiled: bool | None = Field(default=None, alias="uvTiled")
+    uv_overlap: bool | None = Field(default=None, alias="uvOverlap")
+    # "none" | "symmetric" | "strong": the UI picks the wording from this, so
+    # the thresholds live in one place (Processing config).
+    uv_overlap_level: str | None = Field(default=None, alias="uvOverlapLevel")
+
+
+class TextureTarget(BaseModel):
+    """One painted material of a version (step 6.5c-3).
+
+    ``materialIndex`` is the index in the GLB ``materials`` array — the same
+    index the browser raycasts out of the geometry groups.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    material_index: int = Field(alias="materialIndex", ge=0)
+    texture_key: str = Field(alias="textureKey", min_length=1)
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    size_bytes: int = Field(alias="sizeBytes", ge=1)
 
 
 class TextureUpdated(EventBase):
     """``TextureUpdated``: a painted texture became current; rebuild the GLB.
 
-    Slice 1 (ADR 0010 §10): the worker repaints the model's baseColor with this
-    PNG and re-renders the preview. ``sourceGlbKey`` is optional — when it is
-    missing the worker rebuilds from the model's original GLB.
+    Step 6.5c-3 (ADR 0010 поправка 6.5c-3): a version paints a LIST of
+    materials, each with its own PNG. The worker replaces the baseColor of
+    exactly those materials and re-renders the preview. ``sourceGlbKey`` is
+    optional — when it is missing the worker rebuilds from the model's
+    original GLB.
     """
 
     model_id: uuid.UUID = Field(alias="modelId")
     owner_id: uuid.UUID = Field(alias="ownerId")
-    texture_key: str = Field(alias="textureKey", min_length=1)
     version: int = Field(ge=1)
     kind: str = Field(min_length=1)
-    width: int = Field(ge=1)
-    height: int = Field(ge=1)
-    size_bytes: int = Field(alias="sizeBytes", ge=1)
+    targets: list[TextureTarget] = Field(min_length=1)
     source_glb_key: str | None = Field(default=None, alias="sourceGlbKey")
 
 

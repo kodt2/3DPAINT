@@ -65,6 +65,15 @@ class Settings(BaseSettings):
     three_assets_dir: str = Field(default="", alias="THREE_ASSETS_DIR")
     chromium_no_sandbox: bool = Field(default=True, alias="CHROMIUM_NO_SANDBOX")
     allow_compressed_glb: bool = Field(default=True, alias="ALLOW_COMPRESSED_GLB")
+    # Step 6.5c-3: a version paints a bounded number of materials, and the UV
+    # analysis is bounded in work (deterministic sampling, never random).
+    max_paint_targets: int = Field(default=8, alias="MAX_PAINTED_MATERIALS")
+    uv_tiled_threshold: float = Field(default=0.05, alias="UV_TILED_THRESHOLD")
+    # Decision 2026-12-14 (measured: helmet 1.25, Mario 1.26, Spider-Man 10.7):
+    # >2 = "symmetric paint possible", >5 = "strong overlap".
+    uv_overlap_threshold: float = Field(default=2.0, alias="UV_OVERLAP_THRESHOLD")
+    uv_overlap_strong_threshold: float = Field(default=5.0, alias="UV_OVERLAP_STRONG_THRESHOLD")
+    uv_max_triangles: int = Field(default=20_000, alias="UV_ANALYSIS_MAX_TRIANGLES")
 
     # --- operations -------------------------------------------------------
     health_port: int = Field(default=8080, alias="HEALTH_PORT")

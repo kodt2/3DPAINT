@@ -66,9 +66,10 @@ public class AppDbContext : DbContext
             entity.Property(f => f.preview_key).HasMaxLength(500);
             entity.Property(f => f.status).HasConversion<string>().HasMaxLength(16);
 
-            // Versions are unique per (model, kind): the number identifies the
-            // object key and is what the client sends as baseVersion.
-            entity.HasIndex(f => new { f.model_id, f.kind, f.version }).IsUnique();
+            // Step 6.5c-3: a version is a set of material rows, so the identity
+            // is (model, version, materialIndex) — the number still identifies
+            // the object key prefix and is what the client sends as baseVersion.
+            entity.HasIndex(f => new { f.model_id, f.version, f.material_index }).IsUnique();
 
             // The hot queries: "current paint of this model" and the retention
             // sweep ("oldest rows of this model").

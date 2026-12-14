@@ -226,6 +226,21 @@ namespace ThreePaint.Models.Migrations
                     b.Property<bool?>("has_uv")
                         .HasColumnType("boolean");
 
+                    b.Property<double?>("uv_out_of_range")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("uv_overlap_ratio")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool?>("uv_tiled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool?>("uv_overlap")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("uv_overlap_level")
+                        .HasColumnType("text");
+
                     b.Property<string>("name")
                         .IsRequired()
                         .HasMaxLength(255)
@@ -291,6 +306,9 @@ namespace ThreePaint.Models.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<int>("material_index")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("model_id")
                         .HasColumnType("uuid");
 
@@ -337,7 +355,7 @@ namespace ThreePaint.Models.Migrations
                     b.HasIndex("model_id", "version")
                         .IsDescending(false, true);
 
-                    b.HasIndex("model_id", "kind", "version")
+                    b.HasIndex("model_id", "version", "material_index")
                         .IsUnique();
 
                     b.ToTable("ModelTextures");

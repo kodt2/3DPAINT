@@ -130,6 +130,18 @@ export function LibraryCard({ model, onPreviewError, onDeleted, onRetried }: Lib
       {model.status === 'Failed' && model.failureReason && (
         <p className="library-card-failure">{model.failureReason}</p>
       )}
+      {(model.uvOverlap || model.uvTiled) && (
+        // Step 6.5c-3: the unwrap is a property of the model, so the card warns
+        // before the user opens the paint mode and wonders about a stroke in
+        // two places.
+        <p className="library-card-uv" title="Особенность развёртки модели, а не ошибка кисти">
+          {model.uvOverlapLevel === 'strong'
+            ? 'Сильное перекрытие развёртки: штрих повторится в нескольких местах'
+            : model.uvOverlapLevel === 'symmetric'
+              ? 'Симметричная развёртка: штрих может появиться в зеркальной части'
+              : 'Повторяющаяся развёртка: штрих может повториться'}
+        </p>
+      )}
       {(model.textureVersions ?? 0) > 0 && (
         // Step 6.5c-1: the card shows the paint history without a request.
         <p className="library-card-painted" title="Модель содержит сохранённые версии покраски">

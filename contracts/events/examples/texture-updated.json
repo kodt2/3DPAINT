@@ -5,11 +5,23 @@
   "schemaVersion": 1,
   "modelId": "180bb60b-2bf8-428b-a42e-290be0fea6e8",
   "ownerId": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57",
-  "textureKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/textures/v2/baseColor.png",
   "version": 2,
   "kind": "baseColor",
-  "width": 1024,
-  "height": 1024,
-  "sizeBytes": 348216,
-  "sourceGlbKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/original/helmet.stl"
+  "sourceGlbKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/original/helmet.stl",
+  "targets": [
+    {
+      "materialIndex": 0,
+      "textureKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/textures/v2/m0.png",
+      "width": 1024,
+      "height": 1024,
+      "sizeBytes": 348216
+    },
+    {
+      "materialIndex": 2,
+      "textureKey": "15c39ee2-e1ef-4ea7-8adb-7af71b5b9c57/180bb60b-2bf8-428b-a42e-290be0fea6e8/textures/v2/m2.png",
+      "width": 1024,
+      "height": 1024,
+      "sizeBytes": 221904
+    }
+  ]
 }

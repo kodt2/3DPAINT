@@ -14,7 +14,7 @@ import {
   type VersionsPayload,
 } from '../../api/versions';
 import { formatNumber, formatSize } from '../../lib/format';
-import { GlbLoadError, loadGlb, type GlbProgress } from './glb-loader';
+import { GlbLoadError, loadGlb, type GlbProgress, type ParsedGlb } from './glb-loader';
 import { computeModelInfo, type ModelInfo } from './model-info';
 import { DECODE_TIMEOUT_MS } from './viewer-config';
 import { ModelScene } from './ModelScene';
@@ -56,6 +56,11 @@ function ViewerModel({ id }: { id: string }) {
   const [model, setModel] = useState<ModelDetail | null>(null);
   const [detailStatus, setDetailStatus] = useState<DetailStatus>('loading');
   const [object, setObject] = useState<THREE.Object3D | null>(null);
+  // glTF material index per THREE.Material and the glTF JSON of the loaded
+  // file: the paint session needs both (step 6.5c-3). Kept next to the object
+  // so a reload replaces them together.
+  const [associations, setAssociations] = useState<ParsedGlb['associations']>(undefined);
+  const [gltfJson, setGltfJson] = useState<Record<string, unknown> | undefined>(undefined);
   const [glbStatus, setGlbStatus] = useState<GlbStatus>('loading');
   const [glbError, setGlbError] = useState('');
   const [progress, setProgress] = useState<GlbProgress | null>(null);
@@ -275,6 +280,8 @@ function ViewerModel({ id }: { id: string }) {
           return;
         }
         setObject(parsed.scene);
+        setAssociations(parsed.associations);
+        setGltfJson(parsed.json);
         setGlbStatus('ready');
         setContextLost(false);
       })
@@ -319,10 +326,23 @@ function ViewerModel({ id }: { id: string }) {
   // UVs — the server enforces the same rules (409 texture_requires_uv /
   // model_not_ready), the disabled button just explains it earlier.
   const canPaint = model?.status === 'Ready' && model?.hasUv === true && glbStatus === 'ready';
+  /**
+   * glTF `materials[i]` of a THREE.Material, from the loader associations
+   * (three r187 `parser.associations`, cloned into duplicated materials).
+   * This is the index the save names and the rebuild rewrites — never a
+   * traversal counter, which would break on shared materials.
+   */
+  const materialIndexOf = useCallback(
+    (material: THREE.Material) => associations?.get(material)?.materials ?? null,
+    [associations],
+  );
+
   const paint = usePaintSession({
     modelId: id,
     object,
     canPaint,
+    materialIndex: materialIndexOf,
+    gltfJson,
     onSaved: () => {
       // Do NOT reload the GLB yet: Processing has not rebuilt it, so the file
       // on the current URL is still the unpainted one. The polling effect
@@ -335,7 +355,7 @@ function ViewerModel({ id }: { id: string }) {
     // the object on screen is stale, and a stroke would land on a texture the
     // server is about to replace.
     active: paint.enabled && canPaint && paint.mode === 'draw',
-    surface: paint.surface,
+    surfaces: paint.surfaces,
     onBegin: paint.beginStroke,
     onStroke: paint.strokeTo,
     onEnd: paint.endStroke,
@@ -352,6 +372,33 @@ function ViewerModel({ id }: { id: string }) {
     }
     paint.start();
   }
+
+  /**
+   * Tiling / overlapping UV warning (step 6.5c-3, ADR 0010 поправка 6.5c-3).
+   * Two levels with different texts: >2 is "symmetric paint is possible",
+   * >5 is "strong overlap" (thresholds are the server's, from ModelDto).
+   */
+  const uvWarning = useMemo(() => {
+    // The level is computed server-side (UV_OVERLAP_THRESHOLD=2,
+    // UV_OVERLAP_STRONG_THRESHOLD=5), so the numbers live in one place.
+    const messages: string[] = [];
+    if (model?.uvOverlapLevel === 'strong') {
+      messages.push(
+        'У модели сильно перекрывающаяся развёртка: штрих может появиться в нескольких местах сразу.',
+      );
+    } else if (model?.uvOverlapLevel === 'symmetric') {
+      messages.push(
+        'У модели перекрывающаяся (возможно, симметричная) развёртка: штрих может появиться и в зеркальной части модели.',
+      );
+    }
+    if (model?.uvTiled) {
+      messages.push('Развёртка повторяется (тайлинг): штрих может повториться несколько раз по поверхности.');
+    }
+    if (messages.length === 0) {
+      return null;
+    }
+    return `${messages.join(' ')} Это свойство развёртки модели, а не ошибка кисти.`;
+  }, [model]);
 
   /** «Редактируется: версия N (последняя)» — what the brush writes over. */
   const editedVersionLabel = useMemo(() => {
@@ -517,7 +564,7 @@ function ViewerModel({ id }: { id: string }) {
               <BrushCursor
                 wrapperRef={wrapperRef}
                 radius={paint.brush.radius}
-                textureWidth={paint.surface.current?.width}
+                textureWidth={paint.surfaces.current?.list[0]?.width}
               />
             )}
             {rebuilding && (
@@ -556,6 +603,7 @@ function ViewerModel({ id }: { id: string }) {
               session={paint}
               modelId={id}
               editedVersionLabel={editedVersionLabel}
+              uvWarning={uvWarning}
               onClose={paint.stop}
             />
           ) : (

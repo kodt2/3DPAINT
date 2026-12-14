@@ -96,7 +96,7 @@ services:
       # 6.5a moves the pin past the additive ModelTextures migration (paint
       # slice 1). The pin still sits AFTER the irreversible Users/Persons drop,
       # so a routine rebuild can never apply that drop on its own.
-      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261213210000_ModelTextureVersionKeys}
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261214120200_ModelUvOverlapLevel}
     # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]

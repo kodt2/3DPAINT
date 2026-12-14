@@ -60,6 +60,12 @@ test('the model list DTO contains no internal addresses, S3 keys or owner data',
       'status',
       'textureVersions',
       'thumbnailUrl',
+      // Step 6.5c-3: UV analysis of the model (numbers/enum, no internal data).
+      'uvOutOfRange',
+      'uvOverlap',
+      'uvOverlapLevel',
+      'uvOverlapRatio',
+      'uvTiled',
     ].sort(),
   );
 

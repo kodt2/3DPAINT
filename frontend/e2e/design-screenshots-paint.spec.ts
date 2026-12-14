@@ -94,6 +94,11 @@ test.describe('design screenshots paint (slice 1)', () => {
     await ensureScene(page);
     await shot(page, 'stroke');
 
+    // The per-material list lives below the settings: scroll it into view for
+    // the frame that documents step 6.5c-3.
+    await panel.getByText('Материалы').scrollIntoViewIfNeeded();
+    await shot(page, 'materials');
+
     await panel.getByRole('button', { name: 'Сохранить' }).click();
     await expect(panel.getByText(/Сохранено/)).toBeVisible({ timeout: 60_000 });
     expect(await waitForTerminalStatus(page, model.id)).toBe('Ready');

@@ -11,15 +11,28 @@ the standard library only — no third-party glTF code runs on untrusted input:
 
 The rules slice 1 follows (ADR 0010):
 
-* the model keeps the SAME single texture for every material that has a
-  baseColorTexture slot (the builder paints one texture, so all materials that
-  already had one get the new image);
-* a model with no baseColorTexture at all is refused (``texture_target_missing``):
-  the user cannot see where the paint would land, and inventing a UV-less
-  texture would be a different feature;
-* a material without UVs is refused earlier (Models checks ``has_uv``);
-* the painted PNG is embedded as-is (ADR 0010 §7: PNG in S3, WebP only for
-  previews — re-encoding user pixels is out of scope here).
+Step 6.5c-3 (ADR 0010 поправка 6.5c-3) changed the rule that made every
+painted model look "flesh/black except the eyes": slice 1 painted the FIRST
+material and replaced ``images[0]``, so every other material that pointed at the
+same image silently lost its own map (Mario: eyes texture overwritten for the
+body; Spider-Man: 10 materials, one image).
+
+Now a version carries a LIST of targets (``materialIndex`` + its own PNG):
+
+* exactly the listed materials get a new baseColor — nothing else is touched;
+* an image shared with an un-targeted material is NOT overwritten: the targeted
+  materials get a copy (split), so the untouched materials keep their pixels.
+  Splitting is always possible in glTF (append an image + a texture and repoint
+  ``baseColorTexture.index``), so the reserved ``texture_shared_image`` code is
+  never emitted — it is kept for a future format that cannot be split;
+* a material without ``baseColorTexture`` gets one built from its
+  ``baseColorFactor``: the factor becomes white, because the browser seeds the
+  canvas with that colour (otherwise the tint would be applied twice);
+* ``texCoord`` and ``KHR_texture_transform`` are properties of the material's
+  ``textureInfo`` and are left untouched — only ``index`` moves to the new
+  texture, so a TEXCOORD_1 material keeps sampling TEXCOORD_1 and a transformed
+  UV keeps its offset/rotation/scale;
+* the painted PNG is embedded as-is (ADR 0010 §7).
 """
 
 from __future__ import annotations
@@ -41,12 +54,22 @@ class RebuildError(Exception):
 
 
 @dataclass(frozen=True)
+class MaterialPaint:
+    """One painted material: which material index gets which PNG file."""
+
+    material_index: int
+    png_path: Path
+
+
+@dataclass(frozen=True)
 class RebuildResult:
     """Where the rebuilt GLB was written and what changed."""
 
     glb_path: Path
     image_name: str  # name of the added/updated image entry (for logs)
     material_count: int  # materials that received the texture
+    split_images: int  # images copied because they were shared
+    created_textures: int  # materials that had no baseColorTexture before
     json_bytes: int
     bin_bytes: int
 
@@ -124,47 +147,54 @@ def _write_glb(
 
 def rebuild_with_texture(
     source_glb: Path,
-    texture_png: Path,
+    paints: list[MaterialPaint],
     dest_glb: Path,
     *,
     image_name: str = "paint-baseColor",
     max_texture_bytes: int,
+    max_textures: int = 64,
 ) -> RebuildResult:
-    """Writes a copy of ``source_glb`` whose baseColor texture is ``texture_png``.
+    """Writes a copy of ``source_glb`` with the listed materials repainted.
 
     Raises:
         RebuildError: ``corrupt`` (unreadable GLB), ``texture_invalid``
-            (oversized/undecodable PNG or a GLB whose image list cannot accept
-            another entry), ``texture_target_missing`` (no material with a
-            baseColorTexture slot).
+            (oversized/undecodable PNG, a material index out of range or
+            malformed glTF arrays), ``texture_target_missing`` (no paints).
     """
-    if texture_png.stat().st_size > max_texture_bytes:
+    if not paints:
         raise RebuildError(
-            "texture_invalid",
-            f"Текстура больше лимита ({max_texture_bytes} байт).",
+            "texture_target_missing", "В событии нет ни одного материала для покраски."
         )
 
-    png_bytes = texture_png.read_bytes()
-    if not _looks_like_png(png_bytes):
-        raise RebuildError("texture_invalid", "Файл текстуры не PNG.")
+    payloads: dict[int, bytes] = {}
+    for paint in paints:
+        if paint.material_index < 0:
+            raise RebuildError("texture_invalid", "Индекс материала отрицательный.")
+        if int(paint.material_index) in payloads:
+            raise RebuildError(
+                "texture_invalid",
+                f"Материал {paint.material_index} указан в событии дважды.",
+            )
+        if paint.png_path.stat().st_size > max_texture_bytes:
+            raise RebuildError(
+                "texture_invalid",
+                f"Текстура больше лимита ({max_texture_bytes} байт).",
+            )
+        png_bytes = paint.png_path.read_bytes()
+        if not _looks_like_png(png_bytes):
+            raise RebuildError("texture_invalid", "Файл текстуры не PNG.")
+        payloads[int(paint.material_index)] = png_bytes
 
     json_doc, bin_chunk, others = _read_glb(source_glb)
 
     materials = json_doc.get("materials")
     if not isinstance(materials, list) or not materials:
         raise RebuildError("texture_target_missing", "В модели нет материалов.")
-    targets = [
-        (index, material)
-        for index, material in enumerate(materials)
-        if isinstance(material, dict)
-        and isinstance(material.get("pbrMetallicRoughness"), dict)
-        and "baseColorTexture" in material["pbrMetallicRoughness"]
-    ]
-    if not targets:
-        raise RebuildError(
-            "texture_target_missing",
-            "У модели нет текстуры baseColor: рисуемая текстура некуда поместить.",
-        )
+    for index in payloads:
+        if index >= len(materials):
+            raise RebuildError(
+                "texture_invalid", f"В модели нет материала с индексом {index}."
+            )
 
     images = json_doc.setdefault("images", [])
     buffer_views = json_doc.setdefault("bufferViews", [])
@@ -175,40 +205,143 @@ def rebuild_with_texture(
             "texture_invalid", "Некорректные массивы images/bufferViews/textures/buffers."
         )
 
-    # The painted PNG REPLACES the bytes of the image the material already
-    # uses: retarget the existing image entry at a fresh bufferView instead of
-    # appending a new image/texture. Loading a second image is the fragile path
-    # (three's GLTFLoader sampled the old one in practice), while replacing the
-    # image keeps the texture/sampler references of the model untouched.
-    image = images[0] if images and isinstance(images[0], dict) else None
-    if image is None:
-        raise RebuildError("texture_target_missing", "В модели нет изображения baseColor.")
+    # Which image does each material sample, and how many materials use it?
+    image_use: dict[int, set[int]] = {}
+    material_image: dict[int, int | None] = {}
+    for index, material in enumerate(materials):
+        if not isinstance(material, dict):
+            continue
+        pbr = material.get("pbrMetallicRoughness")
+        texture_info = pbr.get("baseColorTexture") if isinstance(pbr, dict) else None
+        image_index = _image_of(texture_info, textures)
+        material_image[index] = image_index
+        if image_index is not None:
+            image_use.setdefault(image_index, set()).add(index)
 
-    byte_offset = len(bin_chunk)
-    if byte_offset % 4:
-        pad = 4 - byte_offset % 4
-        bin_chunk += b"\x00" * pad
-        byte_offset += pad
+    created_textures = 0
+    split_images = 0
 
-    buffer_view_index = len(buffer_views)
-    buffer_views.append({"buffer": 0, "byteOffset": byte_offset, "byteLength": len(png_bytes)})
-    image["bufferView"] = buffer_view_index
-    image["mimeType"] = "image/png"
-    image.pop("uri", None)
+    for material_index, png_bytes in payloads.items():
+        material = materials[material_index]
+        if not isinstance(material, dict):
+            raise RebuildError("texture_invalid", f"Материал {material_index} некорректен.")
+        pbr = material.get("pbrMetallicRoughness")
+        if not isinstance(pbr, dict):
+            pbr = {}
+            material["pbrMetallicRoughness"] = pbr
+        texture_info = pbr.get("baseColorTexture")
+        current_image = material_image.get(material_index)
+        shared = current_image is not None and len(image_use.get(current_image, set())) > 1
 
-    # Append the PNG right after the existing BIN content.
-    bin_chunk = bin_chunk[:byte_offset] + png_bytes
+        if texture_info is None:
+            # Material painted from its baseColorFactor: alpha stays, colour goes
+            # white because the canvas already carries the factor's tint.
+            factor = pbr.get("baseColorFactor")
+            if isinstance(factor, list) and len(factor) == 4:
+                pbr["baseColorFactor"] = [1.0, 1.0, 1.0, factor[3]]
+            created_textures += 1
+
+        buffer_view_index = _append_image_bytes(bin_chunk, buffer_views, buffers, png_bytes)
+
+        if texture_info is not None and current_image is not None and not shared:
+            # Exclusive image: replace its bytes in place, so the texture and
+            # sampler objects of the model stay exactly as they were.
+            image = images[current_image]
+            if not isinstance(image, dict):
+                raise RebuildError("texture_invalid", f"Изображение {current_image} некорректно.")
+            image["bufferView"] = buffer_view_index
+            image["mimeType"] = "image/png"
+            image.pop("uri", None)
+            bin_chunk = _grow_bin(bin_chunk, buffer_view_index, buffer_views, png_bytes)
+            continue
+
+        # Shared image or no image at all: append a NEW image + texture and
+        # repoint only this material (the split — the other users keep theirs).
+        if shared:
+            split_images += 1
+        images.append({"bufferView": buffer_view_index, "mimeType": "image/png"})
+        tex: dict[str, Any] = {"source": len(images) - 1}
+        # Keep the sampler of the texture this material used (wrap/filter), so a
+        # split does not change how the material samples its pixels.
+        old_texture = _texture_of(texture_info, textures)
+        if isinstance(old_texture, dict) and isinstance(old_texture.get("sampler"), int):
+            tex["sampler"] = old_texture["sampler"]
+        textures.append(tex)
+        texture_index = len(textures) - 1
+        if texture_info is None:
+            texture_info = {"index": texture_index}
+            pbr["baseColorTexture"] = texture_info
+        else:
+            texture_info["index"] = texture_index
+        bin_chunk = _grow_bin(bin_chunk, buffer_view_index, buffer_views, png_bytes)
+
     if buffers and isinstance(buffers[0], dict):
-        buffers[0]["byteLength"] = byte_offset + len(png_bytes)
+        buffers[0]["byteLength"] = len(bin_chunk)
 
     _write_glb(dest_glb, json_doc, bin_chunk, others)
     return RebuildResult(
         glb_path=dest_glb,
         image_name=image_name,
-        material_count=len(targets),
+        material_count=len(payloads),
+        split_images=split_images,
+        created_textures=created_textures,
         json_bytes=len(json.dumps(json_doc)),
         bin_bytes=len(bin_chunk),
     )
+
+
+def _texture_of(texture_info: Any, textures: list[Any]) -> dict[str, Any] | None:
+    """The glTF ``textures`` entry a ``textureInfo`` points at (or None)."""
+    if not isinstance(texture_info, dict):
+        return None
+    index = texture_info.get("index")
+    if not isinstance(index, int) or index < 0 or index >= len(textures):
+        return None
+    texture = textures[index]
+    return texture if isinstance(texture, dict) else None
+
+
+def _image_of(texture_info: Any, textures: list[Any]) -> int | None:
+    """The glTF ``images`` index a ``textureInfo`` samples (or None)."""
+    texture = _texture_of(texture_info, textures)
+    if not texture:
+        return None
+    source = texture.get("source")
+    return source if isinstance(source, int) and source >= 0 else None
+
+
+def _append_image_bytes(
+    bin_chunk: bytes,
+    buffer_views: list[Any],
+    buffers: list[Any],
+    png_bytes: bytes,
+) -> int:
+    """Reserves a 4-aligned bufferView for ``png_bytes``; returns its index."""
+    byte_offset = len(bin_chunk)
+    if byte_offset % 4:
+        byte_offset += 4 - byte_offset % 4
+    buffer_views.append(
+        {"buffer": 0, "byteOffset": byte_offset, "byteLength": len(png_bytes)}
+    )
+    return len(buffer_views) - 1
+
+
+def _grow_bin(
+    bin_chunk: bytes,
+    buffer_view_index: int,
+    buffer_views: list[Any],
+    png_bytes: bytes,
+) -> bytes:
+    """Appends the PNG at the reserved offset and fixes ``buffers[0]``."""
+    view = buffer_views[buffer_view_index]
+    offset = int(view["byteOffset"])
+    if len(bin_chunk) < offset:
+        bin_chunk += b"\x00" * (offset - len(bin_chunk))
+    if len(bin_chunk) == offset:
+        bin_chunk += png_bytes
+    else:  # pragma: no cover - only reachable with a malformed bufferView list
+        raise RebuildError("texture_invalid", "Перекрывающиеся bufferView.")
+    return bin_chunk
 
 
 def _looks_like_png(data: bytes) -> bool:

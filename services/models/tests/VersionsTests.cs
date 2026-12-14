@@ -116,7 +116,14 @@ public sealed class VersionsTests : IAsyncLifetime
     {
         var response = await ApiHelpers.Send(
             _factory, HttpMethod.Post, $"/api/models/{modelId}/textures",
-            body: new Dictionary<string, object?> { ["baseVersion"] = 0, ["width"] = 32, ["height"] = 32 },
+            body: new Dictionary<string, object?>
+            {
+                ["baseVersion"] = 0,
+                ["targets"] = new[]
+                {
+                    new Dictionary<string, object?> { ["materialIndex"] = 0, ["width"] = 32, ["height"] = 32 },
+                },
+            },
             jwtToken: Token(owner));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
@@ -124,7 +131,8 @@ public sealed class VersionsTests : IAsyncLifetime
 
         using var content = new ByteArrayContent(PngBytes(32, 32));
         content.Headers.TryAddWithoutValidation("Content-Type", "image/png");
-        using var put = new HttpRequestMessage(HttpMethod.Put, body.GetProperty("uploadUrl").GetString())
+        using var put = new HttpRequestMessage(
+            HttpMethod.Put, body.GetProperty("uploads")[0].GetProperty("uploadUrl").GetString())
         {
             Content = content,
         };
@@ -273,5 +281,7 @@ public sealed class VersionsTests : IAsyncLifetime
         public int MaxConcurrentJobs => 2;
         public TextureOptions Textures { get; } = new();
         public bool CanDownloadProcessed => false;
+        public int MaxPaintedMaterials => 8;
+        public long MaxPaintVersionBytes => 64L * 1024 * 1024;
     }
 }

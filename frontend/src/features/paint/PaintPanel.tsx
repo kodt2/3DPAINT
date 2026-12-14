@@ -18,12 +18,15 @@ export function PaintPanel({
   session,
   modelId,
   editedVersionLabel,
+  uvWarning,
   onClose,
 }: {
   session: PaintSession;
   modelId: string;
   /** «Редактируется: версия N (последняя)» — the version is fixed in paint mode. */
   editedVersionLabel: string;
+  /** Warning about tiling/overlapping UVs of this model (step 6.5c-3). */
+  uvWarning?: string | null;
   onClose: () => void;
 }) {
   // 6.5c-2 (TD-60): the panel is a column next to the scene on desktop and a
@@ -71,6 +74,11 @@ export function PaintPanel({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [session]);
+
+  // Per-material canvases (step 6.5c-3). `revision` moves when the session
+  // starts or the GLB is reloaded, `changedCount` when a stroke lands.
+  const surfaces = session.surfaces.current?.list ?? [];
+  const changedMaterials = surfaces.filter((surface) => surface.changed);
 
   const sizeLabel = `${Math.round(session.brush.radius * 2)} px`;
   const hardnessLabel = `${Math.round(session.brush.hardness * 100)} %`;
@@ -268,6 +276,42 @@ export function PaintPanel({
           {session.error}
         </p>
       )}
+
+      <div className="paint-materials">
+        <h3>
+          Материалы
+          {changedMaterials.length > 0 && (
+            <span className="paint-materials-changed">
+              изменено: {changedMaterials.length}
+            </span>
+          )}
+        </h3>
+        {surfaces.length === 0 && <p className="paint-muted">Загрузка материалов…</p>}
+        <ul className="paint-material-list">
+          {surfaces.map((surface) => (
+            <li
+              key={surface.materialIndex}
+              className={'paint-material' + (surface.changed ? ' paint-material-changed' : '')}
+            >
+              <span className="paint-material-name">{surface.name}</span>
+              <span className="paint-material-meta">
+                m{surface.materialIndex} · {surface.width}×{surface.height}
+              </span>
+              {surface.changed && <span className="paint-material-badge">изменён</span>}
+            </li>
+          ))}
+        </ul>
+        {session.surfaces.current?.budgetHit && (
+          <p className="paint-note" role="status">
+            Много материалов: часть холстов уменьшена, чтобы не переполнить память вкладки.
+          </p>
+        )}
+        {uvWarning && (
+          <p className="paint-note paint-note-warning" role="status">
+            {uvWarning}
+          </p>
+        )}
+      </div>
 
       <div className="paint-versions">
         <h3>Версии</h3>

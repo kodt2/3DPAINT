@@ -95,15 +95,40 @@ public sealed class ModelProcessedConsumer : IConsumer<ModelProcessed>
         {
             model.has_uv = message.HasUv.Value;
         }
+        // UV analysis (step 6.5c-3): the UI warns about tiling/overlap instead
+        // of pretending the brush is broken.
+        if (message.UvOutOfRange.HasValue)
+        {
+            model.uv_out_of_range = message.UvOutOfRange.Value;
+        }
+        if (message.UvOverlapRatio.HasValue)
+        {
+            model.uv_overlap_ratio = message.UvOverlapRatio.Value;
+        }
+        if (message.UvTiled.HasValue)
+        {
+            model.uv_tiled = message.UvTiled.Value;
+        }
+        if (message.UvOverlap.HasValue)
+        {
+            model.uv_overlap = message.UvOverlap.Value;
+        }
+        if (!string.IsNullOrWhiteSpace(message.UvOverlapLevel))
+        {
+            model.uv_overlap_level = message.UvOverlapLevel;
+        }
         // Paint rebuild (step 6.5c): the per-version artifacts belong to the
         // texture row, while the model keeps pointing at the CURRENT objects.
         if (message.Version is int version
             && !string.IsNullOrWhiteSpace(message.VersionGlbKey)
             && !string.IsNullOrWhiteSpace(message.VersionPreviewKey))
         {
-            var texture = await _context.ModelTextures.FirstOrDefaultAsync(
-                t => t.model_id == message.ModelId && t.version == version, cancellationToken);
-            if (texture is not null)
+            // Every material row of the version points at the same rebuilt GLB
+            // and preview (they are per version, not per material).
+            var rows = await _context.ModelTextures
+                .Where(t => t.model_id == message.ModelId && t.version == version)
+                .ToListAsync(cancellationToken);
+            foreach (var texture in rows)
             {
                 texture.glb_key = message.VersionGlbKey;
                 texture.preview_key = message.VersionPreviewKey;

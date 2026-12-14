@@ -91,6 +91,13 @@ if [ "$ready" -eq 0 ]; then
     ) >/tmp/acceptance-versions.log 2>&1
   check "versions: latest shows the paint, «Исходная» clean, download = rebuilt GLB" $?
 
+  # Step 6.5c-3 (TD-57/58а/65): two materials painted in one version, a shared
+  # atlas split instead of overwritten, and the tiling warning — the whole
+  # "flesh/black except the eyes" class of bugs.
+  (cd frontend && env "${e2e_env[@]}" npx playwright test e2e/paint-multi.spec.ts \
+    ) >/tmp/acceptance-multi.log 2>&1
+  check "multi-material: two canvases, split shared atlas, UV warning" $?
+
   # Orphans AFTER the happy paths deleted their models: every remaining object
   # must be referenced by a row, and every row that must have an object must
   # find one (a Failed row legitimately has none: a rejected upload is deleted

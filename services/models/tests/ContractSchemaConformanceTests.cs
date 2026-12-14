@@ -265,9 +265,15 @@ public sealed class ContractSchemaConformanceTests
             "integer" => type == typeof(int) || type == typeof(long),
             "number" => type == typeof(double) || type == typeof(float) || type == typeof(decimal),
             "boolean" => type == typeof(bool),
-            "array" => type.IsArray
+            // `IReadOnlyList<T>` is how the event records expose collections
+            // (step 6.5c-3 TextureUpdated.targets): accept any generic list, not
+            // only arrays, and compare the item type.
+            "array" => (type.IsArray || (type.IsGenericType
+                            && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>)
+                            || type.IsGenericType
+                            && type.GetGenericTypeDefinition() == typeof(List<>)))
                        && property.TryGetProperty("items", out var items)
-                       && SchemaTypeMatches(items, type.GetElementType()!),
+                       && SchemaTypeMatches(items, type.IsArray ? type.GetElementType()! : type.GetGenericArguments()[0]),
             "object" => MatchesObject(property, type),
             _ => false,
         };
