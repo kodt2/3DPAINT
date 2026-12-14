@@ -110,6 +110,8 @@ docker compose -f infra/compose.yml -f infra/compose.override.yml logs -f proces
 |---|---|
 | `PROCESSING_FAKE` | `false` (по умолчанию) — реальный разбор и рендер; `true` — фейковый процессор (отладка) |
 | `TEXTURES__MAXUPLOADBYTES` / `TEXTURES__MAXDIMENSION` / `TEXTURES__KEEP` | лимиты Paint (16 МБ, 2048, 20 версий) |
+| `MAX_PAINTED_MATERIALS` / `MAX_PAINT_VERSION_BYTES` | Paint 6.5c-3: сколько материалов можно покрасить за одно сохранение (8) и суммарный предел текстур версии (64 МБ) |
+| `MAX_PAINT_TARGETS` (Processing) / `UV_TILED_THRESHOLD` / `UV_OVERLAP_THRESHOLD` / `UV_ANALYSIS_MAX_TRIANGLES` | защита воркера при пересборке (8 целей) и пороги анализа UV (0.05 / 1.25 / 20000 треугольников); `make reanalyze-models` пересчитывает флаги у уже загруженных моделей без повторной загрузки файла |
 | `PROCESSING_METRICS_INTERVAL_SECONDS` | период строки `processing_metrics` в логе (60) |
 | `PROCESSING_MAX_TASKS` | защитный клапан: завершить воркер после N задач (0 — выключено) |
 | `THREE_ASSETS_DIR` | каталог ассетов рендера (`/app/three-assets` в образе) |
