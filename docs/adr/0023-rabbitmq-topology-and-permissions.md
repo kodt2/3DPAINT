@@ -223,3 +223,30 @@
    периодическая строка `event=processing_metrics`, `modelId` + `correlationId` в
    каждом событии задачи, `make queues` (management API, только dev) и
    `make audit-storage` (отчёт по хранилищу). Процедуры — `docs/RUNBOOK.md`.
+
+---
+
+## Поправка 6.5c-3 (2026-12-14) — мульти-материальная версия в контрактах
+
+Топология, права брокера и имена очередей/обменников НЕ меняются. Меняются две
+формы полезной нагрузки:
+
+1. **`TextureUpdated`** несёт список целей вместо одного файла:
+   `targets: [{materialIndex, textureKey, width, height, sizeBytes}]`
+   (`textureKey`/`width`/`height`/`sizeBytes` верхнего уровня удалены;
+   `schemaVersion` остаётся 1 — контракт ещё не выходил за пределы проекта, а
+   потребитель у нас один). Номер версии и `kind` остаются на верхнем уровне:
+   версия применяется целиком.
+2. **`ModelProcessed`** получил необязательные поля анализа UV:
+   `uvOutOfRange`, `uvOverlapRatio`, `uvTiled`, `uvOverlap`, `uvOverlapLevel`
+   (`none|symmetric|strong`).
+
+Классификация сообщений в воркере (очередь общая) теперь смотрит на `targets`
+(маркер мульти-материального события); поле `textureKey` поддерживается как
+устаревший маркер, чтобы старые сообщения в очереди не попали в валидатор
+`ModelUploaded`. Именно это совпадение («нет textureKey → значит ModelUploaded»)
+отправило первые мульти-материальные события в DLQ — поймано e2e-прогоном.
+
+Конформанс: `contracts/dotnet` + pydantic-модели + тесты схем
+(`ContractSchemaConformanceTests`, `tests/test_schemas.py`) проверяют совпадение
+наборов полей, типов и обязательности.
