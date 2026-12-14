@@ -153,6 +153,18 @@
         null
       ],
       "description": "Severity of the UV overlap (step 6.5c-3): none | symmetric (>UV_OVERLAP_THRESHOLD) | strong (>UV_OVERLAP_STRONG_THRESHOLD)."
+    },
+    "reprocess": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "analysis",
+        "full",
+        null
+      ],
+      "description": "Echo of ModelUploaded.reprocess (step 6.5c-3a). When 'analysis', Models updates only UV fields without touching status, processed GLB or preview."
     }
   },
   "required": [

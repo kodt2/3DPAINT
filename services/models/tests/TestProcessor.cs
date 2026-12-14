@@ -231,7 +231,7 @@ public sealed class FakeProcessorPublisher : IModelEventPublisher
 
     public FakeProcessorPublisher(TestProcessor processor) => _processor = processor;
 
-    public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default)
+    public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default, string? reprocess = null)
     {
         _processor.Enqueue(model);
         return Task.CompletedTask;

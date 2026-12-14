@@ -12,6 +12,7 @@ import type { Mesh, Object3D } from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import { DEFAULT_BRUSH, type BrushSettings } from './engine';
 import { TextureApiError, listTextureVersions, saveTextures } from './paint-api';
+import { attachPaintBvh, type PaintBvhHandle } from './bvh';
 import { createPaintSurfaces, uvToTexel, type MaterialSurface, type PaintSurfaces } from './surface';
 import { mark, paintTimingSink } from './timing';
 
@@ -76,6 +77,7 @@ export function usePaintSession({
   // racing it (a session started a moment ago can still be mid-probe).
   const [versionPending, setVersionPending] = useState(false);
   const surfacesRef = useRef<PaintSurfaces | null>(null);
+  const bvhRef = useRef<PaintBvhHandle | null>(null);
   /** Material currently under the pointer (the push of the undo stack). */
   const activeRef = useRef<MaterialSurface | null>(null);
   /** Session-wide history: material indices in stroke order (step 6.5c-3). */
@@ -123,6 +125,8 @@ export function usePaintSession({
    */
   const attachSurface = useCallback(
     (target: Object3D) => {
+      bvhRef.current?.dispose();
+      bvhRef.current = null;
       surfacesRef.current?.dispose();
       // Without a resolver (unit tests, or a caller that has no associations)
       // materials are numbered in traversal order — the order the loader
@@ -133,6 +137,14 @@ export function usePaintSession({
         materialIndex: materialIndex ?? (() => nextIndex++),
         gltfJson,
       });
+      if (surfaces) {
+        try {
+          bvhRef.current = attachPaintBvh(target);
+        } catch {
+          // BVH is an acceleration only: painting still works without it.
+          bvhRef.current = null;
+        }
+      }
       surfacesRef.current = surfaces;
       surfaceObjectRef.current = target;
       activeRef.current = null;
@@ -167,6 +179,8 @@ export function usePaintSession({
   const stop = useCallback(() => {
     // Leaving the mode drops unsaved pixels on purpose (the original map is
     // restored by dispose); the UI asks for confirmation first.
+    bvhRef.current?.dispose();
+    bvhRef.current = null;
     surfacesRef.current?.dispose();
     surfacesRef.current = null;
     surfaceObjectRef.current = null;
@@ -195,6 +209,8 @@ export function usePaintSession({
 
   useEffect(
     () => () => {
+      bvhRef.current?.dispose();
+      bvhRef.current = null;
       surfacesRef.current?.dispose();
       surfacesRef.current = null;
       surfaceObjectRef.current = null;
@@ -264,6 +280,19 @@ export function usePaintSession({
       const surface = activeRef.current;
       if (!surface) return;
       surface.engine.strokeTo(from, to, { ...brush, radius: brush.radius }, erase);
+      surface.flush();
+      syncHistory();
+    },
+    [brush, erase, syncHistory],
+  );
+
+  const dabAt = useCallback(
+    (materialIndex: number, point: { x: number; y: number }, texelRadius: number) => {
+      const surface = surfacesRef.current?.byIndex.get(materialIndex) ?? activeRef.current;
+      if (!surface) return;
+      activeRef.current = surface;
+      surface.markChanged();
+      surface.engine.dab(point, { ...brush, radius: texelRadius }, erase);
       surface.flush();
       syncHistory();
     },
@@ -398,6 +427,7 @@ export function usePaintSession({
       save,
       beginStroke,
       strokeTo,
+      dabAt,
       endStroke,
       /** All per-material canvases of the session (null before `start()`). */
       surfaces: surfacesRef,
@@ -427,6 +457,7 @@ export function usePaintSession({
       save,
       beginStroke,
       strokeTo,
+      dabAt,
       endStroke,
       changedCount,
       budgetHit,

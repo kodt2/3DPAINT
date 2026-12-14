@@ -74,6 +74,9 @@ class ModelUploaded(EventBase):
     original_file_name: str = Field(alias="originalFileName", min_length=1)
     size_bytes: int = Field(alias="sizeBytes", ge=0)
     content_type: str = Field(alias="contentType", min_length=1)
+    # Step 6.5c-3a: "analysis" runs UV analysis only (no S3 writes, no
+    # preview rebuild, no status change); "full" or None = normal processing.
+    reprocess: str | None = Field(default=None, alias="reprocess")
 
 
 class BoundingBox(BaseModel):
@@ -108,6 +111,7 @@ class ModelProcessed(EventBase):
     # "none" | "symmetric" | "strong": the UI picks the wording from this, so
     # the thresholds live in one place (Processing config).
     uv_overlap_level: str | None = Field(default=None, alias="uvOverlapLevel")
+    reprocess: str | None = Field(default=None, alias="reprocess")
 
 
 class TextureTarget(BaseModel):

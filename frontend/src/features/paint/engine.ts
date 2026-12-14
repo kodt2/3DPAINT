@@ -267,6 +267,14 @@ export class PaintEngine {
   private readonly limit: number;
   private dirty: DirtyRect | null = null;
   private strokeActive = false;
+  /**
+   * Per-stroke coverage mask (step 6.5c-3b): prevents overlapping dabs inside
+   * ONE stroke from accumulating past the configured brush opacity (for both
+   * brush and eraser). Allocated lazily on `beginStroke()` and released on
+   * `endStroke()`.
+   */
+  private strokeMask: Float32Array | null = null;
+  private strokeBase: Uint8ClampedArray | null = null;
   /** Change counter: lets the viewer upload the texture only when needed. */
   revision = 0;
 
@@ -320,15 +328,96 @@ export class PaintEngine {
       this.undoStack.shift();
     }
     this.redoStack = [];
+    this.strokeBase = new Uint8ClampedArray(this.buffer.pixels);
+    this.strokeMask = new Float32Array(this.buffer.width * this.buffer.height);
   }
 
   endStroke(): void {
     this.strokeActive = false;
+    this.strokeBase = null;
+    this.strokeMask = null;
   }
 
   /**
-   * Paints a segment from `from` to `to` (texel coordinates) with the brush.
-   * A zero-length segment still stamps one dab (a click paints a dot).
+   * Stamps one dab using the stroke mask when a stroke is active (so repeated
+   * overlapping dabs never exceed `brush.opacity`).
+   */
+  private applyDab(
+    cx: number,
+    cy: number,
+    brush: BrushSettings,
+    erase: boolean,
+  ): DirtyRect | null {
+    if (!this.strokeActive || !this.strokeMask || !this.strokeBase) {
+      return erase
+        ? eraseDab(this.buffer, this.original, cx, cy, brush.radius)
+        : stampDab(this.buffer, cx, cy, brush);
+    }
+
+    const radius = Math.max(0.5, brush.radius);
+    const x0 = Math.max(0, Math.floor(cx - radius));
+    const y0 = Math.max(0, Math.floor(cy - radius));
+    const x1 = Math.min(this.buffer.width - 1, Math.ceil(cx + radius));
+    const y1 = Math.min(this.buffer.height - 1, Math.ceil(cy + radius));
+    if (x0 > x1 || y0 > y1) {
+      return null;
+    }
+
+    const inner = radius * Math.min(1, Math.max(0, brush.hardness));
+    const opacity = Math.min(1, Math.max(0, brush.opacity));
+    const color = erase ? null : parseColor(brush.color);
+    const pixels = this.buffer.pixels;
+    const base = this.strokeBase;
+    const mask = this.strokeMask;
+    const original = this.original.pixels;
+    const width = this.buffer.width;
+
+    for (let y = y0; y <= y1; y += 1) {
+      for (let x = x0; x <= x1; x += 1) {
+        const dx = x + 0.5 - cx;
+        const dy = y + 0.5 - cy;
+        const distance = Math.hypot(dx, dy);
+        if (distance > radius) {
+          continue;
+        }
+
+        let coverage = 1;
+        if (distance > inner) {
+          const t = (radius - distance) / Math.max(0.0001, radius - inner);
+          coverage = t * t * (3 - 2 * t);
+        }
+
+        const pixelIndex = y * width + x;
+        const prevCoverage = mask[pixelIndex];
+        if (coverage <= prevCoverage) {
+          continue;
+        }
+        mask[pixelIndex] = coverage;
+
+        const alpha = coverage * opacity;
+        const index = pixelIndex * 4;
+        if (erase) {
+          for (let channel = 0; channel < 4; channel += 1) {
+            const from = original[index + channel];
+            const start = base[index + channel];
+            pixels[index + channel] = start + (from - start) * alpha;
+          }
+        } else if (color) {
+          pixels[index] = base[index] + (color[0] - base[index]) * alpha;
+          pixels[index + 1] = base[index + 1] + (color[1] - base[index + 1]) * alpha;
+          pixels[index + 2] = base[index + 2] + (color[2] - base[index + 2]) * alpha;
+          pixels[index + 3] = 255;
+        }
+      }
+    }
+
+    return { x0, y0, x1, y1 };
+  }
+
+  /**
+   * @deprecated Runtime painting never connects two UV points with a straight
+   * line (step 6.5c-3b): it samples in screen space and calls `dab()` per
+   * surface hit. Kept for unit tests of the buffer maths.
    */
   strokeTo(from: { x: number; y: number }, to: { x: number; y: number }, brush: BrushSettings, erase = false): void {
     const distance = Math.hypot(to.x - from.x, to.y - from.y);
@@ -339,20 +428,16 @@ export class PaintEngine {
       const t = steps === 1 ? 1 : step / steps;
       const x = from.x + (to.x - from.x) * t;
       const y = from.y + (to.y - from.y) * t;
-      const rect = erase
-        ? eraseDab(this.buffer, this.original, x, y, brush.radius)
-        : stampDab(this.buffer, x, y, brush);
+      const rect = this.applyDab(x, y, brush, erase);
       this.dirty = mergeRect(this.dirty, rect);
     }
 
     this.revision += 1;
   }
 
-  /** A single dab (used for the first pointerdown of a stroke). */
+  /** A single dab at a surface hit point (used by surface-space strokes). */
   dab(point: { x: number; y: number }, brush: BrushSettings, erase = false): void {
-    const rect = erase
-      ? eraseDab(this.buffer, this.original, point.x, point.y, brush.radius)
-      : stampDab(this.buffer, point.x, point.y, brush);
+    const rect = this.applyDab(point.x, point.y, brush, erase);
     this.dirty = mergeRect(this.dirty, rect);
     this.revision += 1;
   }

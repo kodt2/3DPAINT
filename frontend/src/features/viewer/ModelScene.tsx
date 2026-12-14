@@ -1,9 +1,12 @@
-import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Grid, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { disposeSceneObject } from './scene-dispose';
+import { SurfacePaintController } from '../paint/SurfacePaintController';
+import type { PaintSurfaces } from '../paint/surface';
+import type { Vec2 } from '../paint/surface-stroke';
 
 /**
  * The 3D canvas for /spa/models/:id (step 3c.3).
@@ -30,14 +33,15 @@ interface ModelSceneProps {
   controlsRef: MutableRefObject<OrbitControlsImpl | null>;
   wrapperRef: MutableRefObject<HTMLDivElement | null>;
   onContextLost: () => void;
-  /** Paint mode (step 6.5a): handlers attached to the model, camera damped. */
+  /** Paint mode (step 6.5a / 6.5c-3b): surface-space controller + damped camera. */
   paint?: {
     active: boolean;
-    handlers: {
-      onPointerDown: (event: ThreeEvent<PointerEvent>) => void;
-      onPointerMove: (event: ThreeEvent<PointerEvent>) => void;
-      onPointerUp: () => void;
-    };
+    surfaces: { current: PaintSurfaces | null };
+    screenRadiusPx: number;
+    fallbackTexelRadius: number;
+    onBeginStroke: (materialIndex: number) => void;
+    onDab: (materialIndex: number, texel: Vec2, texelRadius: number) => void;
+    onEndStroke: () => void;
   };
 }
 
@@ -80,15 +84,18 @@ export function ModelScene({
       <CameraFit object={object} controlsRef={controlsRef} />
       <SceneProbe wrapperRef={wrapperRef} />
       <DisposeOnUnmount object={object} />
-      {paint?.active ? (
-        <primitive
+      <primitive object={object} />
+      {paint && (
+        <SurfacePaintController
+          active={paint.active}
           object={object}
-          onPointerDown={paint.handlers.onPointerDown}
-          onPointerMove={paint.handlers.onPointerMove}
-          onPointerUp={paint.handlers.onPointerUp}
+          surfaces={paint.surfaces}
+          screenRadiusPx={paint.screenRadiusPx}
+          fallbackTexelRadius={paint.fallbackTexelRadius}
+          onBeginStroke={paint.onBeginStroke}
+          onDab={paint.onDab}
+          onEndStroke={paint.onEndStroke}
         />
-      ) : (
-        <primitive object={object} />
       )}
       <OrbitControls
         ref={controlsRef}

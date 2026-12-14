@@ -16,4 +16,9 @@ public sealed record ModelUploaded(
     [property: JsonPropertyName("objectKey")] [property: Newtonsoft.Json.JsonProperty("objectKey")] string ObjectKey,
     [property: JsonPropertyName("originalFileName")] [property: Newtonsoft.Json.JsonProperty("originalFileName")] string OriginalFileName,
     [property: JsonPropertyName("sizeBytes")] [property: Newtonsoft.Json.JsonProperty("sizeBytes")] long SizeBytes,
-    [property: JsonPropertyName("contentType")] [property: Newtonsoft.Json.JsonProperty("contentType")] string ContentType);
+    [property: JsonPropertyName("contentType")] [property: Newtonsoft.Json.JsonProperty("contentType")] string ContentType,
+    /// <summary>
+    /// Optional re-run mode (step 6.5c-3a): "analysis" runs UV analysis only
+    /// (no S3 writes, no status change); "full" or null runs normal processing.
+    /// </summary>
+    [property: JsonPropertyName("reprocess")] [property: Newtonsoft.Json.JsonProperty("reprocess")] string? Reprocess = null);

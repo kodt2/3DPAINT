@@ -15,7 +15,7 @@ namespace ThreePaint.Models.Messaging;
 public interface IModelEventPublisher
 {
     /// <summary>Announces that a model is ready for the processing worker.</summary>
-    Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default);
+    Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default, string? reprocess = null);
 
     /// <summary>
     /// Announces that a painted texture became the current version of the

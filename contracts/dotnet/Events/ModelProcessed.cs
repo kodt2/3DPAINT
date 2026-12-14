@@ -48,4 +48,9 @@ public sealed record ModelProcessed(
     /// "none" | "symmetric" | "strong" — the warning level the UI shows. It is
     /// computed in Processing, so the thresholds stay in one place.
     /// </summary>
-    [property: JsonPropertyName("uvOverlapLevel")] [property: Newtonsoft.Json.JsonProperty("uvOverlapLevel")] string? UvOverlapLevel = null);
+    [property: JsonPropertyName("uvOverlapLevel")] [property: Newtonsoft.Json.JsonProperty("uvOverlapLevel")] string? UvOverlapLevel = null,
+    /// <summary>
+    /// Echo of ModelUploaded.reprocess (step 6.5c-3a). When "analysis",
+    /// Models updates only UV fields without changing status or GLB/preview keys.
+    /// </summary>
+    [property: JsonPropertyName("reprocess")] [property: Newtonsoft.Json.JsonProperty("reprocess")] string? Reprocess = null);

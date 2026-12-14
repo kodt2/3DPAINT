@@ -695,15 +695,15 @@ public sealed class RecordingPublisherProxy : IModelEventPublisher
         _recording = recording;
     }
 
-    public async Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default)
+    public async Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default, string? reprocess = null)
     {
         if (_throwing.Armed)
         {
-            await _throwing.PublishUploadedAsync(model, cancellationToken);
+            await _throwing.PublishUploadedAsync(model, cancellationToken, reprocess);
         }
 
         _recording.Record(model);
-        await _massTransit.PublishUploadedAsync(model, cancellationToken);
+        await _massTransit.PublishUploadedAsync(model, cancellationToken, reprocess);
     }
 
     public async Task PublishTextureUpdatedAsync(
@@ -726,7 +726,7 @@ public sealed class ThrowingPublisher
 {
     public bool Armed { get; set; }
 
-    public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default)
+    public Task PublishUploadedAsync(Model model, CancellationToken cancellationToken = default, string? reprocess = null)
         => throw new InvalidOperationException("test: publish failed");
 }
 

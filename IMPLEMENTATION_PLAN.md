@@ -388,6 +388,8 @@ UV→тексел с `texCoord`/`KHR_texture_transform`. E2E `paint-multi.spec.t
 сценарий приёмки «мультиматериал», ручной прогон Марио/Человека-паука
 (кадры `real-*`, таблица в `docs/history/phase-6.md`).
 
+**6.5c-3a (тихий `reanalyze`, защита покраски, `Gss Encryption Mode=Disable`) и 6.5c-3b (кисть по поверхности, локальная плотность, ленивый BVH, маска штриха) — ГОТОВО (2026-12-14).** Ветки: `step/6.5c3a-fixes` (`fe7b203`), `step/6.5c3b-brush-engine` (включает `fe7b203`). Проверено: `make verify` PASS (Models 139/139, Processing 49/49, Gateway 115, vitest 277+), `paint.spec.ts` + `paint-multi.spec.ts` 7/7, ручной прогон Марио/Человека-паука (штрих по поверхности через швы). **`make verify-full` не запускался** (параллельная задача `chore/verify-speed` в `.tmp/wt-verify`).
+
 **NEXT: 6.5c-4** — временная развёртка «1 пиксель → 1 точка поверхности» +
 запекание (нормали/roughness/ao/metallic не переносятся — решение в поправке
 6.5c-1; исходный материал остаётся в версии «Исходная»). Только по команде

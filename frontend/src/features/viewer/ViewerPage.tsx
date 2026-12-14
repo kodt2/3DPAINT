@@ -19,7 +19,7 @@ import { computeModelInfo, type ModelInfo } from './model-info';
 import { DECODE_TIMEOUT_MS } from './viewer-config';
 import { ModelScene } from './ModelScene';
 import { PaintPanel } from '../paint/PaintPanel';
-import { usePaintPointer, usePaintSession } from '../paint/usePaint';
+import { usePaintSession } from '../paint/usePaint';
 import { isWebGLAvailable } from './webgl';
 
 /**
@@ -350,16 +350,6 @@ function ViewerModel({ id }: { id: string }) {
       setRebuilding(true);
     },
   });
-  const paintHandlers = usePaintPointer({
-    // Only while the model can be painted: once a save puts it into Processing
-    // the object on screen is stale, and a stroke would land on a texture the
-    // server is about to replace.
-    active: paint.enabled && canPaint && paint.mode === 'draw',
-    surfaces: paint.surfaces,
-    onBegin: paint.beginStroke,
-    onStroke: paint.strokeTo,
-    onEnd: paint.endStroke,
-  });
 
   /**
    * Entering paint mode always edits the LATEST version (6.5c-2): the brush
@@ -557,7 +547,15 @@ function ViewerModel({ id }: { id: string }) {
                 controlsRef={controlsRef}
                 wrapperRef={wrapperRef}
                 onContextLost={() => setContextLost(true)}
-                paint={{ active: paint.enabled && paint.mode === 'draw', handlers: paintHandlers }}
+                paint={{
+                  active: paint.enabled && canPaint && paint.mode === 'draw',
+                  surfaces: paint.surfaces,
+                  screenRadiusPx: Math.max(4, paint.brush.radius),
+                  fallbackTexelRadius: paint.brush.radius,
+                  onBeginStroke: paint.beginStroke,
+                  onDab: paint.dabAt,
+                  onEndStroke: paint.endStroke,
+                }}
               />
             )}
             {paint.enabled && paint.mode === 'draw' && (
@@ -723,9 +721,8 @@ function BrushCursor({
     if (!wrapper) return undefined;
     const onMove = (event: PointerEvent) => {
       const rect = wrapper.getBoundingClientRect();
-      // Whole texture is assumed to span the model (a hint, not a measurement).
-      const scale = textureWidth && textureWidth > 0 ? rect.width / textureWidth : 1;
-      const diameter = Math.min(240, Math.max(8, radius * 2 * scale));
+      // Matches SurfacePaintController's screen-space radius directly (6.5c-3b).
+      const diameter = Math.min(240, Math.max(8, radius * 2));
       setCursor({
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
