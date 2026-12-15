@@ -18,6 +18,9 @@ import { GlbLoadError, loadGlb, type GlbProgress, type ParsedGlb } from './glb-l
 import { computeModelInfo, type ModelInfo } from './model-info';
 import { DECODE_TIMEOUT_MS } from './viewer-config';
 import { ModelScene } from './ModelScene';
+import { strokeDiagnostics } from '../paint/diagnostics';
+import { paintShapeMode } from '../paint/surface-dab';
+import { StrokeDebugOverlay } from '../paint/StrokeDebugOverlay';
 import { PaintPanel } from '../paint/PaintPanel';
 import { usePaintSession } from '../paint/usePaint';
 import { isWebGLAvailable } from './webgl';
@@ -552,11 +555,40 @@ function ViewerModel({ id }: { id: string }) {
                   surfaces: paint.surfaces,
                   screenRadiusPx: Math.max(4, paint.brush.radius),
                   fallbackTexelRadius: paint.brush.radius,
+                  hardness: paint.brush.hardness,
+                  shapeMode: paintShapeMode(),
                   onBeginStroke: paint.beginStroke,
                   onDab: paint.dabAt,
+                  onDabShaped: paint.dabShapedAt,
                   onEndStroke: paint.endStroke,
+                  onTraceStart: (viewport) => {
+                    const textures: Record<number, { width: number; height: number }> = {};
+                    for (const surface of paint.surfaces.current?.list ?? []) {
+                      textures[surface.materialIndex] = {
+                        width: surface.width,
+                        height: surface.height,
+                      };
+                    }
+                    strokeDiagnostics.begin({
+                      model: model?.name ?? id,
+                      viewport,
+                      brush: {
+                        color: paint.brush.color,
+                        opacity: paint.brush.opacity,
+                        hardness: paint.brush.hardness,
+                        size: paint.brush.radius,
+                        erase: paint.erase,
+                      },
+                      textures,
+                    });
+                  },
+                  onTraceSample: (trace) => strokeDiagnostics.sample(trace),
+                  onTraceEnd: () => strokeDiagnostics.end(),
                 }}
               />
+            )}
+            {paint.enabled && paint.mode === 'draw' && strokeDiagnostics.enabled && (
+              <StrokeDebugOverlay diagnostics={strokeDiagnostics} />
             )}
             {paint.enabled && paint.mode === 'draw' && (
               <BrushCursor

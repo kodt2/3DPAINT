@@ -73,6 +73,44 @@ async function cleanup(page: Page, id: string) {
   });
 }
 
+test.describe('stroke diagnostics (6.5c-3c)', () => {
+  test('a dragged stroke is recorded dab by dab and the JSON replays', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const { panel, canvas, model } = await enterPaintMode(page, DESKTOP);
+    // The recorder is opt-in: with ?paintDebug=1 the viewer reloads with it on.
+    await page.goto(page.url().replace(/\?.*$/, '') + '?paintDebug=1');
+    await canvas.waitFor({ state: 'visible', timeout: 60_000 });
+    await page.getByRole('button', { name: 'Рисовать' }).click();
+    await expect(panel.getByTestId('paint-debug-panel')).toBeVisible();
+
+    const box = (await canvas.boundingBox())!;
+    const y = box.y + box.height * 0.5;
+    await page.mouse.move(box.x + box.width * 0.5, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 20; step += 1) {
+      await page.mouse.move(box.x + box.width * (0.5 + step * 0.01), y + step);
+    }
+    await page.mouse.up();
+
+    // A stroke is a SEQUENCE of dabs: the old inline-callback bug stopped after
+    // the pointerdown dab, which this assertion now catches.
+    const dots = await page.locator('[data-testid="paint-debug-overlay"] circle').count();
+    expect(dots).toBeGreaterThan(5);
+
+    await panel.getByRole('button', { name: 'Скопировать диагностику последнего штриха' }).click();
+    const json = await page.evaluate(() => navigator.clipboard.readText());
+    const parsed = JSON.parse(json);
+    expect(parsed.version).toBe(1);
+    expect(parsed.stroke.dabs.length).toBe(dots);
+    expect(parsed.stroke.dabs.length).toBeGreaterThan(5);
+    expect(parsed.stroke.textures).toBeTruthy();
+    expect(JSON.stringify(parsed)).not.toContain('data:image');
+
+    await cleanup(page, model.id);
+  });
+});
+
 test.describe('paint mode layout (6.5c-2)', () => {
   test('desktop: the panel is a column beside the scene and never covers its centre', async ({
     page,

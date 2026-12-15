@@ -1,9 +1,10 @@
 /* eslint-disable react-hooks/set-state-in-effect -- the version list is fetched
  * imperatively after a save; the panel mirrors an external resource. */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { PaintSession } from './usePaint';
 import { BRUSH_PRESETS } from './surface';
 import { listTextureVersions, type TextureVersion } from './paint-api';
+import { strokeDiagnostics } from './diagnostics';
 import './paint.css';
 
 /**
@@ -335,7 +336,49 @@ export function PaintPanel({
           </ol>
         )}
       </div>
+
+      {strokeDiagnostics.enabled && <StrokeDebugPanel />}
     </section>
+  );
+}
+
+/**
+ * `?paintDebug=1` helper (step 6.5c-3c): shows how many strokes are recorded and
+ * copies the last one as JSON to the clipboard. Numbers only, no images.
+ */
+function StrokeDebugPanel() {
+  const state = useSyncExternalStore(strokeDiagnostics.subscribe, strokeDiagnostics.getSnapshot);
+  const [copied, setCopied] = useState<'idle' | 'ok' | 'fail'>('idle');
+  const last = state.strokes.length > 0 ? state.strokes[state.strokes.length - 1] : null;
+
+  return (
+    <div className="paint-debug" data-testid="paint-debug-panel">
+      <h3>Диагностика кисти</h3>
+      <p className="paint-muted">
+        Штрихов в буфере: {state.strokes.length}. Отпечатков в последнем:{' '}
+        {last ? last.dabs.length + (last.dropped ? ` (+${last.dropped} сверх лимита)` : '') : 0}.
+      </p>
+      <button
+        type="button"
+        className="paint-tool"
+        disabled={!last}
+        onClick={() => {
+          void strokeDiagnostics.copyLast().then((ok) => setCopied(ok ? 'ok' : 'fail'));
+        }}
+      >
+        Скопировать диагностику последнего штриха
+      </button>
+      {copied === 'ok' && (
+        <span className="paint-saved" role="status">
+          JSON в буфере обмена
+        </span>
+      )}
+      {copied === 'fail' && (
+        <span className="paint-error" role="alert">
+          Не удалось скопировать
+        </span>
+      )}
+    </div>
   );
 }
 

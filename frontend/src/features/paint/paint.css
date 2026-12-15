@@ -531,3 +531,30 @@ body.paint-cursor canvas {
   background: rgba(251, 191, 36, 0.08);
   color: var(--text);
 }
+
+/* Debug overlay + panel (step 6.5c-3c, only with ?paintDebug=1). */
+.paint-debug-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.paint-debug-dab {
+  fill: rgb(0 240 255 / 60%);
+}
+
+.paint-debug-dab-gap {
+  fill: rgb(255 138 76 / 85%);
+}
+
+.paint-debug {
+  border-top: 1px solid var(--glass-border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
