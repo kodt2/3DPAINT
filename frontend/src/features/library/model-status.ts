@@ -32,6 +32,11 @@ export const NON_RETRYABLE_FAILURE_CODES: ReadonlySet<string> = new Set([
   // Paint slice 1 (ADR 0010 §9): the same file/texture cannot succeed by retry.
   'texture_invalid',
   'texture_target_missing',
+  // Atlas flow (ADR 0027): the same model either fits the limits or needs a
+  // different model — retrying it cannot succeed.
+  'atlas_too_large',
+  'atlas_unsupported_feature',
+  'atlas_invalid',
 ]);
 
 export function canRetryFailedModel(failureCode: string | null | undefined): boolean {
