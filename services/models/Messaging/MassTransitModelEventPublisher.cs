@@ -32,4 +32,14 @@ public sealed class MassTransitModelEventPublisher : IModelEventPublisher
         CancellationToken cancellationToken = default) =>
         _publishEndpoint.Publish(
             EventFactory.TextureUpdated(model, textures, Guid.NewGuid()), cancellationToken);
+
+    public Task PublishAtlasRequestedAsync(
+        Model model,
+        ModelAtlas atlas,
+        int maxAtlasSize,
+        int maxTriangles,
+        CancellationToken cancellationToken = default) =>
+        _publishEndpoint.Publish(
+            EventFactory.AtlasRequested(model, atlas, maxAtlasSize, maxTriangles, Guid.NewGuid()),
+            cancellationToken);
 }

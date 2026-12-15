@@ -65,6 +65,11 @@ public class ModelRetryService : IModelRetryService
         // same file — the texture or the model has to change.
         "texture_invalid",
         "texture_target_missing",
+        // Atlas flow (ADR 0027): the unwrap either fits in the limits or needs
+        // a different model; retrying the same file cannot help.
+        "atlas_too_large",
+        "atlas_unsupported_feature",
+        "atlas_invalid",
     };
 
     private readonly AppDbContext _context;

@@ -439,6 +439,16 @@ namespace ThreePaint.Models.Controllers
                 _context.ModelTextures.RemoveRange(textures);
             }
 
+            // Step 6.5d-4a (ADR 0027): the atlas rows carry the baked PNG keys,
+            // so they must go with the model (the objects were deleted above).
+            var atlases = await _context.ModelAtlases
+                .Where(a => a.model_id == model.id)
+                .ToListAsync(cancellationToken);
+            if (atlases.Count > 0)
+            {
+                _context.ModelAtlases.RemoveRange(atlases);
+            }
+
             _context.Models.Remove(model);
             await _context.SaveChangesAsync(cancellationToken);
             return NoContent();

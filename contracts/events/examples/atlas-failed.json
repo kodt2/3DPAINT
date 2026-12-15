@@ -1,0 +1,11 @@
+{
+  "eventId": "b1c2d3e4-f506-4a17-8b29-3c4d5e6f7081",
+  "correlationId": "1c9a7f30-5c62-4f4b-b0f5-7c1f0f5a2d33",
+  "occurredAt": "2026-12-14T12:00:02Z",
+  "schemaVersion": 1,
+  "modelId": "3b7f2c9e-8d41-4a52-9f01-6c2f5a7e9b10",
+  "ownerId": "9d2c4b1a-0e3f-4a7c-8b51-2f6d9c0a4e77",
+  "atlasVersion": 1,
+  "code": "atlas_unsupported_feature",
+  "reason": "Модель содержит морф-таргеты: временная развёртка для неё пока не поддерживается."
+}

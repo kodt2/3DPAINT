@@ -18,9 +18,20 @@
 ### Топология (broker-side контракт)
 - **vhost:** `3dpaint` (единственный; default vhost не используется).
 - **Обменники** (topic, durable, по одному на тип события): `ModelUploaded`,
-  `ModelProcessed`, `ModelProcessingFailed`; позже `TextureUpdated`,
+  `ModelProcessed`, `ModelProcessingFailed`, `TextureUpdated` (6.5c-1),
+  `AtlasRequested`, `AtlasReady`, `AtlasFailed` (6.5d-4a, ADR 0027); позже
   `AiJobRequested`, `AiJobCompleted`, `AiJobFailed` — добавляются тем же
   способом. Имя обменника = имя события = routing key.
+- **Очереди и bindings для атласа (6.5d-4a):** `AtlasRequested` →
+  `processing.inbox` (читает воркер), `AtlasReady`/`AtlasFailed` →
+  `models.inbox` (читает Models). Права `models`/`processing` расширены
+  регэкспом `^Atlas(Requested|Ready|Failed)$`; набор правил — только добавление,
+  обратная совместимость сохраняется.
+- **Важно при изменении:** definitions импортируются брокером при старте, поэтому
+  после правки `infra/rabbitmq/definitions.template.json` уже поднятый брокер
+  нужно **перезапустить** (`docker compose restart rabbitmq`), иначе новые права
+  не применятся и сервис получит `403 ACCESS_REFUSED` на declare нового
+  обменника (поймано на dev-стенде в 6.5d-4a).
 - **Очереди** (durable, classic): `processing.inbox` (bind: `ModelUploaded`),
   `models.inbox` (binds: `ModelProcessed`, `ModelProcessingFailed`). Имя
   очереди сервиса — `<service>.inbox`.

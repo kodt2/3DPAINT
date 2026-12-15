@@ -96,7 +96,7 @@ services:
       # 6.5a moves the pin past the additive ModelTextures migration (paint
       # slice 1). The pin still sits AFTER the irreversible Users/Persons drop,
       # so a routine rebuild can never apply that drop on its own.
-      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261214120200_ModelUvOverlapLevel}
+      MODELS_MIGRATE_TARGET: ${MODELS_MIGRATE_TARGET:-20261215090000_ModelAtlas}
     # The image ENTRYPOINT is [dotnet, ThreePaint.Models.dll]: the command is
     # appended to it (same pattern as auth-migrate).
     command: ["migrate"]
@@ -144,6 +144,12 @@ services:
       # browser -> S3 directly; the API body limit is a fixed 1 MiB guard
       # (same value in the Gateway).
       - MaxUploadBytes=${MAX_UPLOAD_BYTES:-104857600}
+      # Temporary drawing unwrap (step 6.5d-4a, ADR 0027): the ceiling for one
+      # material's atlas (Processing picks the smallest power of two that keeps
+      # the original texel density) and the triangle cap above which the request
+      # is refused with `atlas_too_large` instead of stalling the worker.
+      - ATLAS_MAX_SIZE=${ATLAS_MAX_SIZE:-2048}
+      - ATLAS_MAX_TRIANGLES=${ATLAS_MAX_TRIANGLES:-300000}
       # Accepted upload extensions (comma-separated, step 4.0). Single source
       # of truth: the server-side validation AND the public /api/config read
       # this same value, so the SPA and the server can never disagree. Default
@@ -494,6 +500,13 @@ services:
       - MAX_TEXTURE_DIMENSION=${MAX_TEXTURE_DIMENSION:-4096}
       - MAX_NODE_DEPTH=${MAX_NODE_DEPTH:-128}
       - PARSER_MEMORY_LIMIT_MB=${PARSER_MEMORY_LIMIT_MB:-512}
+      # Temporary drawing unwrap (step 6.5d-4a, ADR 0027): xatlas + numpy bake
+      # in a sandboxed child. The address-space cap is 2 GB because numpy/
+      # OpenBLAS reserve large mappings (1 GB made the child fail with EAGAIN
+      # while the bake itself needed ~330 MB of RSS on a 195k-triangle model).
+      - ATLAS_TIMEOUT_SECONDS=${ATLAS_TIMEOUT_SECONDS:-180}
+      - ATLAS_MEMORY_LIMIT_MB=${ATLAS_MEMORY_LIMIT_MB:-2048}
+      - ATLAS_MAX_TRIANGLES=${ATLAS_MAX_TRIANGLES:-300000}
       - ALLOW_COMPRESSED_GLB=${ALLOW_COMPRESSED_GLB:-true}
       - CHROMIUM_NO_SANDBOX=${CHROMIUM_NO_SANDBOX:-true}
       - THREE_ASSETS_DIR=/app/three-assets

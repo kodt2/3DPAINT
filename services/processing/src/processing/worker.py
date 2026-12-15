@@ -26,11 +26,17 @@ import structlog
 from .config import Settings
 from .events import (
     SCHEMA_VERSION,
+    AtlasFailed,
+    AtlasMetrics,
+    AtlasReady,
+    AtlasRequested,
+    AtlasTarget,
     BoundingBox,
     ModelProcessed,
     ModelProcessingFailed,
     ModelUploaded,
     TextureUpdated,
+    parse_atlas_requested_event,
     parse_texture_event,
     parse_uploaded_event,
 )
@@ -39,12 +45,14 @@ from .glb import GlbLimits
 from .metrics import METRICS
 from .s3 import (
     S3Storage,
+    atlas_glb_key,
+    atlas_texture_key,
     preview_key,
     preview_version_key,
     processed_glb_key,
     processed_version_glb_key,
 )
-from .sandbox import find_chromium_binary, run_sandboxed_task
+from .sandbox import find_chromium_binary, run_atlas_task, run_sandboxed_task
 from .texture import MaterialPaint, RebuildError, rebuild_with_texture
 from .uvanalysis import analyse_glb
 
@@ -91,6 +99,9 @@ class ProcessingWorker:
         if raw == "TextureUpdated":
             await self._handle_texture(body)
             return
+        if raw == "AtlasRequested":
+            await self._handle_atlas(body)
+            return
 
         event = parse_uploaded_event(body)
 
@@ -129,6 +140,11 @@ class ProcessingWorker:
         # first multi-material e2e run.)
         if isinstance(payload, dict) and ("targets" in payload or "textureKey" in payload):
             return "TextureUpdated"
+        # Step 6.5d-4a (ADR 0027): the unwrap request. `sourceGlbKey` is shared
+        # with TextureUpdated on purpose (both rebuild from the original), so the
+        # marker must be `atlasVersion`.
+        if isinstance(payload, dict) and "atlasVersion" in payload:
+            return "AtlasRequested"
         return "ModelUploaded"
 
     async def _handle_texture(self, body: bytes) -> None:
@@ -317,6 +333,152 @@ class ProcessingWorker:
             )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
+
+    async def _handle_atlas(self, body: bytes) -> None:
+        """Build the temporary drawing unwrap and bake the baseColor atlases.
+
+        Step 6.5d-4a (ADR 0027). The unwrap is built from the model's ORIGINAL
+        upload (never from a processed/painted result), stored under its own
+        keys, and reported with ``AtlasReady``/``AtlasFailed``. A failure here
+        never touches the model itself: it only marks the atlas Failed, so a
+        Ready model stays usable on its own UVs.
+        """
+        event = parse_atlas_requested_event(body)
+        workdir = Path(tempfile.mkdtemp(prefix="3dpaint-atlas-"))
+        started = time.perf_counter()
+
+        try:
+            source = workdir / "source.glb"
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(self._download_with_limit, event.source_glb_key, source),
+                    timeout=self._settings.processing_timeout_seconds,
+                )
+            except ValueError as exc:
+                raise ProcessingError(
+                    "atlas_too_large",
+                    f"Файл модели превышает лимит ({self._settings.max_processing_bytes} Б).",
+                ) from exc
+
+            max_atlas_size = event.max_atlas_size or 2048
+            max_triangles = min(
+                event.max_triangles or self._settings.atlas_max_triangles,
+                self._settings.atlas_max_triangles,
+            )
+            timeout = min(
+                self._settings.atlas_timeout_seconds,
+                self._settings.processing_task_timeout_seconds,
+            )
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    run_atlas_task,
+                    source,
+                    workdir,
+                    atlas_version=event.atlas_version,
+                    max_atlas_size=max_atlas_size,
+                    max_triangles=max_triangles,
+                    timeout_seconds=timeout,
+                    memory_limit_mb=self._settings.atlas_memory_limit_mb,
+                ),
+                timeout=self._settings.atlas_timeout_seconds,
+            )
+
+            owner_id = str(event.owner_id)
+            model_id = str(event.model_id)
+            glb_key = atlas_glb_key(owner_id, model_id)
+            await asyncio.to_thread(
+                self._storage.upload_file, result.glb_path, glb_key, "model/gltf-binary"
+            )
+
+            targets: list[AtlasTarget] = []
+            for target in result.targets:
+                material_index = int(target["materialIndex"])
+                png_path = Path(str(target["path"]))
+                key = atlas_texture_key(owner_id, model_id, material_index)
+                await asyncio.to_thread(self._storage.upload_file, png_path, key, "image/png")
+                size_bytes = await asyncio.to_thread(lambda path=png_path: path.stat().st_size)
+                targets.append(
+                    AtlasTarget(
+                        material_index=material_index,
+                        texture_key=key,
+                        width=int(target["width"]),
+                        height=int(target["height"]),
+                        size_bytes=size_bytes,
+                    )
+                )
+
+            ready = AtlasReady(
+                event_id=uuid.uuid4(),
+                correlation_id=event.correlation_id,
+                occurred_at=datetime.now(UTC),
+                schema_version=SCHEMA_VERSION,
+                model_id=event.model_id,
+                owner_id=event.owner_id,
+                atlas_version=event.atlas_version,
+                glb_key=glb_key,
+                targets=targets,
+                metrics=AtlasMetrics(
+                    chart_count=max(1, result.charts),
+                    fill_ratio=min(1.0, max(0.0, result.fill)),
+                    triangle_count=max(1, result.triangles),
+                    bake_ms=result.bake_ms,
+                    total_ms=result.total_ms,
+                ),
+            )
+            await self._publisher.publish(
+                self._settings.atlas_ready_exchange, ready.to_json()
+            )
+
+            total_ms = (time.perf_counter() - started) * 1000.0
+            self._log.info(
+                "atlas_ready",
+                correlation_id=str(event.correlation_id),
+                model_id=model_id,
+                atlas_version=event.atlas_version,
+                materials=len(targets),
+                charts=result.charts,
+                triangles=result.triangles,
+                total_ms=round(total_ms, 1),
+                result="ready",
+            )
+        except ProcessingError as exc:
+            await self._publish_atlas_failed(event, exc.code, exc.message)
+        except TimeoutError:
+            await self._publish_atlas_failed(
+                event, "atlas_timeout", "Построение развёртки превысило лимит времени."
+            )
+        except Exception:
+            self._log.exception("atlas_failed_unexpectedly", model_id=str(event.model_id))
+            await self._publish_atlas_failed(
+                event,
+                "atlas_failed",
+                "Не удалось построить временную развёртку. Попробуйте ещё раз.",
+            )
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    async def _publish_atlas_failed(
+        self, event: AtlasRequested, code: str, reason: str
+    ) -> None:
+        failed = AtlasFailed(
+            event_id=uuid.uuid4(),
+            correlation_id=event.correlation_id,
+            occurred_at=datetime.now(UTC),
+            schema_version=SCHEMA_VERSION,
+            model_id=event.model_id,
+            owner_id=event.owner_id,
+            atlas_version=event.atlas_version,
+            code=code,
+            reason=reason,
+        )
+        await self._publisher.publish(self._settings.atlas_failed_exchange, failed.to_json())
+        self._log.warning(
+            "atlas_failed",
+            correlation_id=str(event.correlation_id),
+            model_id=str(event.model_id),
+            atlas_version=event.atlas_version,
+            code=code,
+        )
 
     async def _publish_texture_failed(self, event: TextureUpdated, code: str, reason: str) -> None:
         failed = ModelProcessingFailed(

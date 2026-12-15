@@ -6,10 +6,17 @@ requires-python = ">=3.12"
 dependencies = [
     "aio-pika>=9.5.0",
     "boto3>=1.35.0",
+    "numpy>=2.0",
+    "pillow>=11.0.0",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
     "structlog>=24.4.0",
     "websockets>=17.4",
+    # Temporary drawing unwrap (step 6.5d-4a, ADR 0027): MIT, prebuilt wheels
+    # for cp310-cp314 manylinux x86_64/aarch64 — nothing is compiled at build
+    # time, so the Processing image stays reproducible and its size grows by
+    # ~0.5 MB (wheel) plus numpy (~20 MB).
+    "xatlas==0.0.11",
 ]
 
 [dependency-groups]
@@ -18,7 +25,6 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "ruff>=0.8.0",
-    "pillow>=11.0.0",
 ]
 
 [build-system]

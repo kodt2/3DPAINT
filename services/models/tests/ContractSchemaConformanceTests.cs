@@ -126,6 +126,9 @@ public sealed class ContractSchemaConformanceTests
             typeof(ModelProcessed),
             typeof(ModelProcessingFailed),
             typeof(TextureUpdated),
+            typeof(AtlasRequested),
+            typeof(AtlasReady),
+            typeof(AtlasFailed),
         };
         var listed = events.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray();
         Assert.Equal(published.Select(t => t.Name).OrderBy(n => n).ToArray(), listed);

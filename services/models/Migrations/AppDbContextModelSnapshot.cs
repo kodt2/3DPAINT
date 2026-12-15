@@ -361,6 +361,56 @@ namespace ThreePaint.Models.Migrations
                     b.ToTable("ModelTextures");
                 });
 
+            modelBuilder.Entity("ThreePaint.Models.Entities.ModelAtlas", b =>
+                {
+                    b.Property<Guid>("id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("atlas_version")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("created_at")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("failure_code")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("failure_reason")
+                        .HasColumnType("text");
+
+                    b.Property<string>("glb_key")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("metrics")
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("model_id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("targets")
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTime>("updated_at")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("id");
+
+                    b.HasIndex("model_id", "atlas_version")
+                        .IsUnique();
+
+                    b.HasIndex("model_id", "status");
+
+                    b.ToTable("ModelAtlases");
+                });
+
             modelBuilder.Entity("ThreePaint.Models.Entities.ProcessedEvent", b =>
                 {
                     b.Property<string>("event_id")

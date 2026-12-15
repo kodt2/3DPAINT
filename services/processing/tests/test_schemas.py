@@ -14,13 +14,16 @@ from typing import Any
 
 import jsonschema
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from processing.broker import AioPikaPublisher
 from processing.events import (
     EVENT_SCHEMAS,
     MESSAGE_TYPE_NAMESPACE,
     SCHEMA_VERSION,
+    AtlasFailed,
+    AtlasReady,
+    AtlasRequested,
     ModelProcessed,
     ModelProcessingFailed,
     ModelUploaded,
@@ -34,6 +37,9 @@ MODELS = {
     "ModelProcessed": ModelProcessed,
     "ModelProcessingFailed": ModelProcessingFailed,
     "TextureUpdated": TextureUpdated,
+    "AtlasRequested": AtlasRequested,
+    "AtlasReady": AtlasReady,
+    "AtlasFailed": AtlasFailed,
 }
 
 
@@ -64,6 +70,9 @@ def test_every_event_has_a_schema_and_a_model() -> None:
             "ModelProcessed",
             "ModelProcessingFailed",
             "TextureUpdated",
+            "AtlasRequested",
+            "AtlasReady",
+            "AtlasFailed",
         }
     )
     for name in EVENT_SCHEMAS:
@@ -106,11 +115,11 @@ def test_schema_types_match_the_model_annotations(name: str) -> None:
             elif expected == "integer":
                 assert "int" in annotation, (name, alias, annotation)
             elif expected == "object":
-                assert "BoundingBox" in annotation or "dict" in annotation, (
-                    name,
-                    alias,
-                    annotation,
-                )
+                # A nested contract record (BoundingBox, AtlasMetrics, ...):
+                # any pydantic model, never a bare dict, so the schema shape is
+                # enforced instead of "some object".
+                nested = field.annotation
+                assert issubclass(nested, BaseModel), (name, alias, annotation)
 
 
 @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.name)

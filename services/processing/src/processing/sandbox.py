@@ -510,6 +510,161 @@ def reap_orphan_browsers(proc_root: Path = _PROC) -> int:
     return reaped
 
 
+_ATLAS_CHILD_CODE = """
+import json, resource, sys, traceback
+from pathlib import Path
+from processing.uvbake import AtlasError, bake_atlas
+
+req = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+mem = int(req.get("memory_limit_mb", 0))
+if mem > 0:
+    limit = mem * 1024 * 1024
+    cur_soft, cur_hard = resource.getrlimit(resource.RLIMIT_AS)
+    target = limit if cur_hard == resource.RLIM_INFINITY else min(limit, cur_hard)
+    resource.setrlimit(resource.RLIMIT_AS, (target, target))
+try:
+    result = bake_atlas(
+        Path(req["source"]),
+        Path(req["output_dir"]),
+        atlas_version=int(req["atlas_version"]),
+        max_atlas_size=int(req["max_atlas_size"]),
+        max_triangles=int(req["max_triangles"]),
+    )
+    out = {
+        "ok": True,
+        "glb_path": str(result.glb_path),
+        "triangles": result.triangle_count,
+        "charts": result.chart_count,
+        "fill": result.fill_ratio,
+        "bake_ms": result.bake_ms,
+        "total_ms": result.total_ms,
+        "targets": [
+            {
+                "materialIndex": t.material_index,
+                "path": str(t.png_path),
+                "width": t.width,
+                "height": t.height,
+            }
+            for t in result.targets
+        ],
+    }
+except AtlasError as exc:
+    out = {"ok": False, "code": exc.code, "reason": exc.message}
+except (MemoryError, OSError):
+    out = {"ok": False, "code": "atlas_memory", "reason": "Развёртке не хватило памяти."}
+except Exception as exc:
+    import traceback
+    traceback.print_exc()
+    out = {
+        "ok": False,
+        "code": "atlas_failed",
+        "reason": f"Не удалось построить развёртку ({exc.__class__.__name__}).",
+    }
+Path(sys.argv[2]).write_text(json.dumps(out))
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class AtlasTaskResult:
+    """Outcome of the sandboxed unwrap+bake child."""
+
+    glb_path: Path
+    targets: list[dict[str, object]]
+    triangles: int
+    charts: int
+    fill: float
+    bake_ms: float
+    total_ms: float
+
+
+def run_atlas_task(
+    source: Path,
+    workdir: Path,
+    *,
+    atlas_version: int,
+    max_atlas_size: int,
+    max_triangles: int,
+    timeout_seconds: float,
+    memory_limit_mb: int,
+) -> AtlasTaskResult:
+    """Unwraps + bakes in a separate process (ADR 0027, the 6.2 sandbox rules).
+
+    The child gets RLIMIT_AS (a hostile model cannot eat the worker's memory) and
+    is killed on timeout; it reports a stable ``atlas_*`` code for every failure,
+    which the worker turns into an ``AtlasFailed`` event. ``xatlas`` and the
+    numpy rasteriser are CPU/RAM heavy, so this is exactly the kind of work the
+    sandbox exists for.
+    """
+    from .worker import ProcessingError
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    request_file = workdir / "atlas_req.json"
+    output_file = workdir / "atlas_out.json"
+    request_file.write_text(
+        json.dumps(
+            {
+                "source": str(source),
+                "output_dir": str(workdir),
+                "atlas_version": atlas_version,
+                "max_atlas_size": max_atlas_size,
+                "max_triangles": max_triangles,
+                "memory_limit_mb": memory_limit_mb,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    started = time.perf_counter()
+    # NOTE: no `start_new_session=True` here. The bake child is a single Python
+    # process (no grandchildren), and a new session forces the fork() code path
+    # of subprocess. `run_atlas_task` runs in a worker THREAD (asyncio.to_thread)
+    # and a fork from a multithreaded process crashed the child with a glibc
+    # "pthread_mutex_lock ... robust" assertion. Without a new session Python
+    # uses posix_spawn, which is safe from threads; `kill()` is enough.
+    process = subprocess.Popen(
+        [sys.executable, "-c", _ATLAS_CHILD_CODE, str(request_file), str(output_file)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        _stdout, stderr = process.communicate(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired as exc:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        process.wait(timeout=5)
+        raise ProcessingError(
+            "atlas_timeout", "Построение временной развёртки превысило лимит времени."
+        ) from exc
+    if stderr and not output_file.is_file():
+        detail = stderr.decode("utf-8", "replace")[:2000]
+        print(f"[sandbox] atlas child stderr: {detail}", file=sys.stderr)
+
+    if not output_file.is_file():
+        # Killed by the OOM killer / crashed: the address-space cap is the most
+        # likely reason (a 195k-triangle model needs ~330 MB).
+        code = "atlas_memory" if process.returncode in (-9, -11, 137, 139) else "atlas_failed"
+        raise ProcessingError(code, "Процесс развёртки завершился без результата.")
+
+    payload = json.loads(output_file.read_text(encoding="utf-8"))
+    if not payload.get("ok"):
+        raise ProcessingError(
+            str(payload.get("code", "atlas_failed")),
+            str(payload.get("reason", "Не удалось построить временную развёртку.")),
+        )
+
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    del elapsed_ms  # the child reports its own timing (measured inside the bake)
+    return AtlasTaskResult(
+        glb_path=Path(payload["glb_path"]),
+        targets=list(payload["targets"]),
+        triangles=int(payload["triangles"]),
+        charts=int(payload["charts"]),
+        fill=float(payload["fill"]),
+        bake_ms=float(payload["bake_ms"]),
+        total_ms=float(payload["total_ms"]),
+    )
+
+
 def run_sandboxed_task(
     glb_path: Path,
     workdir: Path,

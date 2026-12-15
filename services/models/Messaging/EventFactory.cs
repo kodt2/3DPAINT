@@ -56,6 +56,25 @@ public static class EventFactory
     }
 
     /// <summary>
+    /// The AtlasRequested event for a model whose temporary unwrap was just
+    /// queued (step 6.5d-4a, ADR 0027). The unwrap is always built from the
+    /// ORIGINAL upload, never from a processed/painted result: the baked
+    /// atlases must sample the untouched texture.
+    /// </summary>
+    public static AtlasRequested AtlasRequested(
+        Model model, ModelAtlas atlas, int maxAtlasSize, int maxTriangles, Guid correlationId) => new(
+        EventId: Guid.NewGuid(),
+        CorrelationId: correlationId,
+        OccurredAt: DateTimeOffset.UtcNow,
+        SchemaVersion: MessagingOptions.SchemaVersion,
+        ModelId: model.id,
+        OwnerId: ParseOwner(model),
+        SourceGlbKey: model.original_object_key,
+        AtlasVersion: atlas.atlas_version,
+        MaxAtlasSize: maxAtlasSize,
+        MaxTriangles: maxTriangles);
+
+    /// <summary>
     /// The owner id is a GUID for every model created by the presigned flow
     /// (the Auth <c>sub</c>). Legacy rows carry numeric-string owners
     /// (orphaned since 4.3b) and can never reach this path — they are Ready.

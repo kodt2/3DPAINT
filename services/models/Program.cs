@@ -160,6 +160,9 @@ builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
 
         x.AddConsumer<ModelProcessedConsumer>();
         x.AddConsumer<ModelProcessingFailedConsumer>();
+        // Step 6.5d-4a (ADR 0027): the temporary drawing unwrap result.
+        x.AddConsumer<AtlasReadyConsumer>();
+        x.AddConsumer<AtlasFailedConsumer>();
 
         x.UsingRabbitMq((context, cfg) =>
         {
@@ -190,6 +193,13 @@ builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
             // Paint slice 1 (ADR 0010): the same topic-exchange pattern.
             cfg.Message<TextureUpdated>(m => m.SetEntityName(MessagingOptions.TextureUpdatedExchange));
             cfg.Publish<TextureUpdated>(p => p.ExchangeType = "topic");
+            // Step 6.5d-4a (ADR 0027): unwrap request/response events.
+            cfg.Message<AtlasRequested>(m => m.SetEntityName(MessagingOptions.AtlasRequestedExchange));
+            cfg.Message<AtlasReady>(m => m.SetEntityName(MessagingOptions.AtlasReadyExchange));
+            cfg.Message<AtlasFailed>(m => m.SetEntityName(MessagingOptions.AtlasFailedExchange));
+            cfg.Publish<AtlasRequested>(p => p.ExchangeType = "topic");
+            cfg.Publish<AtlasReady>(p => p.ExchangeType = "topic");
+            cfg.Publish<AtlasFailed>(p => p.ExchangeType = "topic");
 
             cfg.ReceiveEndpoint(MessagingOptions.ModelsQueue, endpoint =>
             {
@@ -207,6 +217,10 @@ builder.Services.AddScoped<IModelRetryService, ModelRetryService>();
 
                 endpoint.ConfigureConsumer<ModelProcessedConsumer>(context);
                 endpoint.ConfigureConsumer<ModelProcessingFailedConsumer>(context);
+                // Step 6.5d-4a (ADR 0027): the unwrap result comes back to the
+                // same models.inbox queue.
+                endpoint.ConfigureConsumer<AtlasReadyConsumer>(context);
+                endpoint.ConfigureConsumer<AtlasFailedConsumer>(context);
             });
         });
     });
@@ -219,6 +233,7 @@ builder.Services.AddScoped<PendingModelCleanupService>();
 builder.Services.AddHostedService<PendingModelCleanupWorker>();
 builder.Services.AddScoped<StaleProcessingCleanupService>();
 builder.Services.AddHostedService<StaleProcessingCleanupWorker>();
+builder.Services.AddScoped<IAtlasService, AtlasService>();
 builder.Services.AddScoped<ThreePaint.Models.Workers.TextureRetentionService>();
 builder.Services.AddHostedService<ThreePaint.Models.Workers.TextureRetentionWorker>();
 

@@ -167,11 +167,14 @@ def analyse_glb(
                 max_cells=max_cells if max_cells > 0 else max(2_000_000, grid * grid * 4),
             )
             if coverage > 0 and sampled:
-                # The area sum is measured on the sampled set; scale it back to
-                # the whole primitive so the ratio is size-independent.
-                scale = len(sampled) / len(triangles) if triangles else 0.0
-                total_area = area_sum / scale if scale else 0.0
-                worst_ratio = max(worst_ratio, total_area / coverage)
+                # Both numbers come from the SAME sampled subset, so the ratio is
+                # already independent of the sample size. Scaling the area up to
+                # the whole primitive (the previous behaviour) divided the ratio
+                # by the sampling factor and inflated every model above
+                # max_triangles: Spider-Man read 6.3 while its true per-material
+                # ratio is ~1.0 (its baked atlas reads 1.0 — found by the
+                # 6.5d-4a acceptance run).
+                worst_ratio = max(worst_ratio, area_sum / coverage)
             total_triangles += len(triangles)
             total_sampled += len(sampled)
 

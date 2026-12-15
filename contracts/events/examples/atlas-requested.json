@@ -1,0 +1,12 @@
+{
+  "eventId": "6f1f0b6e-3a1f-4a5b-9c1e-2b7f5d0c8e11",
+  "correlationId": "1c9a7f30-5c62-4f4b-b0f5-7c1f0f5a2d33",
+  "occurredAt": "2026-12-14T12:00:00Z",
+  "schemaVersion": 1,
+  "modelId": "3b7f2c9e-8d41-4a52-9f01-6c2f5a7e9b10",
+  "ownerId": "9d2c4b1a-0e3f-4a7c-8b51-2f6d9c0a4e77",
+  "sourceGlbKey": "9d2c4b1a-0e3f-4a7c-8b51-2f6d9c0a4e77/3b7f2c9e-8d41-4a52-9f01-6c2f5a7e9b10/original/mario.glb",
+  "atlasVersion": 1,
+  "maxAtlasSize": 2048,
+  "maxTriangles": 300000
+}

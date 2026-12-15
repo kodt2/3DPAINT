@@ -719,6 +719,23 @@ public sealed class RecordingPublisherProxy : IModelEventPublisher
         _recording.Record(model);
         await _massTransit.PublishTextureUpdatedAsync(model, textures, cancellationToken);
     }
+
+    public async Task PublishAtlasRequestedAsync(
+        Model model,
+        ModelAtlas atlas,
+        int maxAtlasSize,
+        int maxTriangles,
+        CancellationToken cancellationToken = default)
+    {
+        if (_throwing.Armed)
+        {
+            throw new InvalidOperationException("test: publish failed");
+        }
+
+        _recording.Record(model);
+        await _massTransit.PublishAtlasRequestedAsync(
+            model, atlas, maxAtlasSize, maxTriangles, cancellationToken);
+    }
 }
 
 /// <summary>A publisher that fails the way a broken S3/SMTP/broker call would.</summary>

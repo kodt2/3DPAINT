@@ -98,6 +98,14 @@ if [ "$ready" -eq 0 ]; then
     ) >/tmp/acceptance-multi.log 2>&1
   check "multi-material: two canvases, split shared atlas, UV warning" $?
 
+  # Step 6.5d-4a (ADR 0027): the temporary drawing unwrap. POST /atlas on a
+  # tiled model is idempotent, Processing builds it in the background, the atlas
+  # becomes Ready with metrics, and the MODEL stays untouched (its own tiled
+  # UVs are what «Исходная» keeps).
+  (cd frontend && env "${e2e_env[@]}" npx playwright test e2e/atlas.spec.ts \
+    ) >/tmp/acceptance-atlas.log 2>&1
+  check "temporary unwrap: request -> Ready, idempotent, model untouched" $?
+
   # Orphans AFTER the happy paths deleted their models: every remaining object
   # must be referenced by a row, and every row that must have an object must
   # find one (a Failed row legitimately has none: a rejected upload is deleted

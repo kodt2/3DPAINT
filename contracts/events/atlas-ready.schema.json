@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://3dpaint.local/contracts/events/atlas-ready.schema.json",
+  "title": "AtlasReady",
+  "description": "Event: the temporary drawing unwrap and its baked baseColor atlases are stored (step 6.5d-4a, ADR 0027). Publisher: Processing, consumer: Models (moves ModelAtlas Pending -> Ready).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "correlationId",
+    "occurredAt",
+    "schemaVersion",
+    "modelId",
+    "ownerId",
+    "atlasVersion",
+    "glbKey",
+    "targets",
+    "metrics"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "modelId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ownerId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "atlasVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "glbKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "S3 key of the atlas GLB: the same model geometry with the new unwrap in TEXCOORD_0 and the baked atlases as baseColor textures (processed/atlas/model.glb). The original UVs are NOT kept in this file (the «Исходная» version keeps them)."
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "description": "One entry per material that has a baseColor atlas (materials without a texture are baked to a solid baseColorFactor only when they take part in painting; untouched materials are not listed).",
+      "items": {
+        "type": "object",
+        "required": ["materialIndex", "textureKey", "width", "height", "sizeBytes"],
+        "properties": {
+          "materialIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Index in the GLB `materials` array."
+          },
+          "textureKey": {
+            "type": "string",
+            "minLength": 1,
+            "description": "S3 key of the atlas PNG ({ownerId}/{modelId}/textures/atlas/m{materialIndex}.png)."
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "description": "Numbers the UI shows and the docs quote (ADR 0027 §2.3).",
+      "required": ["chartCount", "fillRatio", "triangleCount", "bakeMs", "totalMs"],
+      "properties": {
+        "chartCount": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Total number of islands (charts) across all materials."
+        },
+        "fillRatio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Mean atlas fill ratio (painted texels / atlas texels, padding included)."
+        },
+        "triangleCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bakeMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

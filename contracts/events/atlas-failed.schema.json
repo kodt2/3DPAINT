@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://3dpaint.local/contracts/events/atlas-failed.schema.json",
+  "title": "AtlasFailed",
+  "description": "Event: the temporary drawing unwrap could not be built (step 6.5d-4a, ADR 0027). Publisher: Processing, consumer: Models (moves ModelAtlas Pending -> Failed with the code the UI explains).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "correlationId",
+    "occurredAt",
+    "schemaVersion",
+    "modelId",
+    "ownerId",
+    "atlasVersion",
+    "code",
+    "reason"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "modelId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ownerId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "atlasVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "code": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable failure code from contracts/events/failure-codes.json (atlas_*)."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "User-facing explanation in Russian (never a stack trace)."
+    }
+  },
+  "additionalProperties": false
+}

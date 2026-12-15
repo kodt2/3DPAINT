@@ -76,6 +76,30 @@
     "texture_rebuild_failed": {
       "retryable": true,
       "source": "processing"
+    },
+    "atlas_too_large": {
+      "retryable": false,
+      "source": "processing"
+    },
+    "atlas_unsupported_feature": {
+      "retryable": false,
+      "source": "processing"
+    },
+    "atlas_timeout": {
+      "retryable": true,
+      "source": "processing"
+    },
+    "atlas_memory": {
+      "retryable": true,
+      "source": "processing"
+    },
+    "atlas_invalid": {
+      "retryable": false,
+      "source": "processing"
+    },
+    "atlas_failed": {
+      "retryable": true,
+      "source": "processing"
     }
   }
 }

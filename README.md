@@ -106,6 +106,8 @@ docker compose -f infra/compose.yml -f infra/compose.override.yml logs -f proces
 | `PROCESSING_FAKE` | `false` (по умолчанию) — реальный разбор и рендер; `true` — фейковый процессор (отладка) |
 | `TEXTURES__MAXUPLOADBYTES` / `TEXTURES__MAXDIMENSION` / `TEXTURES__KEEP` | лимиты Paint (16 МБ, 2048, 20 версий) |
 | `MAX_PAINTED_MATERIALS` / `MAX_PAINT_VERSION_BYTES` | Paint 6.5c-3: сколько материалов можно покрасить за одно сохранение (8) и суммарный предел текстур версии (64 МБ) |
+| `ATLAS_MAX_SIZE` / `ATLAS_MAX_TRIANGLES` | Временная развёртка (6.5d-4a, ADR 0027): потолок атласа одного материала (2048; Processing берёт наименьшую степень двойки, при которой плотность текселей не хуже исходной) и предел треугольников модели (300 000) — выше `POST /api/models/{id}/atlas` отвечает 409 `atlas_too_large` |
+| `ATLAS_TIMEOUT_SECONDS` / `ATLAS_MEMORY_LIMIT_MB` | Тот же шаг, Processing: таймаут запекания (180 с) и лимит адресного пространства дочернего процесса (2048 МБ; numpy резервирует большие маппинги, при 1024 МБ процесс падал с `EAGAIN`) |
 | `MAX_PAINT_TARGETS` (Processing) / `UV_TILED_THRESHOLD` / `UV_OVERLAP_THRESHOLD` / `UV_OVERLAP_STRONG_THRESHOLD` / `UV_ANALYSIS_MAX_TRIANGLES` | защита воркера при пересборке (8 целей) и пороги анализа UV (0.05 / 2 / 5 / 20000 треугольников); `make reanalyze-models` запускает тихий пересчёт UV-флагов (без записи в S3 и смены статуса); `make reanalyze-models-full` — полную пересборку (покрашенные модели пересобираются из последней Applied-версии) |
 | `PROCESSING_METRICS_INTERVAL_SECONDS` | период строки `processing_metrics` в логе (60) |
 | `PROCESSING_MAX_TASKS` | защитный клапан: завершить воркер после N задач (0 — выключено) |

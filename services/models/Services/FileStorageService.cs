@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using ThreePaint.Models.Entities;
 using ThreePaint.Models.Options;
 using Microsoft.EntityFrameworkCore;
@@ -87,11 +88,50 @@ public class FileStorageService : IFileStorageService
     /// Texture rows are removed by the cascade, so their keys are collected
     /// here BEFORE the database delete.
     /// </summary>
+    /// <summary>
+    /// S3 keys of the baked atlas PNGs stored as jsonb on <see cref="ModelAtlas"/>
+    /// (ADR 0027). A malformed document is not an error here: the model is being
+    /// deleted and a broken row must not block the delete.
+    /// </summary>
+    private static IEnumerable<string> AtlasTargetKeys(string? targetsJson)
+    {
+        if (string.IsNullOrWhiteSpace(targetsJson))
+        {
+            yield break;
+        }
+
+        List<AtlasTextureTarget>? parsed = null;
+        try
+        {
+            parsed = JsonSerializer.Deserialize<List<AtlasTextureTarget>>(
+                targetsJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException)
+        {
+            yield break;
+        }
+
+        foreach (var target in parsed ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(target.textureKey))
+            {
+                yield return target.textureKey;
+            }
+        }
+    }
+
     public async Task DeleteFileAsync(Model model, CancellationToken cancellationToken = default)
     {
         var textureKeys = await _context.ModelTextures
             .Where(t => t.model_id == model.id)
             .Select(t => new { t.object_key, t.glb_key, t.preview_key })
+            .ToListAsync(cancellationToken);
+
+        // Step 6.5d-4a (ADR 0027): the temporary unwrap keeps its own GLB and
+        // one baked atlas per material; they die with the model.
+        var atlases = await _context.ModelAtlases
+            .Where(a => a.model_id == model.id)
+            .Select(a => new { a.glb_key, a.targets })
             .ToListAsync(cancellationToken);
 
         var keys = new List<string> { model.original_object_key };
@@ -113,6 +153,18 @@ public class FileStorageService : IFileStorageService
             if (!string.IsNullOrWhiteSpace(row.preview_key))
             {
                 keys.Add(row.preview_key);
+            }
+        }
+
+        foreach (var atlas in atlases)
+        {
+            if (!string.IsNullOrWhiteSpace(atlas.glb_key))
+            {
+                keys.Add(atlas.glb_key);
+            }
+            foreach (var target in AtlasTargetKeys(atlas.targets))
+            {
+                keys.Add(target);
             }
         }
 

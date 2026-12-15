@@ -249,4 +249,17 @@ public sealed class FakeProcessorPublisher : IModelEventPublisher
         _processor.EnqueueTexture(model.id, textures[0].version);
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// The unwrap is built by the real Processing worker (xatlas + bake). The
+    /// stand never fakes a Ready atlas: the tests drive the status transitions
+    /// explicitly, so an accidental "atlas is ready" cannot hide a missing
+    /// event in production.
+    /// </summary>
+    public Task PublishAtlasRequestedAsync(
+        Model model,
+        ModelAtlas atlas,
+        int maxAtlasSize,
+        int maxTriangles,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

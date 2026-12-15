@@ -38,6 +38,12 @@ EVENT_SCHEMAS: dict[str, str] = {
     "ModelProcessed": "model-processed.schema.json",
     "ModelProcessingFailed": "model-processing-failed.schema.json",
     "TextureUpdated": "texture-updated.schema.json",
+    # Step 6.5d-4a: the temporary drawing unwrap (ADR 0027). AtlasRequested is
+    # consumed here; AtlasReady/AtlasFailed are produced here (the same models
+    # are used by the conformance test in both directions).
+    "AtlasRequested": "atlas-requested.schema.json",
+    "AtlasReady": "atlas-ready.schema.json",
+    "AtlasFailed": "atlas-failed.schema.json",
 }
 
 
@@ -156,6 +162,68 @@ class ModelProcessingFailed(EventBase):
     reason: str = Field(min_length=1)
 
 
+class AtlasRequested(EventBase):
+    """``AtlasRequested``: build the temporary drawing unwrap (ADR 0027).
+
+    Settings the worker must honour: ``maxAtlasSize`` (Models picks it from the
+    user's limits; the worker still chooses the SMALLEST power of two that keeps
+    the original texel density) and ``maxTriangles`` (a hard cap above which the
+    request fails with ``atlas_too_large`` instead of burning minutes).
+    """
+
+    model_id: uuid.UUID = Field(alias="modelId")
+    owner_id: uuid.UUID = Field(alias="ownerId")
+    source_glb_key: str = Field(alias="sourceGlbKey", min_length=1)
+    atlas_version: int = Field(alias="atlasVersion", ge=1)
+    max_atlas_size: int | None = Field(default=None, alias="maxAtlasSize", ge=1024, le=4096)
+    max_triangles: int | None = Field(default=None, alias="maxTriangles", ge=1000)
+
+
+class AtlasTarget(BaseModel):
+    """One material's baked atlas PNG."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    material_index: int = Field(alias="materialIndex", ge=0)
+    texture_key: str = Field(alias="textureKey", min_length=1)
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    size_bytes: int = Field(alias="sizeBytes", ge=1)
+
+
+class AtlasMetrics(BaseModel):
+    """Numbers the UI shows (ADR 0027 §2.3)."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    chart_count: int = Field(alias="chartCount", ge=1)
+    fill_ratio: float = Field(alias="fillRatio", ge=0, le=1)
+    triangle_count: int = Field(alias="triangleCount", ge=1)
+    bake_ms: float = Field(alias="bakeMs", ge=0)
+    total_ms: float = Field(alias="totalMs", ge=0)
+
+
+class AtlasReady(EventBase):
+    """``AtlasReady``: the unwrap GLB and the baked atlases are stored."""
+
+    model_id: uuid.UUID = Field(alias="modelId")
+    owner_id: uuid.UUID = Field(alias="ownerId")
+    atlas_version: int = Field(alias="atlasVersion", ge=1)
+    glb_key: str = Field(alias="glbKey", min_length=1)
+    targets: list[AtlasTarget] = Field(min_length=1)
+    metrics: AtlasMetrics
+
+
+class AtlasFailed(EventBase):
+    """``AtlasFailed``: the unwrap could not be built (stable ``atlas_*`` code)."""
+
+    model_id: uuid.UUID = Field(alias="modelId")
+    owner_id: uuid.UUID = Field(alias="ownerId")
+    atlas_version: int = Field(alias="atlasVersion", ge=1)
+    code: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+
 def parse_uploaded_event(body: bytes) -> ModelUploaded:
     """Parse a ``ModelUploaded`` message.
 
@@ -168,6 +236,22 @@ def parse_uploaded_event(body: bytes) -> ModelUploaded:
         event = ModelUploaded.model_validate(payload)
     except ValidationError as exc:
         raise InvalidEventError(f"invalid ModelUploaded event: {exc}") from exc
+
+    if event.schema_version != SCHEMA_VERSION:
+        raise InvalidEventError(
+            f"unsupported schemaVersion {event.schema_version} (expected {SCHEMA_VERSION})"
+        )
+
+    return event
+
+
+def parse_atlas_requested_event(body: bytes) -> AtlasRequested:
+    """Parse an ``AtlasRequested`` message (same rules as ModelUploaded)."""
+    payload = _decode(body)
+    try:
+        event = AtlasRequested.model_validate(payload)
+    except ValidationError as exc:
+        raise InvalidEventError(f"invalid AtlasRequested event: {exc}") from exc
 
     if event.schema_version != SCHEMA_VERSION:
         raise InvalidEventError(
