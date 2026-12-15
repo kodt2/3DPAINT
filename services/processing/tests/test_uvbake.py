@@ -493,6 +493,36 @@ async def test_atlas_requested_publishes_atlas_failed_for_a_bad_file() -> None:
     assert storage.uploads == []
 
 
+@pytest.mark.asyncio
+async def test_invalid_atlas_event_is_rejected_for_the_dlq() -> None:
+    """A malformed AtlasRequested must raise InvalidEventError (broker -> DLQ).
+
+    A message that can never succeed must not be retried: the broker layer turns
+    InvalidEventError into a dead letter, exactly like the upload contract does.
+    """
+    from processing.events import InvalidEventError
+
+    storage = _Storage(_mirrored_glb())
+    publisher = _Publisher()
+    worker = ProcessingWorker(Settings(PROCESSING_FAKE=True), storage, publisher)  # type: ignore[arg-type]
+
+    payload = {
+        "eventId": str(uuid.uuid4()),
+        "correlationId": str(uuid.uuid4()),
+        "occurredAt": datetime.now(UTC).isoformat(),
+        "schemaVersion": 1,
+        "modelId": str(uuid.uuid4()),
+        "ownerId": str(uuid.uuid4()),
+        # sourceGlbKey intentionally missing.
+        "atlasVersion": 1,
+    }
+
+    with pytest.raises(InvalidEventError):
+        await worker.handle(json.dumps(payload).encode())
+
+    assert publisher.events == []
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
