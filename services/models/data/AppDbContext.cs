@@ -77,6 +77,21 @@ public class AppDbContext : DbContext
             entity.HasIndex(f => new { f.model_id, f.version }).IsDescending(false, true);
         });
 
+        modelBuilder.Entity<ModelAtlas>(entity =>
+        {
+            // Step 6.5d-4a (ADR 0027): one unwrap per (model, algorithm version).
+            // The unwrap is built once and reused by every paint version; a new
+            // algorithm version is a new row, never an in-place rewrite.
+            entity.Property(f => f.status).HasConversion<string>().HasMaxLength(16);
+            entity.Property(f => f.glb_key).HasMaxLength(500);
+            entity.Property(f => f.failure_code).HasMaxLength(50);
+            entity.Property(f => f.targets).HasColumnType("jsonb");
+            entity.Property(f => f.metrics).HasColumnType("jsonb");
+            entity.HasIndex(f => new { f.model_id, f.atlas_version }).IsUnique();
+            // The hot query: "the atlas of this model" and the pending sweep.
+            entity.HasIndex(f => new { f.model_id, f.status });
+        });
+
         modelBuilder.Entity<ProcessedEvent>(entity =>
         {
             // eventId is the primary key: a duplicate delivery violates it and
@@ -100,6 +115,7 @@ public class AppDbContext : DbContext
     // of ARCHITECTURE.md §4.2.
     public DbSet<Model> Models => Set<Model>();
     public DbSet<ModelTexture> ModelTextures => Set<ModelTexture>();
+    public DbSet<ModelAtlas> ModelAtlases => Set<ModelAtlas>();
 
     /// <summary>
     /// Consumer idempotency markers (step 6.1, ADR 0023): written in the same

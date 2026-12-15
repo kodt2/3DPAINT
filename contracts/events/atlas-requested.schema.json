@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://3dpaint.local/contracts/events/atlas-requested.schema.json",
+  "title": "AtlasRequested",
+  "description": "Event: build the temporary drawing unwrap (ModelAtlas) of a model (step 6.5d-4a, ADR 0027). Publisher: Models (Outbox, after the ModelAtlas row is Pending), consumer: Processing. The unwrap is built ONCE per (model, atlasVersion) and stored: every later paint version references the same atlas, so rollback/undo stay coherent.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "correlationId",
+    "occurredAt",
+    "schemaVersion",
+    "modelId",
+    "ownerId",
+    "sourceGlbKey",
+    "atlasVersion"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique id of the event; idempotency key for consumers."
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Correlation id of the request/event chain."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "modelId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ownerId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceGlbKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "S3 key of the model's ORIGINAL GLB; the unwrap is always built from the untouched upload, never from a processed/painted result."
+    },
+    "atlasVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Algorithm version of the unwrap/bake. Bumped when the algorithm changes; an atlas is immutable for its version."
+    },
+    "maxAtlasSize": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1024,
+      "maximum": 4096,
+      "description": "Upper bound for the atlas of one material (power of two). Chosen by Models from the user's limits; Processing still picks the SMALLEST size that keeps the original texel density and never exceeds this."
+    },
+    "maxTriangles": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1000,
+      "description": "Hard cap on the model's triangle count for this request; above it the worker fails with atlas_too_large instead of spending minutes."
+    }
+  },
+  "additionalProperties": false
+}

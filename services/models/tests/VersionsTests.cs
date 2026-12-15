@@ -283,5 +283,7 @@ public sealed class VersionsTests : IAsyncLifetime
         public bool CanDownloadProcessed => false;
         public int MaxPaintedMaterials => 8;
         public long MaxPaintVersionBytes => 64L * 1024 * 1024;
+        public int MaxAtlasSize => 2048;
+        public int MaxAtlasTriangles => 300_000;
     }
 }

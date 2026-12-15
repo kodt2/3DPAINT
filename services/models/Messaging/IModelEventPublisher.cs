@@ -27,4 +27,16 @@ public interface IModelEventPublisher
         Model model,
         IReadOnlyList<ModelTexture> textures,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Asks Processing to build the temporary drawing unwrap of the model
+    /// (step 6.5d-4a, ADR 0027). Must be published in the same transaction as
+    /// the <see cref="ModelAtlas"/> row (EF Outbox, ADR 0023).
+    /// </summary>
+    Task PublishAtlasRequestedAsync(
+        Model model,
+        ModelAtlas atlas,
+        int maxAtlasSize,
+        int maxTriangles,
+        CancellationToken cancellationToken = default);
 }

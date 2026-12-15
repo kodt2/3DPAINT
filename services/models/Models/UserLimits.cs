@@ -41,6 +41,23 @@ public interface IUserLimits
     /// case 4 bytes/px). <c>MAX_PAINT_VERSION_BYTES</c>, default 64 MB.
     /// </summary>
     long MaxPaintVersionBytes { get; }
+
+    /// <summary>
+    /// Upper bound for the temporary drawing unwrap's atlas of ONE material
+    /// (step 6.5d-4a, ADR 0027). Processing picks the smallest power of two
+    /// that keeps the original texel density and never exceeds this:
+    /// <c>ATLAS_MAX_SIZE</c>, default 2048 (4096 only for a confirmed
+    /// premium case, TECH_DEBT).
+    /// </summary>
+    int MaxAtlasSize { get; }
+
+    /// <summary>
+    /// Models above this triangle count cannot be unwrapped in a reasonable
+    /// time (the Spider-Man fixture: 195k triangles ≈ 68 s and 327 MB), so the
+    /// request is refused with <c>atlas_too_large</c> instead of stalling the
+    /// worker: <c>ATLAS_MAX_TRIANGLES</c>, default 300 000.
+    /// </summary>
+    int MaxAtlasTriangles { get; }
 }
 
 /// <summary>Single-tariff implementation backed by <see cref="TextureOptions"/>.</summary>
@@ -68,6 +85,13 @@ public sealed class DefaultUserLimits : IUserLimits
         MaxPaintVersionBytes = long.TryParse(configuration["MAX_PAINT_VERSION_BYTES"], out var paintBytes) && paintBytes > 0
             ? paintBytes
             : 64L * 1024 * 1024;
+        MaxAtlasSize = int.TryParse(configuration["ATLAS_MAX_SIZE"], out var atlasSize) && atlasSize >= 1024
+            ? Math.Min(4096, atlasSize)
+            : 2048;
+        MaxAtlasTriangles =
+            int.TryParse(configuration["ATLAS_MAX_TRIANGLES"], out var atlasTriangles) && atlasTriangles > 0
+                ? atlasTriangles
+                : 300_000;
     }
 
     public long MaxUploadBytes { get; }
@@ -78,4 +102,6 @@ public sealed class DefaultUserLimits : IUserLimits
     public bool CanDownloadProcessed { get; }
     public int MaxPaintedMaterials { get; }
     public long MaxPaintVersionBytes { get; }
+    public int MaxAtlasSize { get; }
+    public int MaxAtlasTriangles { get; }
 }

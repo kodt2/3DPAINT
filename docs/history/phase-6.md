@@ -856,3 +856,50 @@ UA-дефолт (белый при светлой теме ОС), а `color` о�
 - Ограничения прототипа: morph targets, `COLOR_0`, sparse accessors и внешние
   URI-изображения не покрыты; 1 968 чартов у одного материала Паука — мелкие
   острова и видимые швы при атласе 1024.
+
+---
+
+## 6.5d-4a: контракт и Processing временной развёртки (2026-12-15)
+
+- **Контракт:** `AtlasRequested` (Models → Processing: модель, владелец, ключ
+  оригинального GLB, версия алгоритма, потолок атласа, лимит треугольников),
+  `AtlasReady` (Processing → Models: ключ atlas-GLB, атласы по материалам с
+  размерами, метрики), `AtlasFailed` (стабильный `atlas_*` код + текст для UI).
+  Схемы + примеры + C#-записи + pydantic, конформанс-тесты с обеих сторон;
+  `failure-codes.json` пополнен `atlas_too_large`/`atlas_unsupported_feature`/
+  `atlas_invalid` (не retryable) и `atlas_timeout`/`atlas_memory`/`atlas_failed`.
+- **Топология (ADR 0023):** обменники `Atlas*`, bindings `AtlasRequested` →
+  `processing.inbox`, `AtlasReady`/`AtlasFailed` → `models.inbox`, права
+  `models`/`processing` расширены. Найден и записан нюанс: definitions
+  применяются при старте брокера, поэтому уже поднятый dev-стенд после правки
+  шаблона получает `403 ACCESS_REFUSED` (TD-75).
+- **Models:** `ModelAtlas` (Pending/Ready/Failed, `atlas_version`, ключ GLB,
+  `targets`/`metrics` в jsonb, дата; уникальность `(model_id, atlas_version)`),
+  миграция `20261215090000_ModelAtlas` (пин в compose и в `.env.example`),
+  `POST /api/models/{id}/atlas` (идемпотентно: Ready/Pending возвращаются,
+  Failed перезапускается; 409 `model_not_ready`, `atlas_requires_uv`,
+  `atlas_too_large`), `GET /api/models/{id}/atlas` (404 `atlas_missing`),
+  консьюмеры `AtlasReady`/`AtlasFailed` с идемпотентностью по `eventId`,
+  каскадное удаление строк и объектов S3 (`processed/atlas/model.glb`,
+  `textures/atlas/m{idx}.png`). UserLimits: `ATLAS_MAX_SIZE=2048`,
+  `ATLAS_MAX_TRIANGLES=300000`.
+- **Processing:** `src/processing/uvbake.py` — xatlas 0.0.11 (MIT, колесо
+  540 КБ, без сборки) + numpy + pillow в рантайме; развёртка **по материалу**
+  (иначе примитивы одного материала перекрываются: ratio 2.545 → 1.0);
+  запекание baseColor по барицентрике с `KHR_texture_transform`/REPEAT; размер
+  атласа — наименьшая степень двойки из {1024, 2048, 4096}, при которой
+  плотность не хуже исходной (потолок из события); padding 8/16; сплошной цвет
+  из `baseColorFactor` для материалов без текстуры; отказы
+  `atlas_unsupported_feature` (морф-таргеты, sparse, `COLOR_0`, внешние
+  изображения, сжатая геометрия); GLB без `TEXCOORD_1`, атласы WebP q90 внутри;
+  песочница `run_atlas_task` (RLIMIT_AS 2 ГБ, таймаут 180 с, `posix_spawn`).
+  Метрики Марио: 3 122 tri, 228 чартов, атласы 1024², ratio 1.0, 2.0 с, GLB
+  608 КБ; Паук: 195 498 tri, 10 атласов (1024/2048), ratio 1.0, ~68 с, 40 МБ.
+- **Исправление метрики:** `uv_overlap_ratio` больше не масштабирует площадь к
+  полному набору треугольников при покрытии по выборке — Паук 6.323 → **2.487**
+  (`symmetric`), Марио/шлем без изменений (ADR 0010, поправка 6.5d-4a).
+- **Проверки:** `pytest` 84 (uvbake: синтетика, Марио, Паук, песочница,
+  воркер), Models 153 (8 новых atlas-тестов: идемпотентность, 404/409,
+  консьюмеры, каскад), E2E `atlas.spec.ts` на dev-стенде (запрос → Ready за
+  10 с, модель остаётся Ready и со своими tiled-UV), образ Processing
+  1.29 → 1.41 ГБ и запекание Марио внутри образа (2 с).

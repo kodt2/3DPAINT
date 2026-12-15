@@ -74,6 +74,19 @@ class Settings(BaseSettings):
     uv_overlap_threshold: float = Field(default=2.0, alias="UV_OVERLAP_THRESHOLD")
     uv_overlap_strong_threshold: float = Field(default=5.0, alias="UV_OVERLAP_STRONG_THRESHOLD")
     uv_max_triangles: int = Field(default=20_000, alias="UV_ANALYSIS_MAX_TRIANGLES")
+    # Temporary drawing unwrap (step 6.5d-4a, ADR 0027): a 195k-triangle model
+    # measured 68 s and 327 MB, so the bake runs in its own sandboxed child with
+    # a generous timeout and an address-space cap (the caller may pass a lower
+    # triangle cap; this is the worker's own safety net).
+    atlas_timeout_seconds: float = Field(default=180.0, alias="ATLAS_TIMEOUT_SECONDS")
+    # 2 GB of ADDRESS SPACE, not of RSS: numpy/OpenBLAS reserve large mappings,
+    # so 1 GB made xatlas fail with EAGAIN ("Resource temporarily unavailable")
+    # in roughly half of the runs while the bake itself needed ~330 MB RSS.
+    atlas_memory_limit_mb: int = Field(default=2048, alias="ATLAS_MEMORY_LIMIT_MB")
+    atlas_max_triangles: int = Field(default=300_000, alias="ATLAS_MAX_TRIANGLES")
+    # Exchanges the worker publishes to (ADR 0023: one topic exchange per event).
+    atlas_ready_exchange: str = Field(default="AtlasReady", alias="ATLAS_READY_EXCHANGE")
+    atlas_failed_exchange: str = Field(default="AtlasFailed", alias="ATLAS_FAILED_EXCHANGE")
 
     # --- operations -------------------------------------------------------
     health_port: int = Field(default=8080, alias="HEALTH_PORT")

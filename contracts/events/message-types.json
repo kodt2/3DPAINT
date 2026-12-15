@@ -6,6 +6,9 @@
     "ModelUploaded": "urn:message:ThreePaint.Contracts.Events:ModelUploaded",
     "ModelProcessed": "urn:message:ThreePaint.Contracts.Events:ModelProcessed",
     "ModelProcessingFailed": "urn:message:ThreePaint.Contracts.Events:ModelProcessingFailed",
-    "TextureUpdated": "urn:message:ThreePaint.Contracts.Events:TextureUpdated"
+    "TextureUpdated": "urn:message:ThreePaint.Contracts.Events:TextureUpdated",
+    "AtlasRequested": "urn:message:ThreePaint.Contracts.Events:AtlasRequested",
+    "AtlasReady": "urn:message:ThreePaint.Contracts.Events:AtlasReady",
+    "AtlasFailed": "urn:message:ThreePaint.Contracts.Events:AtlasFailed"
   }
 }

@@ -31,6 +31,21 @@ def preview_version_key(owner_id: str, model_id: str, version: int, ext: str = "
     return f"{owner_id}/{model_id}/preview/v{version}/preview.{ext}"
 
 
+def atlas_glb_key(owner_id: str, model_id: str) -> str:
+    """Atlas GLB of the temporary drawing unwrap (step 6.5d-4a, ADR 0027).
+
+    One per model: the unwrap is built once and every paint version references
+    it, so the key has no version suffix (the algorithm version lives in the DB
+    row and in the file name of the bake source, not in the key).
+    """
+    return f"{owner_id}/{model_id}/processed/atlas/model.glb"
+
+
+def atlas_texture_key(owner_id: str, model_id: str, material_index: int) -> str:
+    """Baked atlas PNG of one material (lossless; the GLB carries WebP q90)."""
+    return f"{owner_id}/{model_id}/textures/atlas/m{material_index}.png"
+
+
 def preview_key(owner_id: str, model_id: str, ext: str = "webp") -> str:
     """Object key of the preview image of the model (ARCHITECTURE.md §4.3)."""
     return f"{owner_id}/{model_id}/preview/preview.{ext}"

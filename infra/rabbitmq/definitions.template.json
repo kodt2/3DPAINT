@@ -28,16 +28,16 @@
     {
       "user": "models",
       "vhost": "3dpaint",
-      "configure": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
-      "write": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
-      "read": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$"
+      "configure": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^Atlas(Requested|Ready|Failed)$|^3dpaint\\.dlx$",
+      "write": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^Atlas(Requested|Ready|Failed)$|^3dpaint\\.dlx$",
+      "read": "^models\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^Atlas(Requested|Ready|Failed)$|^3dpaint\\.dlx$"
     },
     {
       "user": "processing",
       "vhost": "3dpaint",
-      "configure": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
-      "write": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$",
-      "read": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^3dpaint\\.dlx$"
+      "configure": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^Atlas(Requested|Ready|Failed)$|^3dpaint\\.dlx$",
+      "write": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^Atlas(Requested|Ready|Failed)$|^3dpaint\\.dlx$",
+      "read": "^processing\\.inbox.*$|^Model(Uploaded|Processed|ProcessingFailed)$|^TextureUpdated$|^Atlas(Requested|Ready|Failed)$|^3dpaint\\.dlx$"
     }
   ],
   "exchanges": [
@@ -79,6 +79,33 @@
     },
     {
       "name": "ModelProcessingFailed",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "AtlasRequested",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "AtlasReady",
+      "vhost": "3dpaint",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "AtlasFailed",
       "vhost": "3dpaint",
       "type": "topic",
       "durable": true,
@@ -170,6 +197,30 @@
       "destination": "models.inbox.dlq",
       "destination_type": "queue",
       "routing_key": "models.inbox",
+      "arguments": {}
+    },
+    {
+      "source": "AtlasRequested",
+      "vhost": "3dpaint",
+      "destination": "processing.inbox",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    },
+    {
+      "source": "AtlasReady",
+      "vhost": "3dpaint",
+      "destination": "models.inbox",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    },
+    {
+      "source": "AtlasFailed",
+      "vhost": "3dpaint",
+      "destination": "models.inbox",
+      "destination_type": "queue",
+      "routing_key": "#",
       "arguments": {}
     }
   ],

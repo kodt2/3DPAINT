@@ -28,6 +28,12 @@ public class MessagingOptions
     public const string ProcessedExchange = "ModelProcessed";
     public const string FailedExchange = "ModelProcessingFailed";
     public const string TextureUpdatedExchange = "TextureUpdated";
+    // Step 6.5d-4a (ADR 0027): the temporary drawing unwrap. The atlas build is
+    // a separate request/response pair, not a ModelProcessed: it never changes
+    // the model status, so a failed unwrap cannot make a Ready model unusable.
+    public const string AtlasRequestedExchange = "AtlasRequested";
+    public const string AtlasReadyExchange = "AtlasReady";
+    public const string AtlasFailedExchange = "AtlasFailed";
 
     /// <summary>Schema version of the events this service produces/consumes (§7.1).</summary>
     public const int SchemaVersion = 1;

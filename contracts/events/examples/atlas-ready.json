@@ -1,0 +1,33 @@
+{
+  "eventId": "0a5b6c7d-1e2f-4a3b-8c9d-0e1f2a3b4c5d",
+  "correlationId": "1c9a7f30-5c62-4f4b-b0f5-7c1f0f5a2d33",
+  "occurredAt": "2026-12-14T12:00:05Z",
+  "schemaVersion": 1,
+  "modelId": "3b7f2c9e-8d41-4a52-9f01-6c2f5a7e9b10",
+  "ownerId": "9d2c4b1a-0e3f-4a7c-8b51-2f6d9c0a4e77",
+  "atlasVersion": 1,
+  "glbKey": "9d2c4b1a-0e3f-4a7c-8b51-2f6d9c0a4e77/3b7f2c9e-8d41-4a52-9f01-6c2f5a7e9b10/processed/atlas/model.glb",
+  "targets": [
+    {
+      "materialIndex": 0,
+      "textureKey": "9d2c4b1a-0e3f-4a7c-8b51-2f6d9c0a4e77/3b7f2c9e-8d41-4a52-9f01-6c2f5a7e9b10/textures/atlas/m0.png",
+      "width": 1024,
+      "height": 1024,
+      "sizeBytes": 194431
+    },
+    {
+      "materialIndex": 1,
+      "textureKey": "9d2c4b1a-0e3f-4a7c-8b51-2f6d9c0a4e77/3b7f2c9e-8d41-4a52-9f01-6c2f5a7e9b10/textures/atlas/m1.png",
+      "width": 1024,
+      "height": 1024,
+      "sizeBytes": 438145
+    }
+  ],
+  "metrics": {
+    "chartCount": 228,
+    "fillRatio": 0.685,
+    "triangleCount": 3122,
+    "bakeMs": 1261.8,
+    "totalMs": 2850.8
+  }
+}
