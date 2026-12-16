@@ -368,20 +368,19 @@ function ViewerModel({ id }: { id: string }) {
 
   /**
    * Tiling / overlapping UV warning (step 6.5c-3, ADR 0010 поправка 6.5c-3).
-   * Two levels with different texts: >2 is "symmetric paint is possible",
-   * >5 is "strong overlap" (thresholds are the server's, from ModelDto).
+   * One deliberately soft text for both levels (step 6.5e decision): >2 means
+   * "a stroke may repeat", >5 means "the same texels are shared by many
+   * triangles". The user cannot act differently on the two numbers, and the
+   * measured ratio is an exact number only up to the server's triangle budget
+   * (UV_ANALYSIS_MAX_TRIANGLES), so the text must not promise precision.
    */
   const uvWarning = useMemo(() => {
     // The level is computed server-side (UV_OVERLAP_THRESHOLD=2,
     // UV_OVERLAP_STRONG_THRESHOLD=5), so the numbers live in one place.
     const messages: string[] = [];
-    if (model?.uvOverlapLevel === 'strong') {
+    if (model?.uvOverlapLevel === 'strong' || model?.uvOverlapLevel === 'symmetric') {
       messages.push(
-        'У модели сильно перекрывающаяся развёртка: штрих может появиться в нескольких местах сразу.',
-      );
-    } else if (model?.uvOverlapLevel === 'symmetric') {
-      messages.push(
-        'У модели перекрывающаяся (возможно, симметричная) развёртка: штрих может появиться и в зеркальной части модели.',
+        'У модели перекрывающаяся (возможно, симметричная) развёртка: штрих может появиться в нескольких местах модели, в том числе в зеркальной части.',
       );
     }
     if (model?.uvTiled) {

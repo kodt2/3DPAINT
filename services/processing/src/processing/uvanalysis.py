@@ -20,6 +20,25 @@ deterministically by stride, never randomly) and at most ``max_cells`` rasterise
 cells. So the answer for a 150k-triangle model is stable between runs and the
 worker cannot be stalled by a hostile file.
 
+Step 6.5e — the ratio is measured on the WHOLE model by default. Sampling was
+not just imprecise, it was biased low: the covered-cell denominator shrinks much
+slower than the summed area when only part of the overlapping triangles take
+part, so a 20 000-triangle cap read Spider-Man as 2.487 while the exact value is
+5.615 (the AS-IS scaling, which divided by the sampling factor on a *different*
+grid, read 6.323). Measured on real fixtures at 1024² (ADR 0010, поправка 6.5e):
+
+    exact (195 498 tri)            5.615     7.2 s   137 MB
+    sample 100 000 per primitive   5.615     7.1 s
+    sample  50 000 per primitive   5.531    -1.5 %
+    sample  20 000 per primitive   2.487   -56 %
+    stratified 20 000 (proportional) 1.316 -77 %
+    AS-IS (scaled, per-primitive area) 6.323 +12.6 % (different sample, 1024²)
+
+``max_triangles`` is therefore a MODEL-wide budget, split between primitives in
+proportion to their triangle counts, and the default (300 000) sits above every
+model we have seen, so the reported number is exact. Above the budget the value
+is a lower bound (the UI text stays deliberately soft for that reason).
+
 The cell budget follows the grid (``4 * grid * grid`` by default, step
 6.5c-3c): a fixed 4M budget used to trigger the early return on the 1024² grid
 and inflate the ratio of Spider-Man (10.1 instead of 6.32), while the same
@@ -73,7 +92,7 @@ def analyse_glb(
     tiled_threshold: float = 0.05,
     overlap_threshold: float = 2.0,
     strong_overlap_threshold: float = 5.0,
-    max_triangles: int = 20_000,
+    max_triangles: int = 300_000,
     grid: int = 1024,
     max_cells: int = 0,
 ) -> UvReport:
@@ -106,77 +125,84 @@ def analyse_glb(
     total_sampled = 0
     analysed_materials: set[int] = set()
 
-    for mesh in meshes:
-        if not isinstance(mesh, dict):
+    # Step 6.5e: the sampling budget is model-wide, so primitives do not each
+    # get the same allowance (a 50k-triangle costume and a 200-triangle trim
+    # are not equally interesting). Counts come from the accessors, so the
+    # pre-pass reads no buffer data.
+    flat_primitives = [
+        primitive
+        for mesh in meshes
+        if isinstance(mesh, dict) and isinstance(mesh.get("primitives"), list)
+        for primitive in mesh["primitives"]
+        if isinstance(primitive, dict) and isinstance(primitive.get("attributes"), dict)
+    ]
+    primitive_triangles = [
+        _accessor_triangle_count(primitive, accessors) for primitive in flat_primitives
+    ]
+    allowances = _sample_allowances(primitive_triangles, max_triangles)
+
+    for primitive, allowance in zip(flat_primitives, allowances, strict=True):
+        attributes = primitive.get("attributes")
+        if not isinstance(attributes, dict):
             continue
-        primitives = mesh.get("primitives")
-        if not isinstance(primitives, list):
+
+        material_index = primitive.get("material")
+        material_index = material_index if isinstance(material_index, int) else -1
+        tex_coord, transform = material_uv.get(material_index, (0, None))
+        uv = _accessor_vec2(
+            attributes.get(f"TEXCOORD_{tex_coord}", attributes.get("TEXCOORD_0")),
+            accessors,
+            views,
+            bin_chunk,
+        )
+        if not uv:
             continue
-        for primitive in primitives:
-            if not isinstance(primitive, dict):
+
+        uv = _apply_transform(uv, transform)
+        analysed_materials.add(material_index)
+
+        total_vertices += len(uv)
+        out_of_range = sum(
+            1 for u, v in uv if u < -1e-6 or u > 1 + 1e-6 or v < -1e-6 or v > 1 + 1e-6
+        )
+        worst_out = max(worst_out, out_of_range / len(uv))
+
+        # Overlap is measured on the WRAPPED UVs: the sampler repeats a
+        # tiling unwrap, so "the same texel is used twice" is exactly what
+        # the GPU does. Without wrapping, the out-of-grid part of a tiled
+        # model would be clipped away and the ratio would explode (Mario
+        # measured 449558:1 before this).
+        uv = [(u - math.floor(u), v - math.floor(v)) for u, v in uv]
+
+        indices = _accessor_indices(primitive.get("indices"), accessors, views, bin_chunk)
+        if not indices:
+            indices = list(range(len(uv)))
+        triangles: list[
+            tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+        ] = []
+        for i in range(0, len(indices) - 2, 3):
+            a, b, c = indices[i], indices[i + 1], indices[i + 2]
+            if a >= len(uv) or b >= len(uv) or c >= len(uv):
                 continue
-            attributes = primitive.get("attributes")
-            if not isinstance(attributes, dict):
-                continue
+            triangles.append((uv[a], uv[b], uv[c]))
 
-            material_index = primitive.get("material")
-            material_index = material_index if isinstance(material_index, int) else -1
-            tex_coord, transform = material_uv.get(material_index, (0, None))
-            uv = _accessor_vec2(
-                attributes.get(f"TEXCOORD_{tex_coord}", attributes.get("TEXCOORD_0")),
-                accessors,
-                views,
-                bin_chunk,
-            )
-            if not uv:
-                continue
-
-            uv = _apply_transform(uv, transform)
-            analysed_materials.add(material_index)
-
-            total_vertices += len(uv)
-            out_of_range = sum(
-                1 for u, v in uv if u < -1e-6 or u > 1 + 1e-6 or v < -1e-6 or v > 1 + 1e-6
-            )
-            worst_out = max(worst_out, out_of_range / len(uv))
-
-            # Overlap is measured on the WRAPPED UVs: the sampler repeats a
-            # tiling unwrap, so "the same texel is used twice" is exactly what
-            # the GPU does. Without wrapping, the out-of-grid part of a tiled
-            # model would be clipped away and the ratio would explode (Mario
-            # measured 449558:1 before this).
-            uv = [(u - math.floor(u), v - math.floor(v)) for u, v in uv]
-
-            indices = _accessor_indices(primitive.get("indices"), accessors, views, bin_chunk)
-            if not indices:
-                indices = list(range(len(uv)))
-            triangles: list[
-                tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
-            ] = []
-            for i in range(0, len(indices) - 2, 3):
-                a, b, c = indices[i], indices[i + 1], indices[i + 2]
-                if a >= len(uv) or b >= len(uv) or c >= len(uv):
-                    continue
-                triangles.append((uv[a], uv[b], uv[c]))
-
-            sampled = _sample(triangles, max_triangles)
-            area_sum = sum(abs(_signed_area(*tri)) for tri in sampled)
-            coverage = _rasterised_coverage(
-                sampled,
-                grid=grid,
-                max_cells=max_cells if max_cells > 0 else max(2_000_000, grid * grid * 4),
-            )
-            if coverage > 0 and sampled:
-                # Both numbers come from the SAME sampled subset, so the ratio is
-                # already independent of the sample size. Scaling the area up to
-                # the whole primitive (the previous behaviour) divided the ratio
-                # by the sampling factor and inflated every model above
-                # max_triangles: Spider-Man read 6.3 while its true per-material
-                # ratio is ~1.0 (its baked atlas reads 1.0 — found by the
-                # 6.5d-4a acceptance run).
-                worst_ratio = max(worst_ratio, area_sum / coverage)
-            total_triangles += len(triangles)
-            total_sampled += len(sampled)
+        sampled = _sample(triangles, allowance)
+        area_sum = sum(abs(_signed_area(*tri)) for tri in sampled)
+        coverage = _rasterised_coverage(
+            sampled,
+            grid=grid,
+            max_cells=max_cells if max_cells > 0 else max(2_000_000, grid * grid * 4),
+        )
+        if coverage > 0 and sampled:
+            # Area and coverage come from the SAME subset — never scale the
+            # area up to the whole primitive (that is what turned Spider-Man
+            # into 6.323). Both the unscaled and the scaled variants were
+            # measured in ADR 0010 (поправка 6.5e); with the model-sized
+            # budget the distinction disappears on real models because the
+            # sample IS the whole model.
+            worst_ratio = max(worst_ratio, area_sum / coverage)
+        total_triangles += len(triangles)
+        total_sampled += len(sampled)
 
     level = _level(worst_ratio, overlap_threshold, strong_overlap_threshold)
     return UvReport(
@@ -261,6 +287,40 @@ def _apply_transform(
 def _list(doc: dict[str, Any], key: str) -> list[Any]:
     value = doc.get(key)
     return value if isinstance(value, list) else []
+
+
+def _sample_allowances(counts: list[int], budget: int) -> list[int]:
+    """Triangle budget per primitive: exact while the model fits, proportional after.
+
+    Exact is the default on purpose (ADR 0010, поправка 6.5e): a sampled subset
+    of overlapping triangles under-counts the covered cells, so the ratio reads
+    LOW, not merely noisy.
+    """
+    total = sum(counts)
+    if total <= budget:
+        return list(counts)
+    return [max(1, round(budget * count / total)) if count else 0 for count in counts]
+
+
+def _accessor_triangle_count(primitive: dict[str, Any], accessors: list[Any]) -> int:
+    """Triangle count of a primitive from accessor metadata only (no data read)."""
+    indices = primitive.get("indices")
+    count = None
+    if isinstance(indices, int) and 0 <= indices < len(accessors):
+        candidate = accessors[indices]
+        if isinstance(candidate, dict) and isinstance(candidate.get("count"), int):
+            count = candidate["count"]
+    if count is None:
+        attributes = primitive.get("attributes")
+        attributes = attributes if isinstance(attributes, dict) else {}
+        uv_accessor = attributes.get("TEXCOORD_0")
+        if isinstance(uv_accessor, int) and 0 <= uv_accessor < len(accessors):
+            candidate = accessors[uv_accessor]
+            if isinstance(candidate, dict) and isinstance(candidate.get("count"), int):
+                count = candidate["count"]
+    if count is None:
+        return 0
+    return max(0, count // 3)
 
 
 def _sample(
