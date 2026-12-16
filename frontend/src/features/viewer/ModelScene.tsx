@@ -1,4 +1,5 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { brushPerf } from '../paint/perf';
 import { Grid, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { useEffect, useRef, type MutableRefObject } from 'react';
@@ -90,6 +91,7 @@ export function ModelScene({
         />
       )}
       <CameraFit object={object} controlsRef={controlsRef} />
+      <RenderStatsProbe />
       <SceneProbe wrapperRef={wrapperRef} />
       <DisposeOnUnmount object={object} />
       <primitive object={object} />
@@ -199,6 +201,21 @@ function CameraFit({
  * keeps doing the equivalent manual render — exactly what r3f's internal
  * loop would do.
  */
+/**
+ * Step 6.5e: per-frame renderer load for the brush measurement (only reads
+ * counters that `renderer.info` already keeps; zero work when paintDebug is off).
+ */
+function RenderStatsProbe() {
+  useFrame((state) => {
+    if (!brushPerf.enabled) return;
+    const info = state.gl.info.render;
+    brushPerf.count('drawCalls', info.calls);
+    brushPerf.count('triangles', info.triangles);
+    brushPerf.count('renderFrames');
+  });
+  return null;
+}
+
 function SceneProbe({ wrapperRef }: { wrapperRef: MutableRefObject<HTMLDivElement | null> }) {
   const drawn = useRef(false);
 

@@ -2,6 +2,7 @@
  * imperatively after a save; the panel mirrors an external resource. */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { PaintSession } from './usePaint';
+import { brushPerf } from './perf';
 import { BRUSH_PRESETS } from './surface';
 import { listTextureVersions, type TextureVersion } from './paint-api';
 import { strokeDiagnostics } from './diagnostics';
@@ -30,6 +31,9 @@ export function PaintPanel({
   uvWarning?: string | null;
   onClose: () => void;
 }) {
+  // Step 6.5e: a render counter, so the brush measurement can see how many
+  // times the panel re-renders during one stroke (debug-only side effect).
+  brushPerf.count('render:PaintPanel');
   // 6.5c-2 (TD-60): the panel is a column next to the scene on desktop and a
   // bottom sheet on a phone; collapsed it keeps the essentials one tap away.
   const [collapsed, setCollapsed] = useState(false);
