@@ -334,3 +334,111 @@ describe('frozen skinned meshes are gathered from their deformed copy (6.5e)', (
     handle.dispose();
   });
 });
+
+/**
+ * Reference implementation (the pre-6.5f code, kept verbatim in spirit): every
+ * texel of the triangle's bounding box is tested with the closed-form
+ * barycentrics and `Math.hypot`. The optimised rasteriser must produce the SAME
+ * texel set with the same coverage — this is the guard that lets the fast path
+ * exist at all.
+ */
+function referenceDab(
+  triangles: Parameters<typeof rasteriseSphericalDab>[0],
+  options: { center: { x: number; y: number; z: number }; worldRadius: number; hardness: number },
+  width: number,
+  height: number,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  const radius = Math.max(1e-6, options.worldRadius);
+  const inner = radius * Math.min(1, Math.max(0, options.hardness));
+  const span = Math.max(1e-6, radius - inner);
+  const { center } = options;
+  for (const triangle of triangles) {
+    const ax = triangle.t0.x;
+    const ay = triangle.t0.y;
+    const bx = triangle.t1.x;
+    const by = triangle.t1.y;
+    const cxT = triangle.t2.x;
+    const cyT = triangle.t2.y;
+    const det = (by - cyT) * (ax - cxT) + (cxT - bx) * (ay - cyT);
+    if (Math.abs(det) < 1e-12) continue;
+    const minX = Math.max(0, Math.floor(Math.min(ax, bx, cxT)) - 1);
+    const maxX = Math.min(width - 1, Math.ceil(Math.max(ax, bx, cxT)) + 1);
+    const minY = Math.max(0, Math.floor(Math.min(ay, by, cyT)) - 1);
+    const maxY = Math.min(height - 1, Math.ceil(Math.max(ay, by, cyT)) + 1);
+    if (minX > maxX || minY > maxY) continue;
+    const invDet = 1 / det;
+    for (let y = minY; y <= maxY; y += 1) {
+      const pyT = y + 0.5;
+      for (let x = minX; x <= maxX; x += 1) {
+        const pxT = x + 0.5;
+        const l1 = ((by - cyT) * (pxT - cxT) + (cxT - bx) * (pyT - cyT)) * invDet;
+        if (l1 < -1e-6) continue;
+        const l2 = ((cyT - ay) * (pxT - cxT) + (ax - cxT) * (pyT - cyT)) * invDet;
+        if (l2 < -1e-6) continue;
+        const l3 = 1 - l1 - l2;
+        if (l3 < -1e-6) continue;
+        const wx = triangle.p0.x * l1 + triangle.p1.x * l2 + triangle.p2.x * l3;
+        const wy = triangle.p0.y * l1 + triangle.p1.y * l2 + triangle.p2.y * l3;
+        const wz = triangle.p0.z * l1 + triangle.p1.z * l2 + triangle.p2.z * l3;
+        const distance = Math.hypot(wx - center.x, wy - center.y, wz - center.z);
+        if (distance > radius) continue;
+        let coverage = 1;
+        if (distance > inner) {
+          const t = (radius - distance) / span;
+          coverage = t * t * (3 - 2 * t);
+        }
+        if (coverage <= 0) continue;
+        out.set(y * width + x, coverage);
+      }
+    }
+  }
+  return out;
+}
+
+describe('the optimised rasteriser matches the reference (6.5f)', () => {
+  it('produces the same texels and coverage on random triangles', { timeout: 60_000 }, () => {
+    // Deterministic pseudo-randomness: a fixed seed, so a failure is repeatable.
+    let seed = 12345;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const WIDTH = 96;
+    const HEIGHT = 96;
+    for (let round = 0; round < 25; round += 1) {
+      const triangles: Parameters<typeof rasteriseSphericalDab>[0] = [];
+      for (let index = 0; index < 6; index += 1) {
+        const corner = () => ({
+          x: random() * WIDTH,
+          y: random() * HEIGHT,
+        });
+        const t0 = corner();
+        const t1 = corner();
+        const t2 = corner();
+        const world = () => ({ x: random() * 4 - 2, y: random() * 4 - 2, z: random() * 4 - 2 });
+        triangles.push({ t0, t1, t2, p0: world(), p1: world(), p2: world() });
+      }
+      const center = { x: random() * 4 - 2, y: random() * 4 - 2, z: random() * 4 - 2 };
+      const options = {
+        center,
+        worldRadius: 0.3 + random() * 2.5,
+        hardness: random(),
+      };
+      const samples = createDabSamples();
+      rasteriseSphericalDab(triangles, options, WIDTH, HEIGHT, samples);
+      const reference = referenceDab(triangles, options, WIDTH, HEIGHT);
+
+      const actual = new Map<number, number>();
+      for (let index = 0; index < samples.count; index += 1) {
+        actual.set(samples.indices[index]!, samples.coverages[index]!);
+      }
+      expect(actual.size).toBe(reference.size);
+      for (const [texel, coverage] of reference) {
+        const got = actual.get(texel);
+        expect(got, `texel ${texel} (round ${round})`).toBeDefined();
+        expect(Math.abs(got! - coverage)).toBeLessThan(1e-6);
+      }
+    }
+  });
+});

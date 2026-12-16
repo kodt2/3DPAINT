@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { PaintEngine, createBuffer, parseColor } from './engine';
 import { brushPerf } from './perf';
+import {
+  GpuPaintTarget,
+  gpuPaintEnabled,
+  type GpuDabOptions,
+} from './gpu-dab';
+import type { TriangleSample as TriangleTriangle } from './surface-dab';
 
 /**
  * One paint canvas per MATERIAL (step 6.5c-3, ADR 0010 поправка 6.5c-3).
@@ -57,6 +63,18 @@ export interface MaterialSurface {
    * Returns true when something was uploaded.
    */
   uploadDirty(renderer: THREE.WebGLRenderer): boolean;
+  /**
+   * Attaches the GPU prototype (`?paintGpu=1`, step 6.5f). Returns true when the
+   * surface now paints through the GPU; false keeps the CPU path.
+   */
+  attachGpu(renderer: THREE.WebGLRenderer): boolean;
+  readonly gpu: GpuPaintTarget | null;
+  /** Rasterises one dab on the GPU (coverage into the stroke mask). */
+  dabGpu(triangles: TriangleTriangle[], options: GpuDabOptions): boolean;
+  /** Composites the live stroke into the paint texture (once per frame). */
+  compositeGpu(color: string, opacity: number, erase: boolean): void;
+  /** End of a GPU stroke: reads the result back into the CPU buffer + canvas. */
+  finishGpuStroke(): void;
   /**
    * Full upload + fresh mipmaps, once per stroke: the partial copies leave the
    * mip chain stale on purpose (regenerating it per dab costs more than the
@@ -244,6 +262,7 @@ export function createPaintSurfaces(
       let pending: { x0: number; y0: number; x1: number; y1: number } | null = null;
       let patch: THREE.DataTexture | null = null;
       let mipmapsStale = false;
+      let gpu: GpuPaintTarget | null = null;
 
       const mergePending = (rect: { x0: number; y0: number; x1: number; y1: number }) => {
         if (!pending) {
@@ -271,6 +290,14 @@ export function createPaintSurfaces(
         },
         flush() {
           if (disposed) return;
+          if (gpu) {
+            // GPU mode: the CPU buffer is only authoritative after undo/redo, so
+            // a flush means "push the CPU truth back to the GPU texture".
+            if (!changed) return;
+            gpu.uploadFromCpu(engine.pixels);
+            engine.clearDirty();
+            return;
+          }
           const dirty = engine.dirtyRect;
           if (!dirty) return;
           const started = brushPerf.enabled ? performance.now() : 0;
@@ -295,6 +322,7 @@ export function createPaintSurfaces(
           if (started) {
             brushPerf.add('flush', performance.now() - started);
             brushPerf.count('dirtyPx', w * h);
+            brushPerf.recordMax('dirtyMaxPx', w * h);
           }
         },
         uploadDirty(renderer) {
@@ -341,6 +369,47 @@ export function createPaintSurfaces(
           brushPerf.count('uploadPx', w * h);
           return true;
         },
+        get gpu() {
+          return gpu;
+        },
+        attachGpu(renderer) {
+          if (disposed || gpu || !gpuPaintEnabled()) return gpu !== null;
+          const target = new GpuPaintTarget(renderer, width, height, engine.pixels);
+          if (!target.supported) {
+            target.dispose();
+            return false;
+          }
+          gpu = target;
+          // The material samples the GPU paint texture instead of the canvas.
+          texture.dispose();
+          standard.map = gpu.texture;
+          standard.needsUpdate = true;
+          return true;
+        },
+        dabGpu(triangles, options) {
+          if (disposed || !gpu) return false;
+          const count = gpu.dab(triangles, options);
+          if (count > 0) brushPerf.count('gpuDabs');
+          return count > 0;
+        },
+        compositeGpu(color, opacity, erase) {
+          if (disposed || !gpu) return;
+          gpu.composite(color, opacity, erase);
+        },
+        finishGpuStroke() {
+          if (disposed || !gpu) return;
+          const started = brushPerf.enabled ? performance.now() : 0;
+          gpu.readPixels(engine.pixels);
+          engine.clearDirty();
+          // Keep the 2D canvas in step: the PNG export and the save path read it.
+          const imageData = new ImageData(
+            new Uint8ClampedArray(engine.pixels),
+            width,
+            height,
+          );
+          ctx.putImageData(imageData, 0, 0);
+          if (started) brushPerf.add('gpuReadback', performance.now() - started);
+        },
         finishStroke() {
           if (disposed) return;
           pending = null;
@@ -360,6 +429,8 @@ export function createPaintSurfaces(
         dispose() {
           if (disposed) return;
           disposed = true;
+          gpu?.dispose();
+          gpu = null;
           standard.map = map;
           standard.needsUpdate = true;
           texture.dispose();

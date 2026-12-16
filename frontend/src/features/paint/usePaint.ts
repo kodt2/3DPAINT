@@ -325,6 +325,33 @@ export function usePaintSession({
     [brush, erase, syncHistory],
   );
 
+  /**
+   * GPU prototype dab (step 6.5f, `?paintGpu=1`): the candidate triangles are
+   * rasterised on the GPU into the stroke mask; the CPU buffer is only synced at
+   * the end of the stroke. Falls back to the CPU path when the surface could not
+   * attach a GPU target.
+   */
+  const dabTrianglesAt = useCallback(
+    (
+      materialIndex: number,
+      triangles: Parameters<MaterialSurface['dabGpu']>[0],
+      options: Parameters<MaterialSurface['dabGpu']>[1],
+    ): boolean => {
+      const surface = surfacesRef.current?.byIndex.get(materialIndex) ?? activeRef.current;
+      if (!surface) return false;
+      activeRef.current = surface;
+      surface.markChanged();
+      const started = brushPerf.enabled ? performance.now() : 0;
+      const done = surface.dabGpu(triangles, options);
+      if (started) {
+        brushPerf.add('rasterise', performance.now() - started);
+        brushPerf.count('gpuDabs');
+      }
+      return done;
+    },
+    [],
+  );
+
   /** Variant B dab: an explicit texel list clipped to the surface sphere. */
   const dabShapedAt = useCallback(
     (
@@ -350,6 +377,7 @@ export function usePaintSession({
   );
 
   const endStroke = useCallback(() => {
+    activeRef.current?.finishGpuStroke();
     activeRef.current?.engine.endStroke();
     // Once per stroke: a full upload refreshes the mip chain that the partial
     // per-frame copies intentionally leave stale (step 6.5e).
@@ -482,6 +510,7 @@ export function usePaintSession({
       strokeTo,
       dabAt,
       dabShapedAt,
+      dabTrianglesAt,
       endStroke,
       /** All per-material canvases of the session (null before `start()`). */
       surfaces: surfacesRef,
@@ -513,6 +542,7 @@ export function usePaintSession({
       strokeTo,
       dabAt,
       dabShapedAt,
+      dabTrianglesAt,
       endStroke,
       changedCount,
       budgetHit,

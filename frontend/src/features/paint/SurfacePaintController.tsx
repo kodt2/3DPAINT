@@ -22,7 +22,21 @@ import {
   type TriangleSample,
 } from './surface-dab';
 import type { TraceSample } from './diagnostics';
+
+type Vec3Ish = { x: number; y: number; z: number };
 import { brushPerf } from './perf';
+
+/** True when two hits describe the same dab (same surface, same texel). */
+function isSameStamp(a: SurfaceHitSample, b: SurfaceHitSample): boolean {
+  if (a === b) return true;
+  return (
+    a.meshId === b.meshId &&
+    a.materialIndex === b.materialIndex &&
+    Math.abs(a.point.x - b.point.x) < 1e-9 &&
+    Math.abs(a.point.y - b.point.y) < 1e-9 &&
+    Math.abs(a.point.z - b.point.z) < 1e-9
+  );
+}
 import { frozenGeometryOf } from './bvh';
 
 /**
@@ -57,6 +71,15 @@ export interface SurfacePaintControllerProps {
   onBeginStroke: (materialIndex: number) => void;
   onDab: (materialIndex: number, texel: Vec2, texelRadius: number) => void;
   onDabShaped?: (materialIndex: number, samples: DabSamples) => void;
+  /** GPU prototype dab (step 6.5f, `?paintGpu=1`); absent keeps the CPU path. */
+  onDabTriangles?: (
+    materialIndex: number,
+    triangles: TriangleSample[],
+    options: { center: Vec3Ish; worldRadius: number; hardness: number },
+  ) => boolean;
+  brushColor?: string;
+  brushOpacity?: number;
+  erase?: boolean;
   onEndStroke: () => void;
   /** Diagnostics hooks (step 6.5c-3c); no-ops unless `?paintDebug=1`. */
   onTraceStart?: (viewport: { width: number; height: number }) => void;
@@ -75,6 +98,10 @@ export function SurfacePaintController({
   onBeginStroke,
   onDab,
   onDabShaped,
+  onDabTriangles,
+  brushColor = '#000000',
+  brushOpacity = 1,
+  erase = false,
   onEndStroke,
   onTraceStart,
   onTraceSample,
@@ -96,6 +123,17 @@ export function SurfacePaintController({
   const p2Ref = useRef(new THREE.Vector3());
   const trianglesRef = useRef<TriangleSample[]>([]);
   const samplesRef = useRef<DabSamples>(createDabSamples());
+  /**
+   * Step 6.5f: a stroke is queued and stamped inside the animation frame with a
+   * time budget. A 128 px brush costs ~8-20 ms per dab, so stamping every
+   * pointermove inline stalled the frame and the stroke visibly trailed the
+   * mouse. The queue keeps pointer handling cheap and spreads the dabs over
+   * frames; order, the "no gap" rule and the last point are preserved.
+   */
+  const stampQueueRef = useRef<{ hit: SurfaceHitSample; screen: Vec2 }[]>([]);
+  const queueHeadRef = useRef(0);
+  const endPendingRef = useRef(false);
+  const drainRef = useRef<(() => void) | null>(null);
 
   /**
    * The callbacks and the live brush settings are read through a ref: the
@@ -111,6 +149,10 @@ export function SurfacePaintController({
     onBeginStroke,
     onDab,
     onDabShaped,
+    onDabTriangles,
+    brushColor,
+    brushOpacity,
+    erase,
     onEndStroke,
     onTraceStart,
     onTraceSample,
@@ -125,6 +167,10 @@ export function SurfacePaintController({
       onBeginStroke,
       onDab,
       onDabShaped,
+      onDabTriangles,
+      brushColor,
+      brushOpacity,
+      erase,
       onEndStroke,
       onTraceStart,
       onTraceSample,
@@ -137,8 +183,13 @@ export function SurfacePaintController({
    * once per dab — and only the dirty rectangle, never the whole canvas.
    */
   useFrame(() => {
+    drainRef.current?.();
     const session = surfaces.current;
     if (!session) return;
+    // GPU prototype: composite the live stroke once per frame.
+    for (const surface of session.list) {
+      if (surface.gpu) surface.compositeGpu(brushColor, brushOpacity, erase);
+    }
     for (const surface of session.list) {
       surface.uploadDirty(gl);
     }
@@ -146,6 +197,16 @@ export function SurfacePaintController({
 
   useEffect(() => {
     if (!active) return undefined;
+    // GPU prototype (`?paintGpu=1`): attach once per session; a surface that
+    // cannot (WebGL1, no room) simply keeps the CPU path.
+    const session = surfaces.current;
+    if (session && brushPerf.enabled) {
+      let attached = 0;
+      for (const surface of session.list) {
+        if (surface.attachGpu(gl)) attached += 1;
+      }
+      brushPerf.count('gpuSurfaces', attached);
+    }
     const dom = gl.domElement;
     const meshes = meshByHit.current;
     // Live values: read at use time so the effect never depends on their
@@ -285,6 +346,17 @@ export function SurfacePaintController({
         return false;
       }
 
+      // GPU prototype (step 6.5f): the same triangles are rasterised into the
+      // stroke mask on the GPU, so the CPU never touches 300k texels per dab.
+      const surfaceReady = session.byIndex.get(hit.materialIndex) ?? null;
+      if (surfaceReady?.gpu && live().onDabTriangles) {
+        return live().onDabTriangles!(hit.materialIndex, triangles, {
+          center: hit.point,
+          worldRadius: hit.worldRadius,
+          hardness: live().hardness,
+        });
+      }
+
       const rasterStart = brushPerf.enabled ? performance.now() : 0;
       const samples = rasteriseSphericalDab(
         triangles,
@@ -305,8 +377,17 @@ export function SurfacePaintController({
       return true;
     };
 
-    const stampHit = (hit: SurfaceHitSample, screen: Vec2) => {
+    const stampHitNow = (hit: SurfaceHitSample, screen: Vec2) => {
       const prevStamped = lastStampedRef.current;
+      // Step 6.5f: `sampleScreenSegment` returns the previous hit again as the
+      // first hit of every segment, so every pointer move stamped the same
+      // point twice — double the rasterisation work, invisible on screen. A hit
+      // identical to the last stamped one is skipped.
+      if (prevStamped !== null && isSameStamp(prevStamped, hit)) {
+        brushPerf.count('duplicateDabsSkipped');
+        live().onTraceSample?.({ screen, hit, gap: false });
+        return;
+      }
       const gap = prevStamped !== null && isStrokeGap(prevStamped, hit);
 
       if (activeMaterialRef.current !== hit.materialIndex) {
@@ -322,6 +403,47 @@ export function SurfacePaintController({
       }
       lastStampedRef.current = hit;
       live().onTraceSample?.({ screen, hit, gap });
+    };
+
+    /** Time budget for all dabs of one frame (target: ≤ 8 ms per frame). */
+    const DAB_FRAME_BUDGET_MS = 6;
+
+    /**
+     * Stamps queued dabs until the frame budget is spent, then leaves the rest
+     * for the next frame. At least one dab is stamped per call, so a very
+     * expensive brush still makes progress instead of livelocking.
+     */
+    const drainQueue = () => {
+      const queue = stampQueueRef.current;
+      if (queue.length === 0 && !endPendingRef.current) return;
+      const started = brushPerf.enabled ? performance.now() : 0;
+      let head = queueHeadRef.current;
+      let stamped = 0;
+      while (head < queue.length) {
+        if (stamped > 0 && performance.now() - started > DAB_FRAME_BUDGET_MS) break;
+        const item = queue[head]!;
+        head += 1;
+        stamped += 1;
+        stampHitNow(item.hit, item.screen);
+      }
+      queueHeadRef.current = head;
+      if (head >= queue.length) {
+        queue.length = 0;
+        queueHeadRef.current = 0;
+      }
+      brushPerf.count('drainedDabs', stamped);
+      brushPerf.recordMax('queueDepthMax', queue.length - queueHeadRef.current);
+
+      if (queue.length === 0 && endPendingRef.current) {
+        endPendingRef.current = false;
+        finishStrokeNow();
+      }
+    };
+    drainRef.current = drainQueue;
+
+    const enqueue = (hit: SurfaceHitSample, screen: Vec2) => {
+      stampQueueRef.current.push({ hit, screen });
+      brushPerf.recordMax('queueDepthMax', stampQueueRef.current.length - queueHeadRef.current);
     };
 
     const toLocalScreen = (event: PointerEvent): Vec2 => {
@@ -344,9 +466,10 @@ export function SurfacePaintController({
       activeMaterialRef.current = hit.materialIndex;
       const rect = dom.getBoundingClientRect();
       brushPerf.startStroke();
+      brushPerf.recordMax('strokeStartRadiusPx', live().screenRadiusPx);
       live().onTraceStart?.({ width: rect.width, height: rect.height });
       live().onBeginStroke(hit.materialIndex);
-      stampHit(hit, screen);
+      enqueue(hit, screen);
       document.body.classList.add('paint-cursor');
     };
 
@@ -376,10 +499,10 @@ export function SurfacePaintController({
             curHit,
           );
           for (const h of hits) {
-            stampHit(h, curScreen);
+            enqueue(h, curScreen);
           }
         } else if (curHit) {
-          stampHit(curHit, curScreen);
+          enqueue(curHit, curScreen);
         }
 
         lastScreenRef.current = curScreen;
@@ -388,9 +511,8 @@ export function SurfacePaintController({
       brushPerf.add('handler', performance.now() - started);
     };
 
-    const finish = () => {
-      if (!paintingRef.current) return;
-      paintingRef.current = false;
+    /** Ends the stroke: called when the queue is empty (or on cancel). */
+    const finishStrokeNow = () => {
       lastScreenRef.current = null;
       lastHitRef.current = null;
       lastStampedRef.current = null;
@@ -399,15 +521,35 @@ export function SurfacePaintController({
         live().onEndStroke();
       }
       brushPerf.stopStroke();
+      // The mip chain is rebuilt by the next frame (`finishStroke` only marks the
+      // texture), so measure that frame: it is the "hitch after the stroke".
+      brushPerf.probeNextFrame('postStrokeFrameMs');
       live().onTraceEnd?.();
       document.body.classList.remove('paint-cursor');
+    };
+
+    const finish = () => {
+      if (!paintingRef.current) return;
+      paintingRef.current = false;
+      endPendingRef.current = true;
+      // Whatever is still queued is stamped by the next frames (the "tail" of a
+      // fast stroke finishes painting right after the pointer is released).
+      if (stampQueueRef.current.length <= queueHeadRef.current) {
+        endPendingRef.current = false;
+        finishStrokeNow();
+      }
     };
 
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
+    const queue = stampQueueRef.current;
     return () => {
+      drainRef.current = null;
+      queue.length = 0;
+      queueHeadRef.current = 0;
+      endPendingRef.current = false;
       finish();
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointermove', onPointerMove);

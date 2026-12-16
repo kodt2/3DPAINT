@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { PaintSession } from './usePaint';
 import { brushPerf } from './perf';
+import { BrushPerfPanel } from './BrushPerfPanel';
 import { BRUSH_PRESETS } from './surface';
 import { listTextureVersions, type TextureVersion } from './paint-api';
 import { strokeDiagnostics } from './diagnostics';
@@ -21,10 +22,13 @@ export function PaintPanel({
   modelId,
   editedVersionLabel,
   uvWarning,
+  triangleCount,
   onClose,
 }: {
   session: PaintSession;
   modelId: string;
+  /** Triangle count of the model, reported by the debug profile (step 6.5f). */
+  triangleCount?: number;
   /** «Редактируется: версия N (последняя)» — the version is fixed in paint mode. */
   editedVersionLabel: string;
   /** Warning about tiling/overlapping UVs of this model (step 6.5c-3). */
@@ -342,6 +346,7 @@ export function PaintPanel({
       </div>
 
       {strokeDiagnostics.enabled && <StrokeDebugPanel />}
+      <BrushPerfPanel modelId={modelId} triangleCount={triangleCount} />
     </section>
   );
 }

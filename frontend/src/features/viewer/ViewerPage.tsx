@@ -553,6 +553,10 @@ function ViewerModel({ id }: { id: string }) {
                   active: paint.enabled && canPaint && paint.mode === 'draw',
                   surfaces: paint.surfaces,
                   screenRadiusPx: Math.max(4, paint.brush.radius),
+                  onDabTriangles: paint.dabTrianglesAt,
+                  brushColor: paint.brush.color,
+                  brushOpacity: paint.brush.opacity,
+                  erase: paint.erase,
                   fallbackTexelRadius: paint.brush.radius,
                   hardness: paint.brush.hardness,
                   shapeMode: paintShapeMode(),
@@ -633,6 +637,7 @@ function ViewerModel({ id }: { id: string }) {
               modelId={id}
               editedVersionLabel={editedVersionLabel}
               uvWarning={uvWarning}
+              triangleCount={info?.triangleCount}
               onClose={paint.stop}
             />
           ) : (

@@ -64,12 +64,6 @@ function ensureCapacity(samples: DabSamples, needed: number): void {
   samples.coverages = coverages;
 }
 
-function push(samples: DabSamples, index: number, coverage: number): void {
-  ensureCapacity(samples, samples.count + 1);
-  samples.indices[samples.count] = index;
-  samples.coverages[samples.count] = coverage;
-  samples.count += 1;
-}
 
 /**
  * Rasterises one spherical dab over the given triangles.
@@ -79,6 +73,15 @@ function push(samples: DabSamples, index: number, coverage: number): void {
  * skipped, which is exactly the "no spill onto another island" rule. Coverage
  * uses the same smoothstep falloff as the disc dab, measured on the 3D
  * distance so a stretched unwrap cannot make the brush elliptical.
+ *
+ * Step 6.5f: the cost of a dab grows with its AREA, and a large brush (128+ px)
+ * put tens of milliseconds into a single frame. The inner loop is therefore
+ * written for the hot path — per row it computes the x-span from the edge
+ * crossings, then walks the row with INCREMENTAL barycentrics and an
+ * incremental world position (no per-texel multiplies, no `Math.hypot`, no
+ * allocation, no function call per texel). The accepted texel set is identical
+ * to the straightforward implementation, which the unit tests keep as a
+ * reference.
  */
 export function rasteriseSphericalDab(
   triangles: TriangleSample[],
@@ -95,7 +98,13 @@ export function rasteriseSphericalDab(
   const radius = Math.max(1e-6, options.worldRadius);
   const inner = radius * Math.min(1, Math.max(0, options.hardness));
   const span = Math.max(1e-6, radius - inner);
+  const radiusSq = radius * radius;
+  const innerSq = inner * inner;
+  const invSpan = 1 / span;
   const { center } = options;
+  const cx = center.x;
+  const cy = center.y;
+  const cz = center.z;
 
   /** Atlas periods that bring a triangle back into the canvas (REPEAT seams). */
   const periods = (min: number, max: number, size: number): number[] => {
@@ -108,49 +117,116 @@ export function rasteriseSphericalDab(
   };
 
   const rasterise = (triangle: TriangleSample, shiftX: number, shiftY: number): void => {
-    const ax = triangle.t0.x + shiftX;
-    const ay = triangle.t0.y + shiftY;
-    const bx = triangle.t1.x + shiftX;
-    const by = triangle.t1.y + shiftY;
-    const cx = triangle.t2.x + shiftX;
-    const cy = triangle.t2.y + shiftY;
+    // Triangle corners in texel space (c0/c1/c2) and in world space (p0/p1/p2).
+    const c0x = triangle.t0.x + shiftX;
+    const c0y = triangle.t0.y + shiftY;
+    const c1x = triangle.t1.x + shiftX;
+    const c1y = triangle.t1.y + shiftY;
+    const c2x = triangle.t2.x + shiftX;
+    const c2y = triangle.t2.y + shiftY;
 
-    const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    const det = (c1y - c2y) * (c0x - c2x) + (c2x - c1x) * (c0y - c2y);
     if (Math.abs(det) < 1e-12) return;
+    const invDet = 1 / det;
 
-    const minX = Math.max(0, Math.floor(Math.min(ax, bx, cx)) - 1);
-    const maxX = Math.min(width - 1, Math.ceil(Math.max(ax, bx, cx)) + 1);
-    const minY = Math.max(0, Math.floor(Math.min(ay, by, cy)) - 1);
-    const maxY = Math.min(height - 1, Math.ceil(Math.max(ay, by, cy)) + 1);
+    const minX = Math.max(0, Math.floor(Math.min(c0x, c1x, c2x)) - 1);
+    const maxX = Math.min(width - 1, Math.ceil(Math.max(c0x, c1x, c2x)) + 1);
+    const minY = Math.max(0, Math.floor(Math.min(c0y, c1y, c2y)) - 1);
+    const maxY = Math.min(height - 1, Math.ceil(Math.max(c0y, c1y, c2y)) + 1);
     if (minX > maxX || minY > maxY) return;
 
-    const invDet = 1 / det;
+    // Same barycentrics as the reference, but with the gradients along +x
+    // precomputed: l1 and l2 are affine in the pixel centre.
+    const a1 = (c1y - c2y) * invDet;
+    const b1 = (c2x - c1x) * invDet;
+    const a2 = (c2y - c0y) * invDet;
+    const b2 = (c0x - c2x) * invDet;
+
+    // World position w = p2 + (p0 - p2) * l1 + (p1 - p2) * l2 — also affine.
+    const e0x = triangle.p0.x - triangle.p2.x;
+    const e0y = triangle.p0.y - triangle.p2.y;
+    const e0z = triangle.p0.z - triangle.p2.z;
+    const e1x = triangle.p1.x - triangle.p2.x;
+    const e1y = triangle.p1.y - triangle.p2.y;
+    const e1z = triangle.p1.z - triangle.p2.z;
+    const dwx = e0x * a1 + e1x * a2;
+    const dwy = e0y * a1 + e1y * a2;
+    const dwz = e0z * a1 + e1z * a2;
+
+    const edges = [
+      [c0x, c0y, c1x, c1y],
+      [c1x, c1y, c2x, c2y],
+      [c2x, c2y, c0x, c0y],
+    ] as const;
+
     for (let y = minY; y <= maxY; y += 1) {
-      const py = y + 0.5;
-      for (let x = minX; x <= maxX; x += 1) {
-        const px = x + 0.5;
-        const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) * invDet;
-        if (l1 < -1e-6) continue;
-        const l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) * invDet;
-        if (l2 < -1e-6) continue;
-        const l3 = 1 - l1 - l2;
-        if (l3 < -1e-6) continue;
-
-        // 3D position of the texel centre on this triangle.
-        const wx = triangle.p0.x * l1 + triangle.p1.x * l2 + triangle.p2.x * l3;
-        const wy = triangle.p0.y * l1 + triangle.p1.y * l2 + triangle.p2.y * l3;
-        const wz = triangle.p0.z * l1 + triangle.p1.z * l2 + triangle.p2.z * l3;
-        const distance = Math.hypot(wx - center.x, wy - center.y, wz - center.z);
-        if (distance > radius) continue;
-
-        let coverage = 1;
-        if (distance > inner) {
-          const t = (radius - distance) / span;
-          coverage = t * t * (3 - 2 * t);
+      const rowY = y + 0.5;
+      // Conservative x-span from the edge crossings at this row: the exact
+      // barycentric accept test decides every pixel anyway, this only skips the
+      // empty part of the bounding box (the big win for thin triangles).
+      let spanMin = Number.POSITIVE_INFINITY;
+      let spanMax = Number.NEGATIVE_INFINITY;
+      for (const [ex0, ey0, ex1, ey1] of edges) {
+        if ((ey0 <= rowY && ey1 >= rowY) || (ey1 <= rowY && ey0 >= rowY)) {
+          if (Math.abs(ey1 - ey0) < 1e-12) {
+            spanMin = Math.min(spanMin, ex0, ex1);
+            spanMax = Math.max(spanMax, ex0, ex1);
+          } else {
+            const t = (rowY - ey0) / (ey1 - ey0);
+            const x = ex0 + (ex1 - ex0) * t;
+            spanMin = Math.min(spanMin, x);
+            spanMax = Math.max(spanMax, x);
+          }
         }
-        if (coverage <= 0) continue;
-        push(samples, y * width + x, coverage);
       }
+      if (!Number.isFinite(spanMin)) continue;
+      if (!Number.isFinite(spanMax)) continue;
+
+      const startX = Math.max(minX, Math.ceil(spanMin - 0.5) - 1);
+      const endX = Math.min(maxX, Math.floor(spanMax - 0.5) + 1);
+      if (startX > endX) continue;
+
+      // Worst case: every pixel of the span is accepted, so grow once per row.
+      ensureCapacity(samples, samples.count + (endX - startX + 1));
+      const indices = samples.indices;
+      const coverages = samples.coverages;
+      let count = samples.count;
+
+      const dx0 = startX + 0.5 - c2x;
+      const dy0 = rowY - c2y;
+      let l1 = (a1 * dx0 + b1 * dy0);
+      let l2 = (a2 * dx0 + b2 * dy0);
+      let wx = triangle.p2.x + e0x * l1 + e1x * l2;
+      let wy = triangle.p2.y + e0y * l1 + e1y * l2;
+      let wz = triangle.p2.z + e0z * l1 + e1z * l2;
+      const rowBase = y * width;
+
+      for (let x = startX; x <= endX; x += 1) {
+        if (l1 >= -1e-6 && l2 >= -1e-6 && l1 + l2 <= 1 + 1e-6) {
+          const ddx = wx - cx;
+          const ddy = wy - cy;
+          const ddz = wz - cz;
+          const distanceSq = ddx * ddx + ddy * ddy + ddz * ddz;
+          if (distanceSq <= radiusSq) {
+            let coverage = 1;
+            if (distanceSq > innerSq) {
+              const t = (radius - Math.sqrt(distanceSq)) * invSpan;
+              coverage = t * t * (3 - 2 * t);
+            }
+            if (coverage > 0) {
+              indices[count] = rowBase + x;
+              coverages[count] = coverage;
+              count += 1;
+            }
+          }
+        }
+        l1 += a1;
+        l2 += a2;
+        wx += dwx;
+        wy += dwy;
+        wz += dwz;
+      }
+      samples.count = count;
     }
   };
 

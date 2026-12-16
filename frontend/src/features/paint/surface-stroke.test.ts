@@ -4,6 +4,7 @@ import {
   computeTriangleDensity,
   isStrokeGap,
   sampleScreenSegment,
+  stepFractionForRadius,
   texelRadiusFromWorld,
   worldRadiusFromScreen,
   type SurfaceHitSample,
@@ -186,5 +187,45 @@ describe('surface-space stroke (step 6.5c-3b)', () => {
     // Undo reverts the whole multi-dab stroke in one step.
     expect(engine.undo()).toBe(true);
     expect(engine.pixels[idx]).toBe(255);
+  });
+});
+
+describe('dab spacing grows with the brush radius (6.5f)', () => {
+  it('keeps 0.3R for small brushes and reaches 0.5R at 128 px', () => {
+    expect(stepFractionForRadius(8)).toBeCloseTo(0.3, 5);
+    expect(stepFractionForRadius(32)).toBeCloseTo(0.3, 5);
+    expect(stepFractionForRadius(128)).toBeCloseTo(0.5, 5);
+    expect(stepFractionForRadius(512)).toBeCloseTo(0.5, 5);
+    const mid = stepFractionForRadius(80);
+    expect(mid).toBeGreaterThan(0.3);
+    expect(mid).toBeLessThan(0.5);
+  });
+
+  it('stamps fewer dabs for a bigger brush over the same screen segment', () => {
+    const plane = (screen: { x: number; y: number }) => ({
+      point: { x: screen.x / 100, y: 0, z: 0 },
+      depth: 10,
+      meshId: 'm',
+      materialIndex: 0,
+      texel: { x: screen.x, y: 0 },
+      texelRadius: 1,
+      worldRadius: screen.x >= 0 ? 0 : 0,
+      faceIndex: 0,
+      uv: { x: 0, y: 0 },
+    });
+    const count = (screenRadiusPx: number) =>
+      sampleScreenSegment(
+        { x: 0, y: 0 },
+        { x: 300, y: 0 },
+        (screen) => ({ ...plane(screen), worldRadius: screenRadiusPx / 100 }),
+        { screenRadiusPx },
+        null,
+        null,
+      ).length;
+    const small = count(16);
+    const large = count(128);
+    expect(large).toBeLessThan(small);
+    // 0.3R vs 0.5R over the same length: at least 30 % fewer dabs.
+    expect(large).toBeLessThanOrEqual(Math.ceil(small * 0.7));
   });
 });

@@ -45,6 +45,15 @@ interface ModelSceneProps {
     onBeginStroke: (materialIndex: number) => void;
     onDab: (materialIndex: number, texel: Vec2, texelRadius: number) => void;
     onDabShaped: (materialIndex: number, samples: DabSamples) => void;
+    /** GPU prototype dab (step 6.5f, `?paintGpu=1`). */
+    onDabTriangles: (
+      materialIndex: number,
+      triangles: Parameters<PaintSurfaces['list'][number]['dabGpu']>[0],
+      options: Parameters<PaintSurfaces['list'][number]['dabGpu']>[1],
+    ) => boolean;
+    brushColor: string;
+    brushOpacity: number;
+    erase: boolean;
     onEndStroke: () => void;
     hardness: number;
     shapeMode: PaintShapeMode;
@@ -107,6 +116,10 @@ export function ModelScene({
           onBeginStroke={paint.onBeginStroke}
           onDab={paint.onDab}
           onDabShaped={paint.onDabShaped}
+          onDabTriangles={paint.onDabTriangles}
+          brushColor={paint.brushColor}
+          brushOpacity={paint.brushOpacity}
+          erase={paint.erase}
           onEndStroke={paint.onEndStroke}
           onTraceStart={paint.onTraceStart}
           onTraceSample={paint.onTraceSample}

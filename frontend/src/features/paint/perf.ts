@@ -22,6 +22,7 @@
  *   flush        — dirty slice → `putImageData` (CPU canvas)
  *   upload       — dirty rectangle → GPU (`copyTextureToTexture`)
  *   beginStroke  — the undo snapshot of the canvas (once per stroke)
+ *   gpuReadback  — the GPU prototype's single readback at the end of a stroke
  *   react        — `syncHistory` (the state updates a dab triggers)
  *
  * Counters describe load per frame: pointer events (raw vs coalesced), rays,
@@ -40,6 +41,7 @@ export type PerfStage =
   | 'flush'
   | 'upload'
   | 'beginStroke'
+  | 'gpuReadback'
   | 'react';
 
 const STAGES: PerfStage[] = [
@@ -51,6 +53,7 @@ const STAGES: PerfStage[] = [
   'flush',
   'upload',
   'beginStroke',
+  'gpuReadback',
   'react',
 ];
 
@@ -108,6 +111,7 @@ export class BrushPerf {
     flush: new Float64Array(RING),
     upload: new Float64Array(RING),
     beginStroke: new Float64Array(RING),
+    gpuReadback: new Float64Array(RING),
     react: new Float64Array(RING),
   };
 
@@ -120,6 +124,7 @@ export class BrushPerf {
     flush: 0,
     upload: 0,
     beginStroke: 0,
+    gpuReadback: 0,
     react: 0,
   };
 
@@ -132,6 +137,7 @@ export class BrushPerf {
     flush: 0,
     upload: 0,
     beginStroke: 0,
+    gpuReadback: 0,
     react: 0,
   };
 
@@ -144,6 +150,7 @@ export class BrushPerf {
     flush: 0,
     upload: 0,
     beginStroke: 0,
+    gpuReadback: 0,
     react: 0,
   };
 
@@ -175,6 +182,12 @@ export class BrushPerf {
     }
   }
 
+  /** Records a max value under `name` (dirty-rect peak, post-stroke frame). */
+  recordMax(name: string, value: number): void {
+    if (!this.enabled) return;
+    this.counters[name] = Math.max(this.counters[name] ?? 0, value);
+  }
+
   count(name: string, by = 1): void {
     if (!this.enabled) return;
     this.counters[name] = (this.counters[name] ?? 0) + by;
@@ -192,6 +205,13 @@ export class BrushPerf {
       // when r3f's loop runs after ours, so measure the first frame only.
       this.latency.push(now() - eventAt);
     });
+  }
+
+  /** Delay from now to the next animation frame, kept as a max counter. */
+  probeNextFrame(name: string): void {
+    if (!this.enabled) return;
+    const start = now();
+    requestAnimationFrame(() => this.recordMax(name, now() - start));
   }
 
   /** Starts the frame-interval probe (called on pointerdown). */
@@ -220,12 +240,24 @@ export class BrushPerf {
     this.lastFrameAt = 0;
   }
 
+  /**
+   * Snapshot of the last `window` samples per stage (the in-app panel shows the
+   * recent dabs, not the whole session).
+   */
+  snapshotWindow(window = 100): PerfSnapshot {
+    return this.createSnapshot(window);
+  }
+
   /** Snapshot for the bench harness (sorted, so quantiles are exact). */
   snapshot(): PerfSnapshot {
+    return this.createSnapshot(0);
+  }
+
+  private createSnapshot(window: number): PerfSnapshot {
     const stages: Record<string, StageSummary> = {};
     for (const stage of STAGES) {
       const count = this.counts[stage];
-      const kept = Math.min(count, RING);
+      const kept = window > 0 ? Math.min(count, RING, window) : Math.min(count, RING);
       const values: number[] = [];
       const start = (this.cursor[stage] - kept + RING * 2) % RING;
       for (let i = 0; i < kept; i += 1) {
@@ -240,8 +272,12 @@ export class BrushPerf {
         total: round(this.totals[stage], 1),
       };
     }
-    const frames = [...this.frames].sort((a, b) => a - b);
-    const latency = [...this.latency].sort((a, b) => a - b);
+    const frames = [...(window > 0 ? this.frames.slice(-window) : this.frames)].sort(
+      (a, b) => a - b,
+    );
+    const latency = [...(window > 0 ? this.latency.slice(-window) : this.latency)].sort(
+      (a, b) => a - b,
+    );
     return {
       enabled: this.enabled,
       frames: this.frameCount,

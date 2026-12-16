@@ -177,6 +177,22 @@ export function isStrokeGap(
   return false;
 }
 
+/**
+ * Dab spacing as a fraction of the screen brush radius (step 6.5f).
+ *
+ * A fixed 0.3R means a large brush stamps far more dabs than it needs: the
+ * dabs overlap by 70 % of the radius, which no one can see. The spacing grows
+ * to 0.5R at 128 px and beyond — neighbouring dabs still overlap by half a
+ * radius, so a stroke stays continuous (checked by the density test).
+ */
+export function stepFractionForRadius(screenRadiusPx: number): number {
+  const base = STROKE_DEFAULTS.stepFraction;
+  const max = 0.5;
+  if (!(screenRadiusPx > 32)) return base;
+  if (screenRadiusPx >= 128) return max;
+  return base + ((max - base) * (screenRadiusPx - 32)) / (128 - 32);
+}
+
 export interface ScreenSampleOptions {
   screenRadiusPx: number;
   stepFraction?: number;
@@ -202,7 +218,7 @@ export function sampleScreenSegment(
   firstHit?: SurfaceHitSample | null,
   lastHit?: SurfaceHitSample | null,
 ): SurfaceHitSample[] {
-  const stepFraction = options.stepFraction ?? STROKE_DEFAULTS.stepFraction;
+  const stepFraction = options.stepFraction ?? stepFractionForRadius(options.screenRadiusPx);
   const subdivideThreshold = options.subdivideThreshold ?? STROKE_DEFAULTS.subdivideThreshold;
   const maxDepth = options.maxSubdivDepth ?? STROKE_DEFAULTS.maxSubdivDepth;
   const gapMultiplier = options.gapMultiplier ?? STROKE_DEFAULTS.gapMultiplier;
