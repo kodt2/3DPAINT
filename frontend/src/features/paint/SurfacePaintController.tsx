@@ -119,10 +119,7 @@ export function SurfacePaintController({
    * mouse. The queue keeps pointer handling cheap and spreads the dabs over
    * frames; order, the "no gap" rule and the last point are preserved.
    */
-  const stampQueueRef = useRef<{ hit: SurfaceHitSample; screen: Vec2 }[]>([]);
-  const queueHeadRef = useRef(0);
-  const endPendingRef = useRef(false);
-  const drainRef = useRef<(() => void) | null>(null);
+
 
   /**
    * The callbacks and the live brush settings are read through a ref: the
@@ -172,7 +169,6 @@ export function SurfacePaintController({
    * once per dab — and only the dirty rectangle, never the whole canvas.
    */
   useFrame(() => {
-    drainRef.current?.();
     const session = surfaces.current;
     if (!session) return;
     // GPU prototype: composite the live stroke once per frame.
@@ -385,47 +381,6 @@ export function SurfacePaintController({
       live().onTraceSample?.({ screen, hit, gap });
     };
 
-    /** Time budget for all dabs of one frame (target: ≤ 8 ms per frame). */
-    const DAB_FRAME_BUDGET_MS = 6;
-
-    /**
-     * Stamps queued dabs until the frame budget is spent, then leaves the rest
-     * for the next frame. At least one dab is stamped per call, so a very
-     * expensive brush still makes progress instead of livelocking.
-     */
-    const drainQueue = () => {
-      const queue = stampQueueRef.current;
-      if (queue.length === 0 && !endPendingRef.current) return;
-      const started = brushPerf.enabled ? performance.now() : 0;
-      let head = queueHeadRef.current;
-      let stamped = 0;
-      while (head < queue.length) {
-        if (stamped > 0 && performance.now() - started > DAB_FRAME_BUDGET_MS) break;
-        const item = queue[head]!;
-        head += 1;
-        stamped += 1;
-        stampHitNow(item.hit, item.screen);
-      }
-      queueHeadRef.current = head;
-      if (head >= queue.length) {
-        queue.length = 0;
-        queueHeadRef.current = 0;
-      }
-      brushPerf.count('drainedDabs', stamped);
-      brushPerf.recordMax('queueDepthMax', queue.length - queueHeadRef.current);
-
-      if (queue.length === 0 && endPendingRef.current) {
-        endPendingRef.current = false;
-        finishStrokeNow();
-      }
-    };
-    drainRef.current = drainQueue;
-
-    const enqueue = (hit: SurfaceHitSample, screen: Vec2) => {
-      stampQueueRef.current.push({ hit, screen });
-      brushPerf.recordMax('queueDepthMax', stampQueueRef.current.length - queueHeadRef.current);
-    };
-
     const toLocalScreen = (event: PointerEvent): Vec2 => {
       const rect = dom.getBoundingClientRect();
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -449,7 +404,7 @@ export function SurfacePaintController({
       brushPerf.recordMax('strokeStartRadiusPx', live().screenRadiusPx);
       live().onTraceStart?.({ width: rect.width, height: rect.height });
       live().onBeginStroke(hit.materialIndex);
-      enqueue(hit, screen);
+      stampHitNow(hit, screen);
       document.body.classList.add('paint-cursor');
     };
 
@@ -479,10 +434,10 @@ export function SurfacePaintController({
             curHit,
           );
           for (const h of hits) {
-            enqueue(h, curScreen);
+            stampHitNow(h, curScreen);
           }
         } else if (curHit) {
-          enqueue(curHit, curScreen);
+          stampHitNow(curHit, curScreen);
         }
 
         lastScreenRef.current = curScreen;
@@ -511,25 +466,14 @@ export function SurfacePaintController({
     const finish = () => {
       if (!paintingRef.current) return;
       paintingRef.current = false;
-      endPendingRef.current = true;
-      // Whatever is still queued is stamped by the next frames (the "tail" of a
-      // fast stroke finishes painting right after the pointer is released).
-      if (stampQueueRef.current.length <= queueHeadRef.current) {
-        endPendingRef.current = false;
-        finishStrokeNow();
-      }
+      finishStrokeNow();
     };
 
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
-    const queue = stampQueueRef.current;
     return () => {
-      drainRef.current = null;
-      queue.length = 0;
-      queueHeadRef.current = 0;
-      endPendingRef.current = false;
       finish();
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointermove', onPointerMove);
