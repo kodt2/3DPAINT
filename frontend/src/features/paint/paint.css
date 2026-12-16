@@ -558,3 +558,37 @@ body.paint-cursor canvas {
   gap: 8px;
   flex-shrink: 0;
 }
+
+/* Brush profile panel (step 6.5f, `?paintDebug=1` only) */
+.paint-debug-perf {
+  border-top: 1px solid var(--glass-border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.paint-debug-perf-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.paint-debug-perf table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.paint-debug-perf th,
+.paint-debug-perf td {
+  text-align: right;
+  padding: 2px 4px;
+}
+
+.paint-debug-perf th:first-child,
+.paint-debug-perf td:first-child {
+  text-align: left;
+}
