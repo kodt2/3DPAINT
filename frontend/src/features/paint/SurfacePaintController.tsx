@@ -25,19 +25,8 @@ import type { TraceSample } from './diagnostics';
 
 type Vec3Ish = { x: number; y: number; z: number };
 import { brushPerf } from './perf';
-
-/** True when two hits describe the same dab (same surface, same texel). */
-function isSameStamp(a: SurfaceHitSample, b: SurfaceHitSample): boolean {
-  if (a === b) return true;
-  return (
-    a.meshId === b.meshId &&
-    a.materialIndex === b.materialIndex &&
-    Math.abs(a.point.x - b.point.x) < 1e-9 &&
-    Math.abs(a.point.y - b.point.y) < 1e-9 &&
-    Math.abs(a.point.z - b.point.z) < 1e-9
-  );
-}
 import { frozenGeometryOf } from './bvh';
+
 
 /**
  * Surface-space paint controller mounted inside r3f `<Canvas>` (step 6.5c-3b).
@@ -379,15 +368,6 @@ export function SurfacePaintController({
 
     const stampHitNow = (hit: SurfaceHitSample, screen: Vec2) => {
       const prevStamped = lastStampedRef.current;
-      // Step 6.5f: `sampleScreenSegment` returns the previous hit again as the
-      // first hit of every segment, so every pointer move stamped the same
-      // point twice — double the rasterisation work, invisible on screen. A hit
-      // identical to the last stamped one is skipped.
-      if (prevStamped !== null && isSameStamp(prevStamped, hit)) {
-        brushPerf.count('duplicateDabsSkipped');
-        live().onTraceSample?.({ screen, hit, gap: false });
-        return;
-      }
       const gap = prevStamped !== null && isStrokeGap(prevStamped, hit);
 
       if (activeMaterialRef.current !== hit.materialIndex) {
