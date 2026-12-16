@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PaintEngine, createBuffer, parseColor } from './engine';
+import { brushPerf } from './perf';
 
 /**
  * One paint canvas per MATERIAL (step 6.5c-3, ADR 0010 поправка 6.5c-3).
@@ -49,6 +50,19 @@ export interface MaterialSurface {
   /** True once a stroke touched this canvas (only changed ones are saved). */
   readonly changed: boolean;
   flush(): void;
+  /**
+   * Uploads the accumulated dirty region to the GPU (step 6.5e). Called once per
+   * frame by the controller, never per dab: the whole point is that a stroke
+   * must not re-upload the entire canvas (4 MB at 1024², 16 MB at 2048²).
+   * Returns true when something was uploaded.
+   */
+  uploadDirty(renderer: THREE.WebGLRenderer): boolean;
+  /**
+   * Full upload + fresh mipmaps, once per stroke: the partial copies leave the
+   * mip chain stale on purpose (regenerating it per dab costs more than the
+   * canvas upload saved).
+   */
+  finishStroke(): void;
   exportPng(): Promise<Blob>;
   markChanged(): void;
   dispose(): void;
@@ -80,6 +94,15 @@ export interface PaintSurfacesOptions {
 }
 
 const DEFAULT_MEMORY_BUDGET_PX = 16 * 1024 * 1024; // 16 M px ≈ 64 MB RGBA
+
+/**
+ * Escape hatch for the equivalence test (`e2e/paint-upload.spec.ts`): with
+ * `?paintFullUpload=1` every dab re-uploads the whole canvas, which is the
+ * behaviour partial uploads must match bit for bit.
+ */
+const PAINT_FULL_UPLOAD =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('paintFullUpload') === '1';
 
 interface MaterialDef {
   texCoord?: number;
@@ -217,6 +240,21 @@ export function createPaintSurfaces(
       const def = readMaterialDef(options.gltfJson, materialIndex);
       let changed = false;
       let disposed = false;
+      // Dirty region accumulated since the last GPU upload (step 6.5e).
+      let pending: { x0: number; y0: number; x1: number; y1: number } | null = null;
+      let patch: THREE.DataTexture | null = null;
+      let mipmapsStale = false;
+
+      const mergePending = (rect: { x0: number; y0: number; x1: number; y1: number }) => {
+        if (!pending) {
+          pending = { ...rect };
+          return;
+        }
+        pending.x0 = Math.min(pending.x0, rect.x0);
+        pending.y0 = Math.min(pending.y0, rect.y0);
+        pending.x1 = Math.max(pending.x1, rect.x1);
+        pending.y1 = Math.max(pending.y1, rect.y1);
+      };
 
       const surface: MaterialSurface = {
         materialIndex,
@@ -235,6 +273,7 @@ export function createPaintSurfaces(
           if (disposed) return;
           const dirty = engine.dirtyRect;
           if (!dirty) return;
+          const started = brushPerf.enabled ? performance.now() : 0;
           const w = dirty.x1 - dirty.x0 + 1;
           const h = dirty.y1 - dirty.y0 + 1;
           const slice = new Uint8ClampedArray(w * h * 4);
@@ -244,7 +283,71 @@ export function createPaintSurfaces(
           }
           ctx.putImageData(new ImageData(slice, w, h), dirty.x0, dirty.y0);
           engine.clearDirty();
+          // Step 6.5e: no `needsUpdate` per dab — that re-uploads the WHOLE
+          // canvas (4 MB at 1024², 16 MB at 2048²) on the next frame and was the
+          // dominant cost of a stroke (measured: 55.7 ms per frame on a CUBE).
+          // The dirty region is uploaded once per frame instead.
+          if (PAINT_FULL_UPLOAD) {
+            texture.needsUpdate = true;
+          } else {
+            mergePending(dirty);
+          }
+          if (started) {
+            brushPerf.add('flush', performance.now() - started);
+            brushPerf.count('dirtyPx', w * h);
+          }
+        },
+        uploadDirty(renderer) {
+          if (disposed || !pending) return false;
+          const started = brushPerf.enabled ? performance.now() : 0;
+          const rect = pending;
+          pending = null;
+          const w = rect.x1 - rect.x0 + 1;
+          const h = rect.y1 - rect.y0 + 1;
+          if (!patch || patch.image.width < w || patch.image.height < h) {
+            patch?.dispose();
+            patch = new THREE.DataTexture(
+              new Uint8Array(w * h * 4),
+              w,
+              h,
+              THREE.RGBAFormat,
+              THREE.UnsignedByteType,
+            );
+            // Both textures are unflipped (the canvas texture sets flipY=false),
+            // so a pixel at (x, y) of the canvas is the pixel at (x, y) of the
+            // GPU texture and the copy needs no mirroring.
+            patch.flipY = false;
+            patch.needsUpdate = true;
+          }
+          const data = patch.image.data as Uint8Array;
+          const rowLength = patch.image.width;
+          for (let row = 0; row < h; row += 1) {
+            const from = ((rect.y0 + row) * width + rect.x0) * 4;
+            data.set(engine.pixels.subarray(from, from + w * 4), row * rowLength * 4);
+          }
+          // Mipmaps are regenerated on the full texture by three on every copy;
+          // during a stroke they stay stale (the painted area is minified only
+          // when the user zoomed out) and `flushToGpu` refreshes them after.
+          texture.mipmapsAutoUpdate = false;
+          mipmapsStale = true;
+          renderer.copyTextureToTexture(
+            patch,
+            texture,
+            new THREE.Box2(new THREE.Vector2(0, 0), new THREE.Vector2(w, h)),
+            new THREE.Vector2(rect.x0, rect.y0),
+          );
+          brushPerf.add('upload', performance.now() - started);
+          brushPerf.count('uploads');
+          brushPerf.count('uploadPx', w * h);
+          return true;
+        },
+        finishStroke() {
+          if (disposed) return;
+          pending = null;
+          if (!mipmapsStale && !PAINT_FULL_UPLOAD) return;
+          texture.mipmapsAutoUpdate = true;
           texture.needsUpdate = true;
+          mipmapsStale = false;
         },
         async exportPng() {
           if (disposed) throw new Error('Paint surface is disposed');
@@ -260,6 +363,8 @@ export function createPaintSurfaces(
           standard.map = map;
           standard.needsUpdate = true;
           texture.dispose();
+          patch?.dispose();
+          patch = null;
         },
       };
 
