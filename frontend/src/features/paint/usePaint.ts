@@ -14,6 +14,7 @@ import { DEFAULT_BRUSH, type BrushSettings } from './engine';
 import { TextureApiError, listTextureVersions, saveTextures } from './paint-api';
 import { attachPaintBvh, type PaintBvhHandle } from './bvh';
 import { createPaintSurfaces, uvToTexel, type MaterialSurface, type PaintSurfaces } from './surface';
+import { brushPerf } from './perf';
 import { mark, paintTimingSink } from './timing';
 
 /**
@@ -140,6 +141,10 @@ export function usePaintSession({
       if (surfaces) {
         try {
           bvhRef.current = attachPaintBvh(target);
+          brushPerf.count('bvhSkinned', bvhRef.current.skinnedAccelerated);
+          brushPerf.count('bvhSkinnedSkipped', bvhRef.current.skinnedSkipped);
+          brushPerf.count('bvhBuildMs', Math.round(bvhRef.current.buildMs));
+          brushPerf.count('bvhFreezeMs', Math.round(bvhRef.current.freezeMs));
         } catch {
           // BVH is an acceleration only: painting still works without it.
           bvhRef.current = null;
@@ -227,11 +232,16 @@ export function usePaintSession({
   const syncHistory = useCallback(() => {
     const surfaces = surfacesRef.current;
     if (!surfaces) return;
+    const started = brushPerf.enabled ? performance.now() : 0;
     const changed = surfaces.changed().length;
     setChangedCount(changed);
     setCanUndo(undoOrder.current.length > 0);
     setCanRedo(redoOrder.current.length > 0);
     setDirty(changed > 0);
+    // React commits asynchronously, so this is the cost of scheduling the
+    // updates, not of the re-render — the render count is in the counters.
+    if (started) brushPerf.add('react', performance.now() - started);
+    brushPerf.count('syncHistory');
   }, []);
 
   const undo = useCallback(() => {
@@ -268,7 +278,16 @@ export function usePaintSession({
       if (!surface) return;
       undoOrder.current.push(surface);
       redoOrder.current = [];
-      surface.engine.beginStroke();
+      // Measured for the report: the undo snapshot copies the whole canvas
+      // (4 MB at 1024², 16 MB at 2048²) once per stroke.
+      if (brushPerf.enabled) {
+        const start = performance.now();
+        surface.engine.beginStroke();
+        brushPerf.add('beginStroke', performance.now() - start);
+        brushPerf.count('beginStroke');
+      } else {
+        surface.engine.beginStroke();
+      }
       surface.markChanged();
       syncHistory();
     },
@@ -292,7 +311,14 @@ export function usePaintSession({
       if (!surface) return;
       activeRef.current = surface;
       surface.markChanged();
-      surface.engine.dab(point, { ...brush, radius: texelRadius }, erase);
+      if (brushPerf.enabled) {
+        const start = performance.now();
+        surface.engine.dab(point, { ...brush, radius: texelRadius }, erase);
+        brushPerf.add('engine', performance.now() - start);
+        brushPerf.count('discDabs');
+      } else {
+        surface.engine.dab(point, { ...brush, radius: texelRadius }, erase);
+      }
       surface.flush();
       syncHistory();
     },
@@ -309,7 +335,14 @@ export function usePaintSession({
       if (!surface) return;
       activeRef.current = surface;
       surface.markChanged();
-      surface.engine.dabShaped(samples, { ...brush, radius: brush.radius }, erase);
+      if (brushPerf.enabled) {
+        const start = performance.now();
+        surface.engine.dabShaped(samples, { ...brush, radius: brush.radius }, erase);
+        brushPerf.add('engine', performance.now() - start);
+        brushPerf.count('dabs');
+      } else {
+        surface.engine.dabShaped(samples, { ...brush, radius: brush.radius }, erase);
+      }
       surface.flush();
       syncHistory();
     },
@@ -318,6 +351,9 @@ export function usePaintSession({
 
   const endStroke = useCallback(() => {
     activeRef.current?.engine.endStroke();
+    // Once per stroke: a full upload refreshes the mip chain that the partial
+    // per-frame copies intentionally leave stale (step 6.5e).
+    activeRef.current?.finishStroke();
     syncHistory();
   }, [syncHistory]);
 

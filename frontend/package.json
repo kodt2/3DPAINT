@@ -26,7 +26,8 @@
     "gen:auth-still": "node scripts/gen-auth-still.mjs",
     "compare:auth-object": "node scripts/compare-auth-object.mjs",
     "audit:controls": "node scripts/audit-native-controls.mjs",
-    "audit:tokens": "node scripts/audit-tokens.mjs"
+    "audit:tokens": "node scripts/audit-tokens.mjs",
+    "bench:brush": "playwright test -c playwright.bench.config.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

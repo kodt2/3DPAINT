@@ -366,6 +366,22 @@ npm run replay:stroke -- /путь/к/stroke.json --png .tmp/replay
 Сферический отпечаток (вариант B, по умолчанию) можно временно вернуть к
 UV-диску: `?paintShape=disc`.
 
+Задержка кисти (шаг 6.5e): с `?paintDebug=1` пишутся этапы `handler / raycast /
+shapecast / rasterise / engine / flush / upload / react`, интервал кадра,
+draw calls и сквозная задержка `pointermove → кадр`; снимок доступен как
+`window.__paintPerf.snapshot()`. Скрипт замеров на поднятом стенде:
+
+```bash
+cd frontend
+npm run bench:brush                    # куб / Марио / Паук, таблица + порог 2× от базлайна
+BENCH_ONLY=spiderman npm run bench:brush
+BENCH_DSF=0.5 npm run bench:brush      # диагностика: упёрлись в пиксели или в геометрию
+```
+
+`?paintFullUpload=1` — аварийный путь «заливать всю текстуру на каждый
+отпечаток» (так работало до 6.5e); им пользуется тест эквивалентности
+`e2e/paint-upload.spec.ts`.
+
 **Загрузка моделей (шаги 3c.4/5.3/3c.7b-3, ADR 0015/0021/0022).**
 `/spa/library` — загрузка в **drawer'е**: `POST /api/models` → прямой PUT
 браузера в S3 (прогресс через XHR `upload.onprogress`) →

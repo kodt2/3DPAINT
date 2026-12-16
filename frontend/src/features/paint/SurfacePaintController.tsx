@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { PaintSurfaces } from './surface';
 import { uvToTexel } from './surface';
@@ -22,6 +22,8 @@ import {
   type TriangleSample,
 } from './surface-dab';
 import type { TraceSample } from './diagnostics';
+import { brushPerf } from './perf';
+import { frozenGeometryOf } from './bvh';
 
 /**
  * Surface-space paint controller mounted inside r3f `<Canvas>` (step 6.5c-3b).
@@ -130,6 +132,18 @@ export function SurfacePaintController({
     };
   });
 
+  /**
+   * Step 6.5e: the dirty regions of a stroke are uploaded once per frame, not
+   * once per dab — and only the dirty rectangle, never the whole canvas.
+   */
+  useFrame(() => {
+    const session = surfaces.current;
+    if (!session) return;
+    for (const surface of session.list) {
+      surface.uploadDirty(gl);
+    }
+  });
+
   useEffect(() => {
     if (!active) return undefined;
     const dom = gl.domElement;
@@ -138,7 +152,7 @@ export function SurfacePaintController({
     // identity (a re-render must not interrupt an in-flight stroke).
     const live = () => liveRef.current;
 
-    const raycastAt = (screen: Vec2): SurfaceHitSample | null => {
+    const raycastAtImpl = (screen: Vec2): SurfaceHitSample | null => {
       const session = surfaces.current;
       if (!session) return null;
 
@@ -152,6 +166,8 @@ export function SurfacePaintController({
       const raycaster = raycasterRef.current;
       raycaster.setFromCamera(ndc, camera);
       const intersections = raycaster.intersectObject(object, true);
+      if (brushPerf.enabled) brushPerf.count('rays');
+      brushPerf.count('rayHit', intersections.length > 0 ? 1 : 0);
       if (intersections.length === 0) return null;
 
       const hit = intersections[0];
@@ -167,8 +183,11 @@ export function SurfacePaintController({
       const surface = session.byIndex.get(materialIndex);
       if (!surface) return null;
 
-      const uvAttr = mesh.geometry?.getAttribute(`uv${surface.texCoord > 0 ? surface.texCoord : ''}`)
-        ?? mesh.geometry?.getAttribute('uv');
+      // Face indices and UVs must come from the same geometry the raycast used:
+      // for a frozen skinned mesh that is the deformed copy (step 6.5e).
+      const hitGeometry = frozenGeometryOf(mesh) ?? mesh.geometry;
+      const uvAttr = hitGeometry?.getAttribute(`uv${surface.texCoord > 0 ? surface.texCoord : ''}`)
+        ?? hitGeometry?.getAttribute('uv');
       if (!hit.uv && !uvAttr) return null;
 
       const u = hit.uv ? hit.uv.x : 0;
@@ -184,7 +203,7 @@ export function SurfacePaintController({
       const worldRadius = worldRadiusFromScreen(live().screenRadiusPx, hit.distance, fovRad, rect.height);
 
       let density: number | null = null;
-      const posAttr = mesh.geometry?.getAttribute('position');
+      const posAttr = hitGeometry?.getAttribute('position');
       if (hit.face && posAttr && uvAttr) {
         const { a, b, c } = hit.face;
         const p0 = p0Ref.current.fromBufferAttribute(posAttr, a).applyMatrix4(mesh.matrixWorld);
@@ -221,15 +240,30 @@ export function SurfacePaintController({
       return sample;
     };
 
+    /** Times the whole hit resolution (raycast + UV/texel/density) per sample. */
+    const raycastAt = (screen: Vec2): SurfaceHitSample | null => {
+      if (!brushPerf.enabled) return raycastAtImpl(screen);
+      const start = performance.now();
+      try {
+        return raycastAtImpl(screen);
+      } finally {
+        brushPerf.add('raycast', performance.now() - start);
+      }
+    };
+
     /** Variant B: rasterise the dab over the triangles inside the brush sphere. */
     const stampSpherical = (hit: SurfaceHitSample): boolean => {
       const session = surfaces.current;
       const mesh = meshes.get(hit) ?? null;
       const surface = session?.byIndex.get(hit.materialIndex) ?? null;
-      if (!session || !mesh || !surface || !live().onDabShaped) return false;
+      if (!session || !mesh || !surface || !live().onDabShaped) {
+        brushPerf.count('sphereNoSurface');
+        return false;
+      }
 
       const triangles = trianglesRef.current;
       triangles.length = 0;
+      const gatherStart = brushPerf.enabled ? performance.now() : 0;
       gatherTrianglesNear(
         {
           mesh,
@@ -242,8 +276,16 @@ export function SurfacePaintController({
         hit.worldRadius,
         triangles,
       );
-      if (triangles.length === 0) return false;
+      if (brushPerf.enabled) {
+        brushPerf.add('shapecast', performance.now() - gatherStart);
+        brushPerf.count('candidates', triangles.length);
+      }
+      if (triangles.length === 0) {
+        brushPerf.count('sphereNoTriangles');
+        return false;
+      }
 
+      const rasterStart = brushPerf.enabled ? performance.now() : 0;
       const samples = rasteriseSphericalDab(
         triangles,
         { center: hit.point, worldRadius: hit.worldRadius, hardness: live().hardness },
@@ -251,7 +293,14 @@ export function SurfacePaintController({
         surface.height,
         samplesRef.current,
       );
-      if (samples.count === 0) return false;
+      if (brushPerf.enabled) {
+        brushPerf.add('rasterise', performance.now() - rasterStart);
+        brushPerf.count('texels', samples.count);
+      }
+      if (samples.count === 0) {
+        brushPerf.count('sphereNoTexels');
+        return false;
+      }
       live().onDabShaped!(hit.materialIndex, samples);
       return true;
     };
@@ -294,6 +343,7 @@ export function SurfacePaintController({
       lastStampedRef.current = null;
       activeMaterialRef.current = hit.materialIndex;
       const rect = dom.getBoundingClientRect();
+      brushPerf.startStroke();
       live().onTraceStart?.({ width: rect.width, height: rect.height });
       live().onBeginStroke(hit.materialIndex);
       stampHit(hit, screen);
@@ -302,9 +352,13 @@ export function SurfacePaintController({
 
     const onPointerMove = (event: PointerEvent) => {
       if (!paintingRef.current) return;
+      const started = brushPerf.enabled ? performance.now() : 0;
       const events =
         typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [event];
       const batch = events.length > 0 ? events : [event];
+      brushPerf.count('pointerMoves');
+      brushPerf.count('coalesced', batch.length - 1);
+      brushPerf.expectNextFrame(event.timeStamp);
 
       for (const sampleEvent of batch) {
         const curScreen = toLocalScreen(sampleEvent);
@@ -331,6 +385,7 @@ export function SurfacePaintController({
         lastScreenRef.current = curScreen;
         lastHitRef.current = curHit;
       }
+      brushPerf.add('handler', performance.now() - started);
     };
 
     const finish = () => {
@@ -343,6 +398,7 @@ export function SurfacePaintController({
         activeMaterialRef.current = null;
         live().onEndStroke();
       }
+      brushPerf.stopStroke();
       live().onTraceEnd?.();
       document.body.classList.remove('paint-cursor');
     };

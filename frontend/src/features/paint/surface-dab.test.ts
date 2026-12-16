@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { PaintEngine, createBuffer } from './engine';
 import { createDabSamples, gatherTrianglesNear, rasteriseSphericalDab } from './surface-dab';
+import { attachPaintBvh, isFrozenMesh } from './bvh';
 
 /**
  * Regression test for the "brush painted the gloves" report (step 6.5c-3c).
@@ -195,5 +196,141 @@ describe('rasteriseSphericalDab', () => {
       softest = Math.min(softest, soft.coverages[i]);
     }
     expect(softest).toBeLessThan(0.5);
+  });
+});
+
+describe('the gather works in the mesh local space (step 6.5e)', () => {
+  /**
+   * The BVH stores bounds in the geometry's local space while the brush centre
+   * is world space; the previous code compared them directly and returned ZERO
+   * candidates for any mesh whose transform was not identity — which is what a
+   * loaded glTF usually has (Spider-Man scales and rotates its meshes), so the
+   * spherical dab silently fell back to a UV disc.
+   */
+  function transformedMesh(): THREE.Mesh {
+    const mesh = buildMesh([{ x: [0, 2], z: 0, uv: [0, 0, 1, 1] }]);
+    mesh.position.set(10, 0, 0);
+    mesh.scale.setScalar(2);
+    mesh.rotation.y = Math.PI / 3;
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  }
+
+  it('finds triangles when the mesh is moved, rotated and scaled', () => {
+    const mesh = transformedMesh();
+    const triangles: Parameters<typeof rasteriseSphericalDab>[0] = [];
+    // A point on the quad: local (1, 0, 0) -> world.
+    const center = new THREE.Vector3(1, 0, 0).applyMatrix4(mesh.matrixWorld);
+    const found = gatherTrianglesNear(
+      { mesh, texCoord: 0, uvTransform: null, width: SIZE, height: SIZE },
+      { x: center.x, y: center.y, z: center.z },
+      2.5,
+      triangles,
+    );
+    expect(found).toBeGreaterThan(0);
+    expect(triangles.length).toBeGreaterThan(0);
+    // The gathered corners are in WORLD space (the dab compares 3D distances).
+    const p0 = triangles[0]!.p0;
+    const local = new THREE.Vector3(p0.x, p0.y, p0.z).applyMatrix4(
+      new THREE.Matrix4().copy(mesh.matrixWorld).invert(),
+    );
+    expect(local.x).toBeGreaterThanOrEqual(-0.01);
+    expect(local.x).toBeLessThanOrEqual(2.01);
+  });
+
+  it('uses the BVH bounds in the same space', () => {
+    const mesh = transformedMesh();
+    const geometry = mesh.geometry as THREE.BufferGeometry;
+    (geometry as unknown as { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(geometry);
+    mesh.raycast = acceleratedRaycast;
+
+    const withBvh: Parameters<typeof rasteriseSphericalDab>[0] = [];
+    const center = new THREE.Vector3(1, 0, 0).applyMatrix4(mesh.matrixWorld);
+    gatherTrianglesNear(
+      { mesh, texCoord: 0, uvTransform: null, width: SIZE, height: SIZE },
+      { x: center.x, y: center.y, z: center.z },
+      2.5,
+      withBvh,
+    );
+    expect(withBvh.length).toBeGreaterThan(0);
+    delete (geometry as unknown as { boundsTree?: MeshBVH }).boundsTree;
+  });
+});
+
+describe('the BVH primitive order is resolved (step 6.5e)', () => {
+  /**
+   * three-mesh-bvh 0.10 builds an INDIRECT tree: the triangles are permuted, so
+   * a range offset is a primitive index, not an index-buffer offset. On a small
+   * mesh every triangle is near the brush and the bug hid; on a 1 800-vertex
+   * body it made 89 of 121 dabs gather the wrong triangles and silently fall
+   * back to the UV disc.
+   */
+  it('picks the triangles under the brush, not the first ones in the buffer', () => {
+    // 400 quads in a row along x, each 0.05 wide: a brush of 0.1 must find
+    // only a couple of them, wherever they are in the buffer.
+    const specs: QuadSpec[] = [];
+    for (let index = 0; index < 400; index += 1) {
+      // Buffer order must differ from spatial order, or an indirect BVH's
+      // permutation happens to be the identity and the bug stays hidden.
+      const slot = (index * 37) % 400;
+      const x0 = slot * 0.05;
+      specs.push({ x: [x0, x0 + 0.05], z: 0, uv: [slot / 400, 0, (slot + 1) / 400, 1] });
+    }
+    const mesh = buildMesh(specs);
+    const geometry = mesh.geometry as THREE.BufferGeometry;
+    (geometry as unknown as { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(geometry);
+    mesh.updateMatrixWorld(true);
+
+    const triangles: Parameters<typeof rasteriseSphericalDab>[0] = [];
+    const found = gatherTrianglesNear(
+      { mesh, texCoord: 0, uvTransform: null, width: SIZE, height: SIZE },
+      { x: 10.0, y: 0, z: 0 },
+      0.08,
+      triangles,
+    );
+    expect(found).toBeGreaterThan(0);
+    expect(found).toBeLessThan(10);
+    for (const triangle of triangles) {
+      expect(triangle.p0.x).toBeGreaterThan(9.8);
+      expect(triangle.p0.x).toBeLessThan(10.2);
+    }
+    delete (geometry as unknown as { boundsTree?: MeshBVH }).boundsTree;
+  });
+});
+
+describe('frozen skinned meshes are gathered from their deformed copy (6.5e)', () => {
+  it('finds triangles of a bind-pose skinned mesh that was moved by its transform', () => {
+    const mesh = buildMesh([{ x: [0, 2], z: 0, uv: [0, 0, 1, 1] }]);
+    // Turn it into a skinned mesh with a single bone (identity skinning).
+    const geometry = mesh.geometry as THREE.BufferGeometry;
+    const count = geometry.getAttribute('position').count;
+    geometry.setAttribute(
+      'skinIndex',
+      new THREE.Uint16BufferAttribute(new Uint16Array(count * 4), 4),
+    );
+    const weights = new Float32Array(count * 4);
+    for (let vertex = 0; vertex < count; vertex += 1) weights[vertex * 4] = 1;
+    geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+    const bone = new THREE.Bone();
+    const skinned = new THREE.SkinnedMesh(geometry, mesh.material as THREE.Material);
+    skinned.add(bone);
+    skinned.bind(new THREE.Skeleton([bone]));
+    skinned.position.set(3, 0, -1);
+    skinned.updateMatrixWorld(true);
+
+    const handle = attachPaintBvh(skinned);
+    expect(handle.skinnedAccelerated).toBe(1);
+    expect(isFrozenMesh(skinned)).toBe(true);
+
+    const center = new THREE.Vector3(1, 0, 0).applyMatrix4(skinned.matrixWorld);
+    const triangles: Parameters<typeof rasteriseSphericalDab>[0] = [];
+    const found = gatherTrianglesNear(
+      { mesh: skinned, texCoord: 0, uvTransform: null, width: SIZE, height: SIZE },
+      { x: center.x, y: center.y, z: center.z },
+      2.5,
+      triangles,
+    );
+    expect(found).toBeGreaterThan(0);
+    handle.dispose();
   });
 });

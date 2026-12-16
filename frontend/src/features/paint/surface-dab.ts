@@ -17,6 +17,8 @@ import * as THREE from 'three';
 import { INTERSECTED, NOT_INTERSECTED } from 'three-mesh-bvh';
 import type { UvTransform } from './surface';
 import type { Vec2, Vec3 } from './surface-stroke';
+import { frozenGeometryOf, isFrozenMesh } from './bvh';
+import { brushPerf } from './perf';
 
 export interface TriangleSample {
   /** World-space vertices (skinning and the model matrix already applied). */
@@ -190,7 +192,11 @@ export function gatherTrianglesNear(
   maxTriangles = 20000,
 ): number {
   const { mesh, texCoord, uvTransform, width, height } = source;
-  const geometry = mesh.geometry as THREE.BufferGeometry;
+  // A skinned mesh accelerated over a frozen copy (step 6.5e) has its deformed
+  // vertices THERE, not in the mesh's own (bind-pose) buffer — and its BVH, its
+  // index and its UVs are all the clone's, so nothing is mixed.
+  const frozen = frozenGeometryOf(mesh);
+  const geometry = (frozen ?? mesh.geometry) as THREE.BufferGeometry;
   const position = geometry.getAttribute('position');
   if (!position) return 0;
   const uvAttribute =
@@ -201,9 +207,21 @@ export function gatherTrianglesNear(
   const index = geometry.index;
   const vertexCount = index ? index.count : position.count;
   const skinned = mesh as THREE.SkinnedMesh;
-  const isSkinned = Boolean((skinned as THREE.SkinnedMesh).isSkinnedMesh && skinned.applyBoneTransform);
+  // A frozen BVH (step 6.5e) already holds the deformed positions, so applying
+  // the bone transform again would paint in the wrong place.
+  const isSkinned = Boolean(skinned.isSkinnedMesh && !isFrozenMesh(mesh));
   const matrixWorld = mesh.matrixWorld;
   const radiusSq = worldRadius * worldRadius;
+  // The BVH lives in the mesh's LOCAL space, the brush centre is in world space
+  // (the previous code compared them directly, which only worked for meshes
+  // whose transform was close to identity — a loaded glTF often scales or
+  // rotates its meshes).
+  const localCenter = new THREE.Vector3(center.x, center.y, center.z).applyMatrix4(
+    new THREE.Matrix4().copy(matrixWorld).invert(),
+  );
+  const scale = new THREE.Vector3().setFromMatrixScale(matrixWorld);
+  const minScale = Math.max(1e-6, Math.min(scale.x, scale.y, scale.z));
+  const localRadiusSq = (worldRadius / minScale) ** 2;
 
   const worldPoint = (vertexIndex: number, target: THREE.Vector3): void => {
     target.fromBufferAttribute(position as THREE.BufferAttribute, vertexIndex);
@@ -283,21 +301,35 @@ export function gatherTrianglesNear(
     found += 1;
   };
 
-  const bvh = (geometry as unknown as { boundsTree?: { shapecast: (cb: unknown) => boolean } })
-    .boundsTree;
+  const bvh = (
+    geometry as unknown as {
+      boundsTree?: {
+        shapecast: (cb: unknown) => boolean;
+        resolveTriangleIndex?: (index: number) => number;
+      };
+    }
+  ).boundsTree;
+  const resolveTriangle = (primitive: number): number =>
+    bvh?.resolveTriangleIndex ? bvh.resolveTriangleIndex(primitive) : primitive;
   if (bvh && index) {
+    brushPerf.count('gatherBvh');
     const box = new THREE.Box3();
     bvh.shapecast({
       intersectsBounds: (bounds: THREE.Box3) => {
         box.copy(bounds);
-        const ddx = Math.max(box.min.x - center.x, 0, center.x - box.max.x);
-        const ddy = Math.max(box.min.y - center.y, 0, center.y - box.max.y);
-        const ddz = Math.max(box.min.z - center.z, 0, center.z - box.max.z);
-        return ddx * ddx + ddy * ddy + ddz * ddz <= radiusSq ? INTERSECTED : NOT_INTERSECTED;
+        const ddx = Math.max(box.min.x - localCenter.x, 0, localCenter.x - box.max.x);
+        const ddy = Math.max(box.min.y - localCenter.y, 0, localCenter.y - box.max.y);
+        const ddz = Math.max(box.min.z - localCenter.z, 0, localCenter.z - box.max.z);
+        return ddx * ddx + ddy * ddy + ddz * ddz <= localRadiusSq
+          ? INTERSECTED
+          : NOT_INTERSECTED;
       },
-      // `offset`/`count` are TRIANGLE indices, not index-buffer offsets:
-      // `MeshBVH.shapecast` iterates primitives (`tri = i`, then
-      // `setTriangle(triangle, tri * 3, index, pos)`).
+      // `offset`/`count` are PRIMITIVE (triangle) indices into the BVH's own
+      // ordering, which is the geometry's index order only for a direct build:
+      // an indirect BVH (the default in three-mesh-bvh 0.10) permutes the
+      // triangles, so `resolveTriangleIndex` is mandatory. Skipping it made
+      // the spherical dab read triangles from everywhere else and silently fall
+      // back to the UV disc (measured: 89 of 121 dabs on Mario).
       intersectsRange: (
         offset: number,
         count: number,
@@ -310,19 +342,21 @@ export function gatherTrianglesNear(
         if (leafBox) {
           // The traversal reports every leaf of an intersecting node; skip the
           // leaves that are completely outside the sphere (wide brushes).
-          const ddx = Math.max(leafBox.min.x - center.x, 0, center.x - leafBox.max.x);
-          const ddy = Math.max(leafBox.min.y - center.y, 0, center.y - leafBox.max.y);
-          const ddz = Math.max(leafBox.min.z - center.z, 0, center.z - leafBox.max.z);
-          if (ddx * ddx + ddy * ddy + ddz * ddz > radiusSq) return false;
+          // The leaf box is in the same (local) space as the bounds test above.
+          const ddx = Math.max(leafBox.min.x - localCenter.x, 0, localCenter.x - leafBox.max.x);
+          const ddy = Math.max(leafBox.min.y - localCenter.y, 0, localCenter.y - leafBox.max.y);
+          const ddz = Math.max(leafBox.min.z - localCenter.z, 0, localCenter.z - leafBox.max.z);
+          if (ddx * ddx + ddy * ddy + ddz * ddz > localRadiusSq) return false;
         }
-        for (let tri = offset; tri < offset + count; tri += 1) {
-          const i = tri * 3;
+        for (let primitive = offset; primitive < offset + count; primitive += 1) {
+          const i = resolveTriangle(primitive) * 3;
           consider(index.getX(i), index.getX(i + 1), index.getX(i + 2));
         }
         return false;
       },
     });
   } else {
+    brushPerf.count('gatherScan');
     for (let i = 0; i + 2 < vertexCount; i += 3) {
       const a = index ? index.getX(i) : i;
       const b = index ? index.getX(i + 1) : i + 1;
