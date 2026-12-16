@@ -10,9 +10,16 @@ grid-independent, so the ADR table can quote one value per model and the
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from processing.uvanalysis import _level, _rasterised_coverage
+from processing.uvanalysis import (
+    _level,
+    _rasterised_coverage,
+    _sample_allowances,
+    analyse_glb,
+)
 
 Triangle = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
 
@@ -70,3 +77,50 @@ def test_levels_are_unchanged() -> None:
     assert _level(1.26, 2.0, 5.0) == "none"
     assert _level(2.0, 2.0, 5.0) == "symmetric"
     assert _level(5.0, 2.0, 5.0) == "strong"
+
+
+# ---------------------------------------------------------------------------
+# Measurement budget (step 6.5e, ADR 0010 поправка 6.5e)
+# ---------------------------------------------------------------------------
+
+
+def test_a_model_that_fits_the_budget_is_measured_in_full() -> None:
+    assert _sample_allowances([50_840, 30_000, 200], 300_000) == [50_840, 30_000, 200]
+
+
+def test_over_budget_is_split_in_proportion_to_the_triangles() -> None:
+    allowances = _sample_allowances([100_000, 50_000, 50_000], 100_000)
+    assert allowances == [50_000, 25_000, 25_000]
+    assert sum(allowances) <= 100_000
+
+
+def test_a_tiny_primitive_still_gets_one_triangle_and_empty_ones_none() -> None:
+    allowances = _sample_allowances([1_000_000, 3, 0], 1000)
+    assert allowances[0] >= 998  # rounding may give it the whole budget back
+    assert allowances[1] == 1
+    assert allowances[2] == 0
+
+
+FIXTURES = Path(__file__).resolve().parents[3] / ".tmp" / "fixtures"
+
+
+@pytest.mark.skipif(
+    not (FIXTURES / "spiderman.glb").is_file(), reason="fixture not available"
+)
+def test_spiderman_overlap_is_exact_with_the_default_budget() -> None:
+    """The default budget must cover a 195k-triangle model, or the ratio lies low.
+
+    Measured (ADR 0010, поправка 6.5e): the whole model reads 5.615 on 1024² and
+    5.493 on 512²; a 20 000-triangle cap read 2.487 (-56 %) because the covered
+    cells shrink much slower than the summed area. Thresholds are unchanged, so
+    the level is ``strong`` — the interface text is deliberately soft for both
+    levels.
+    """
+    exact = analyse_glb(FIXTURES / "spiderman.glb", grid=512)
+    assert exact.sampled_triangles == exact.triangle_count == 195_498
+    assert exact.overlap_ratio == pytest.approx(5.49, abs=0.05)
+    assert exact.level == "strong"
+
+    sampled = analyse_glb(FIXTURES / "spiderman.glb", grid=512, max_triangles=20_000)
+    assert sampled.sampled_triangles == 20_000
+    assert sampled.overlap_ratio < exact.overlap_ratio / 2

@@ -73,7 +73,12 @@ class Settings(BaseSettings):
     # >2 = "symmetric paint possible", >5 = "strong overlap".
     uv_overlap_threshold: float = Field(default=2.0, alias="UV_OVERLAP_THRESHOLD")
     uv_overlap_strong_threshold: float = Field(default=5.0, alias="UV_OVERLAP_STRONG_THRESHOLD")
-    uv_max_triangles: int = Field(default=20_000, alias="UV_ANALYSIS_MAX_TRIANGLES")
+    # Step 6.5e (ADR 0010, поправка 6.5e): MODEL-wide triangle budget for the
+    # overlap metric. Measured: sampling below ~full coverage biases the ratio
+    # LOW (Spider-Man read 2.487 at 20k per primitive while the exact value is
+    # 5.615), so the default sits above every model we have seen and the number
+    # is exact; the cost is 7.2 s / 137 MB for a 195k-triangle model at 1024².
+    uv_max_triangles: int = Field(default=300_000, alias="UV_ANALYSIS_MAX_TRIANGLES")
     # Temporary drawing unwrap (step 6.5d-4a, ADR 0027): a 195k-triangle model
     # measured 68 s and 327 MB, so the bake runs in its own sandboxed child with
     # a generous timeout and an address-space cap (the caller may pass a lower
