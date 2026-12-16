@@ -2,7 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { buildCubeGlb } from '../src/test/glbfactory';
 import {
-  openViewer,
   registerViaUi,
   uniqueLogin,
   uploadGlbBuffer,

@@ -3,7 +3,6 @@ import { dirname, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { buildCubeGlb } from '../src/test/glbfactory';
 import {
-  openViewer,
   registerViaUi,
   uniqueLogin,
   uploadGlbBuffer,
